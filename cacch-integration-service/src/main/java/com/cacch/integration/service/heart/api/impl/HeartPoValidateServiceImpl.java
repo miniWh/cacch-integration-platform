@@ -280,16 +280,29 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
     /**
      * 标记为人工复核
      *
+     * <p>不通过原因同时写入 {@code fail_reason} 与 {@code remark}，备注已包含同一原因时不重复追加。</p>
+     *
      * @param po      PO 主表
      * @param reasons 不通过原因
      */
     private void markManualReview(HeartPoDO po, List<String> reasons) {
         String reason = truncate(String.join(HeartPoParseConstants.WARNING_SEPARATOR, reasons));
+        HeartPoDO latest = heartPoMapper.selectById(po.getId());
+        String remark = latest == null ? null : latest.getRemark();
+        String mergedRemark;
+        if (!StringUtils.hasText(remark)) {
+            mergedRemark = reason;
+        } else if (remark.contains(reason)) {
+            mergedRemark = remark;
+        } else {
+            mergedRemark = truncate(remark + HeartPoParseConstants.WARNING_SEPARATOR + reason);
+        }
         heartPoMapper.update(null, Wrappers.<HeartPoDO>lambdaUpdate()
                 .eq(HeartPoDO::getId, po.getId())
                 .eq(HeartPoDO::getProcessStatus, HeartPoProcessStatusConstants.PARSED)
                 .set(HeartPoDO::getProcessStatus, HeartPoProcessStatusConstants.MANUAL_REVIEW)
                 .set(HeartPoDO::getFailReason, reason)
+                .set(HeartPoDO::getRemark, mergedRemark)
                 .set(HeartPoDO::getUpdatedAt, LocalDateTime.now()));
         log.info("【{}】PO 规则校验不通过, 转人工复核, poId={}, poNo={}, reason={}",
                 LOG_BIZ, po.getId(), po.getPoNo(), reason);
