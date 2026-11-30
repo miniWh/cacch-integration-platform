@@ -199,12 +199,28 @@ public class HeartPoParseServiceImpl implements IHeartPoParseService {
         po.setCustomerName(poInfo.getCustomerName());
         po.setTradeTerm(poInfo.getTradeTerms());
         po.setPortOfLoading(poInfo.getPortOfLoading());
-        po.setPortOfDischarge(poInfo.getPortOfDischarge());
+        String destinationName = trimToNull(poInfo.getDestination());
+        String destinationCountry = trimToNull(poInfo.getDestinationCountry());
+        String portOfDischarge = trimToNull(poInfo.getPortOfDischarge());
+        // 兜底：AI 仍把「城市, 国家」写进港口或目的地时按逗号拆分，目的港保持为空
+        String combined = portOfDischarge != null ? portOfDischarge : destinationName;
+        if (combined != null && combined.contains(",")) {
+            String[] parts = combined.split(",", 2);
+            if (destinationName == null) {
+                destinationName = trimToNull(parts[0]);
+            }
+            if (destinationCountry == null) {
+                destinationCountry = trimToNull(parts[1]);
+            }
+            portOfDischarge = null;
+        }
+        po.setPortOfDischarge(portOfDischarge);
+        po.setDestinationName(destinationName);
+        po.setDestinationCountry(destinationCountry);
         po.setShippingLine(poInfo.getShippingLine());
         po.setContainerType(poInfo.getContainerType());
         po.setPackingType(poInfo.getPackingType());
         po.setCurrency(poInfo.getCurrency());
-        po.setDestinationName(poInfo.getPortOfDischarge());
         po.setEtd(parseEtd(poInfo.getEtd()));
         po.setTotalCartons(sum(items, item -> item.getCartons() == null
                 ? null : BigDecimal.valueOf(item.getCartons())));
@@ -293,6 +309,16 @@ public class HeartPoParseServiceImpl implements IHeartPoParseService {
         }
         log.info("【{}】ETD 日期无法识别, etd={}", LOG_BIZ, value);
         return null;
+    }
+
+    /**
+     * 去除首尾空白，空串返回 null
+     *
+     * @param value 原文
+     * @return 去空白后的值
+     */
+    private static String trimToNull(String value) {
+        return StringUtils.hasText(value) ? value.trim() : null;
     }
 
     /**

@@ -46,6 +46,16 @@ public class HeartPoInfo {
     private String portOfDischarge;
 
     /**
+     * 目的地（城市）
+     */
+    private String destination;
+
+    /**
+     * 目的国
+     */
+    private String destinationCountry;
+
+    /**
      * 船公司
      */
     private String shippingLine;

@@ -63,6 +63,11 @@ public final class HeartPoRuleConstants {
     public static final String REMARK_UNITS_PER_CARTON_MISSING = "单箱量缺失，箱升一致性未校验";
 
     /**
+     * 目的国缺失时写入 PO 备注的提示
+     */
+    public static final String REMARK_DESTINATION_COUNTRY_MISSING = "目的国未识别，请人工补录";
+
+    /**
      * 物料编码长度（13 位数字）
      */
     public static final int PRODUCT_CODE_LENGTH = 13;

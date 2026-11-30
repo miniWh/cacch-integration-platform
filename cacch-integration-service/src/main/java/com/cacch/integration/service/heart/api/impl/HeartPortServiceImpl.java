@@ -28,9 +28,9 @@ import java.util.Map;
 /**
  * Heart 客户 PO 港口解析服务实现
  *
- * <p>港口关键字当前取自 PO 主表的 {@code port_of_loading / port_of_discharge}
- * （后续由 AI 解析结果写入），查询勤策 {@code object_yEQGF__c} 得到对象 ID；目的地按 PO 上的
- * {@code destination_name} 查询 {@code object_65Zui__c} 得到对象 ID（为空时回退固定关键字），并回写 PO 主表。
+ * <p>启运港关键字取自 PO 主表的 {@code port_of_loading}，查询勤策 {@code object_yEQGF__c} 得到对象 ID；
+ * 目的港为空时改用 {@code destination_name}（目的地）作为关键字查询同一对象，
+ * 命中后回写港口名称与对象 ID；目的地按 {@code destination_name} 查询 {@code object_65Zui__c} 得到对象 ID。
  * 幂等策略：已存在对象 ID 的项跳过查询；回写以「该列仍为空」为条件，
  * 并发场景下重查并复用已写入值。</p>
  *
@@ -69,16 +69,29 @@ public class HeartPortServiceImpl implements IHeartPortService {
 
         String loadingId = loadingMissing
                 ? resolvePortObjectId(po.getPortOfLoading(), HeartPortConstants.PORT_TYPE_LOADING) : null;
-        String dischargeId = dischargeMissing
-                ? resolvePortObjectId(po.getPortOfDischarge(), HeartPortConstants.PORT_TYPE_DISCHARGE) : null;
+        String dischargeId = null;
+        String dischargeName = null;
+        if (dischargeMissing) {
+            String keyword = StringUtils.hasText(po.getPortOfDischarge())
+                    ? po.getPortOfDischarge().trim() : null;
+            if (keyword == null && StringUtils.hasText(po.getDestinationName())) {
+                keyword = po.getDestinationName().trim();
+                log.info("【{}】目的港为空, 改用目的地查询港口对象, poId={}, destinationName={}",
+                        HeartPortLogConstants.LOG_BIZ, poId, keyword);
+            }
+            Map<String, Object> record = queryObjectRecord(HeartPortConstants.OBJECT_KEY_PORT, keyword,
+                    HeartPortConstants.PORT_TYPE_DISCHARGE);
+            dischargeId = toText(record.get(HeartPortConstants.RESPONSE_FIELD_ID));
+            dischargeName = toText(record.get(HeartPortConstants.RESPONSE_FIELD_NAME));
+        }
         String destinationId = destinationMissing
                 ? resolveDestinationObjectId(po.getDestinationName()) : null;
 
         if (loadingId != null) {
-            updatePortId(poId, true, loadingId);
+            updateLoadingPortId(poId, loadingId);
         }
         if (dischargeId != null) {
-            updatePortId(poId, false, dischargeId);
+            updateDischargePort(poId, dischargeId, dischargeName);
         }
         if (destinationId != null) {
             updateDestinationId(poId, destinationId);
@@ -116,24 +129,26 @@ public class HeartPortServiceImpl implements IHeartPortService {
 
     @Override
     public String resolvePortObjectId(String portName, String portType) {
-        return resolveObjectId(HeartPortConstants.OBJECT_KEY_PORT, portName, portType);
+        return toText(queryObjectRecord(HeartPortConstants.OBJECT_KEY_PORT, portName, portType)
+                .get(HeartPortConstants.RESPONSE_FIELD_ID));
     }
 
     @Override
     public String resolveDestinationObjectId(String destinationName) {
-        return resolveObjectId(HeartPortConstants.OBJECT_KEY_DESTINATION, destinationName,
-                HeartPortConstants.PORT_TYPE_DESTINATION);
+        return toText(queryObjectRecord(HeartPortConstants.OBJECT_KEY_DESTINATION, destinationName,
+                HeartPortConstants.PORT_TYPE_DESTINATION)
+                .get(HeartPortConstants.RESPONSE_FIELD_ID));
     }
 
     /**
-     * 按名称关键字查询勤策自定义对象记录 ID
+     * 按名称关键字查询勤策自定义对象记录
      *
      * @param objectKey 自定义对象 key
      * @param nameInput 名称关键字
      * @param typeLabel 类型标识（启运港 / 目的港 / 目的地），仅用于日志与异常提示
-     * @return 对象记录 ID
+     * @return 唯一匹配记录
      */
-    private String resolveObjectId(String objectKey, String nameInput, String typeLabel) {
+    private Map<String, Object> queryObjectRecord(String objectKey, String nameInput, String typeLabel) {
         if (!StringUtils.hasText(nameInput)) {
             log.info("【{}】{}解析终止, reason=名称为空", HeartPortLogConstants.LOG_BIZ, typeLabel);
             throw new BizException(ResultCode.PARAM_MISSING, typeLabel + "名称为空");
@@ -163,7 +178,7 @@ public class HeartPortServiceImpl implements IHeartPortService {
             }
             log.info("【{}】{}对象ID解析成功, keyword={}, id={}, name={}", HeartPortLogConstants.LOG_BIZ,
                     typeLabel, keyword, id, toText(matched.get(HeartPortConstants.RESPONSE_FIELD_NAME)));
-            return id;
+            return matched;
         } catch (BizException e) {
             log.error("【{}】{}解析终止, keyword={}, reason={}",
                     HeartPortLogConstants.LOG_BIZ, typeLabel, keyword, e.getMessage());
@@ -174,28 +189,40 @@ public class HeartPortServiceImpl implements IHeartPortService {
     }
 
     /**
-     * 按「该列仍为空」为条件回写港口对象 ID，避免覆盖并发写入值
+     * 按「该列仍为空」为条件回写启运港对象 ID，避免覆盖并发写入值
      *
      * @param poId     PO 主键
-     * @param loading  true 表示启运港，false 表示目的港
      * @param objectId 港口对象 ID
      */
-    private void updatePortId(Long poId, boolean loading, String objectId) {
+    private void updateLoadingPortId(Long poId, String objectId) {
+        int rows = heartPoMapper.update(null, Wrappers.<HeartPoDO>lambdaUpdate()
+                .eq(HeartPoDO::getId, poId)
+                .and(w -> w.isNull(HeartPoDO::getPortOfLoadingId).or().eq(HeartPoDO::getPortOfLoadingId, ""))
+                .set(HeartPoDO::getPortOfLoadingId, objectId)
+                .set(HeartPoDO::getUpdatedAt, LocalDateTime.now()));
+        log.info("【{}】回写{}对象ID, poId={}, objectId={}, rows={}", HeartPortLogConstants.LOG_BIZ,
+                HeartPortConstants.PORT_TYPE_LOADING, poId, objectId, rows);
+    }
+
+    /**
+     * 按「该列仍为空」为条件回写目的港名称与对象 ID
+     *
+     * @param poId     PO 主键
+     * @param objectId 港口对象 ID
+     * @param portName 命中的港口名称
+     */
+    private void updateDischargePort(Long poId, String objectId, String portName) {
         LambdaUpdateWrapper<HeartPoDO> wrapper = Wrappers.<HeartPoDO>lambdaUpdate()
                 .eq(HeartPoDO::getId, poId)
+                .and(w -> w.isNull(HeartPoDO::getPortOfDischargeId).or().eq(HeartPoDO::getPortOfDischargeId, ""))
+                .set(HeartPoDO::getPortOfDischargeId, objectId)
                 .set(HeartPoDO::getUpdatedAt, LocalDateTime.now());
-        if (loading) {
-            wrapper.and(w -> w.isNull(HeartPoDO::getPortOfLoadingId).or().eq(HeartPoDO::getPortOfLoadingId, ""))
-                    .set(HeartPoDO::getPortOfLoadingId, objectId);
-        } else {
-            wrapper.and(w -> w.isNull(HeartPoDO::getPortOfDischargeId).or().eq(HeartPoDO::getPortOfDischargeId, ""))
-                    .set(HeartPoDO::getPortOfDischargeId, objectId);
+        if (StringUtils.hasText(portName)) {
+            wrapper.set(HeartPoDO::getPortOfDischarge, portName);
         }
         int rows = heartPoMapper.update(null, wrapper);
-        log.info("【{}】回写{}对象ID, poId={}, objectId={}, rows={}",
-                HeartPortLogConstants.LOG_BIZ, loading
-                        ? HeartPortConstants.PORT_TYPE_LOADING : HeartPortConstants.PORT_TYPE_DISCHARGE,
-                poId, objectId, rows);
+        log.info("【{}】回写{}对象ID, poId={}, portName={}, objectId={}, rows={}", HeartPortLogConstants.LOG_BIZ,
+                HeartPortConstants.PORT_TYPE_DISCHARGE, poId, portName, objectId, rows);
     }
 
     /**

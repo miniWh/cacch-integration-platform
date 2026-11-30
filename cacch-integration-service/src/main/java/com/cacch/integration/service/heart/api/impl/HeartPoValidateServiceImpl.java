@@ -102,12 +102,14 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
         List<String> reasons = new ArrayList<>();
         String portOfLoading = normalizePort(po.getPortOfLoading());
         String portOfDischarge = normalizePort(po.getPortOfDischarge());
+        String destinationName = normalizePort(po.getDestinationName());
         if (!StringUtils.hasText(portOfLoading)) {
             reasons.add("启运港为空, 无法解析港口对象");
         }
-        if (!StringUtils.hasText(portOfDischarge)) {
-            reasons.add("目的港为空, 无法解析港口对象");
+        if (!StringUtils.hasText(destinationName)) {
+            reasons.add("目的地为空, 无法解析目的港与目的地对象");
         }
+        boolean destinationCountryMissing = !StringUtils.hasText(po.getDestinationCountry());
         BigDecimal packageFee = resolvePackageFee(portOfLoading, po.getContainerType());
 
         BigDecimal tolerance = amountTolerance();
@@ -206,7 +208,8 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
         feeItem.setPackageFee(packageFee);
         feeItem.setCreditInsuranceFee(insuranceFee);
 
-        String remark = buildRemark(po.getRemark(), costMissing, packageFee == null, unitsPerCartonMissing);
+        String remark = buildRemark(po.getRemark(), costMissing, packageFee == null, unitsPerCartonMissing,
+                destinationCountryMissing);
 
         final BigDecimal finalTotalCartons = totalCartons;
         final BigDecimal finalTotalLiters = totalLiters;
@@ -218,6 +221,7 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
         final BigDecimal finalGrossMarginRate = grossMarginRate;
         final String finalPortOfLoading = portOfLoading;
         final String finalPortOfDischarge = portOfDischarge;
+        final String finalDestinationName = destinationName;
         final String finalRemark = remark;
 
         TransactionTemplate template = new TransactionTemplate(transactionManager);
@@ -246,7 +250,7 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
                     .set(HeartPoDO::getProcessStatus, HeartPoProcessStatusConstants.CUSTOMER_RESOLVED)
                     .set(HeartPoDO::getPortOfLoading, finalPortOfLoading)
                     .set(HeartPoDO::getPortOfDischarge, finalPortOfDischarge)
-                    .set(HeartPoDO::getDestinationName, finalPortOfDischarge)
+                    .set(HeartPoDO::getDestinationName, finalDestinationName)
                     .set(HeartPoDO::getTotalCartons, finalTotalCartons)
                     .set(HeartPoDO::getTotalLiters, finalTotalLiters)
                     .set(HeartPoDO::getTotalAmount, finalTotalAmount)
@@ -379,16 +383,17 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
     }
 
     /**
-     * 生成 PO 备注：追加成本价缺失、包干费未匹配、单箱量缺失提示，避免重复追加
+     * 生成 PO 备注：追加成本价缺失、包干费未匹配、单箱量缺失、目的国缺失提示，避免重复追加
      *
-     * @param remark                原备注
-     * @param costMissing           是否缺失成本价
-     * @param packageFeeMissing     是否未匹配包干费
-     * @param unitsPerCartonMissing 是否缺失单箱量
+     * @param remark                    原备注
+     * @param costMissing               是否缺失成本价
+     * @param packageFeeMissing         是否未匹配包干费
+     * @param unitsPerCartonMissing     是否缺失单箱量
+     * @param destinationCountryMissing 是否缺失目的国
      * @return 新备注
      */
     private String buildRemark(String remark, boolean costMissing, boolean packageFeeMissing,
-                               boolean unitsPerCartonMissing) {
+                               boolean unitsPerCartonMissing, boolean destinationCountryMissing) {
         String result = remark;
         if (costMissing) {
             result = appendRemark(result, HeartPoRuleConstants.REMARK_COST_MISSING);
@@ -398,6 +403,9 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
         }
         if (unitsPerCartonMissing) {
             result = appendRemark(result, HeartPoRuleConstants.REMARK_UNITS_PER_CARTON_MISSING);
+        }
+        if (destinationCountryMissing) {
+            result = appendRemark(result, HeartPoRuleConstants.REMARK_DESTINATION_COUNTRY_MISSING);
         }
         return result;
     }
