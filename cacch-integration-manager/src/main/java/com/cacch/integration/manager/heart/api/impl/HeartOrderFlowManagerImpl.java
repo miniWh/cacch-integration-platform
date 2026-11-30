@@ -3,6 +3,7 @@ package com.cacch.integration.manager.heart.api.impl;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.cacch.integration.common.constant.heart.HeartOrderConstants;
 import com.cacch.integration.common.constant.heart.HeartOrderLogConstants;
+import com.cacch.integration.common.constant.heart.HeartPoParseConstants;
 import com.cacch.integration.common.constant.heart.HeartPoProcessStatusConstants;
 import com.cacch.integration.common.dto.heart.HeartMailPullResult;
 import com.cacch.integration.common.dto.heart.HeartOrderBatchSubmitResult;
@@ -16,6 +17,7 @@ import com.cacch.integration.service.heart.api.IHeartAttachmentService;
 import com.cacch.integration.service.heart.api.IHeartBomVersionService;
 import com.cacch.integration.service.heart.api.IHeartMailService;
 import com.cacch.integration.service.heart.api.IHeartOrderCreateService;
+import com.cacch.integration.service.heart.api.IHeartPoParseService;
 import com.cacch.integration.service.heart.api.IHeartPortService;
 import com.cacch.integration.service.heart.api.IHeartSerialNoService;
 import lombok.RequiredArgsConstructor;
@@ -57,10 +59,13 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
 
     private final IHeartMailService heartMailService;
 
+    private final IHeartPoParseService heartPoParseService;
+
     @Override
     public HeartOrderBatchSubmitResult submitOrder(LocalDateTime startTime, LocalDateTime endTime) {
         log.info("【{}】收到 ESB Heart 订单提交请求", HeartOrderLogConstants.LOG_BIZ);
         pullMails(startTime, endTime);
+        parseMails();
 
         List<HeartOrderItemSubmitResult> items = new ArrayList<>();
         Set<Long> processedIds = new HashSet<>();
@@ -110,6 +115,20 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                     result.getSuccessCount(), result.getSkipCount(), result.getFailureCount());
         } catch (Exception e) {
             log.error("【{}】邮件拉取入库失败, 本轮继续处理已入库 PO", HeartOrderLogConstants.LOG_BIZ, e);
+        }
+    }
+
+    /**
+     * 解析已入库邮件并落库 PO 记录
+     *
+     * <p>邮件 PDF 解析失败只记录日志，不阻塞后续已入库 PO 的建单流程。</p>
+     */
+    private void parseMails() {
+        try {
+            int created = heartPoParseService.parsePendingMails(HeartPoParseConstants.PARSE_MAX_PER_ROUND);
+            log.info("【{}】邮件解析落库完成, 新增 PO {} 条", HeartOrderLogConstants.LOG_BIZ, created);
+        } catch (Exception e) {
+            log.error("【{}】邮件解析落库失败, 本轮继续处理已入库 PO", HeartOrderLogConstants.LOG_BIZ, e);
         }
     }
 

@@ -29,4 +29,9 @@ public final class HeartMailProcessStatusConstants {
      * 重试超次，等待人工处理
      */
     public static final String MANUAL_REVIEW = "MANUAL_REVIEW";
+
+    /**
+     * 邮件已解析并生成 PO 记录，不再重复解析
+     */
+    public static final String PARSED = "PARSED";
 }

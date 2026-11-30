@@ -10,6 +10,7 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClientException;
 
 import java.io.IOException;
+import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -145,6 +146,52 @@ public class FileServerUploadClient {
         log.info("【{}】流式落盘完成, fileId={}, fileName={}, path={}, url={}",
                 BIZ, fileId, sanitized, absolutePath, url);
         return url;
+    }
+
+    /**
+     * 按可访问 URL 回读附件文件内容
+     *
+     * <p>与 {@link #uploadFile(byte[], String, String)} / {@link #uploadFile(Path, String, String)}
+     * 的 {@link #encodeUrlPath(String)} 编码逻辑对称：去配置前缀后按 {@code /} 分段做
+     * UTF-8 URL 解码，再拼回绝对路径读取文件，避免中文 / 空格导致回读失败。</p>
+     *
+     * @param url 附件可访问 URL（{@code url-prefix + 编码后的落盘绝对路径}）
+     * @return 文件字节内容
+     * @throws IllegalStateException URL 为空、未配置 URL 前缀、URL 与前缀不匹配、
+     *                               文件不存在或不可读、读取失败时抛出
+     */
+    public byte[] readFile(String url) {
+        if (!StringUtils.hasText(url)) {
+            log.info("【{}】读取终止, reason=附件 URL 为空", BIZ);
+            throw new IllegalStateException("文件服务器读取失败：附件 URL 为空");
+        }
+        String urlPrefix = fileServerProperties.getUrlPrefix();
+        if (!StringUtils.hasText(urlPrefix)) {
+            log.info("【{}】读取终止, reason=未配置 URL 前缀(file-server.url-prefix)", BIZ);
+            throw new IllegalStateException("文件服务器读取失败：未配置 URL 前缀(file-server.url-prefix)");
+        }
+        if (!url.startsWith(urlPrefix)) {
+            log.info("【{}】读取终止, reason=附件 URL 与配置前缀不匹配, url={}", BIZ, url);
+            throw new IllegalStateException("文件服务器读取失败：附件 URL 与配置前缀不匹配, url=" + url);
+        }
+        String relative = url.substring(urlPrefix.length());
+        String decoded = Arrays.stream(relative.split("/"))
+                .map(segment -> URLDecoder.decode(segment, StandardCharsets.UTF_8))
+                .collect(Collectors.joining("/"));
+        log.info("【{}】读取, 完整地址={}", BIZ, decoded);
+        Path path = Paths.get(decoded);
+        if (!Files.isReadable(path)) {
+            log.info("【{}】读取终止, reason=附件文件不存在或不可读, path={}", BIZ, path);
+            throw new IllegalStateException("附件文件不存在或不可读: " + path);
+        }
+        try {
+            byte[] bytes = Files.readAllBytes(path);
+            log.info("【{}】附件读取完成, path={}, size={}", BIZ, path, bytes.length);
+            return bytes;
+        } catch (IOException e) {
+            log.error("【{}】附件读取失败, path={}", BIZ, path, e);
+            throw new IllegalStateException("附件读取失败: " + path, e);
+        }
     }
 
     /**
