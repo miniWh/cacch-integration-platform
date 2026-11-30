@@ -106,6 +106,9 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
         if (!StringUtils.hasText(portOfLoading)) {
             reasons.add("启运港为空, 无法解析港口对象");
         }
+        if (!StringUtils.hasText(portOfDischarge)) {
+            reasons.add("目的港为空, 原文未给出目的港名称, 请人工补录后重新执行");
+        }
         if (!StringUtils.hasText(destinationName)) {
             reasons.add("目的地为空, 无法解析目的港与目的地对象");
         }
