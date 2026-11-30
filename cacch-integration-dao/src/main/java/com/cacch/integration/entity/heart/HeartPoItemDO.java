@@ -58,6 +58,11 @@ public class HeartPoItemDO {
     private BigDecimal cartonCount;
 
     /**
+     * 单箱量（L/箱，AI 解析值）
+     */
+    private BigDecimal unitsPerCarton;
+
+    /**
      * L
      */
     private BigDecimal liters;

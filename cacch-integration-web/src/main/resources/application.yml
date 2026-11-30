@@ -307,3 +307,26 @@ heart:
     # PDF 渲染 DPI 与单次最多页数（扫描件走图片通道）
     render-dpi: 150
     max-pages: 10
+  # F5 规则校验（可配置公式，缺省值见 HeartProperties.Rule）
+  rule:
+    # 金额比较容差（元）
+    amount-tolerance: 0.05
+    # 中信保 = (X - Z*F*0.45) * 0.315% * 0.65
+    shipment-rate: 0.45
+    insurance-rate: 0.00315
+    insurance-discount: 0.65
+    gross-margin-scale: 4
+    # 包干费报价表（业务数据，任意启运港均可扩展；未命中不阻断，包干费留空并记备注）
+    package-fee-quotes:
+      - port: 上海
+        container: 小柜
+        fee: 4900
+      - port: 上海
+        container: 大柜
+        fee: 6800
+      - port: 太仓
+        container: 小柜
+        fee: 3900
+      - port: 太仓
+        container: 大柜
+        fee: 4700

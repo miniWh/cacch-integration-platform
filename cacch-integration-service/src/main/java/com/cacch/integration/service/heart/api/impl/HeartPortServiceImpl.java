@@ -121,13 +121,7 @@ public class HeartPortServiceImpl implements IHeartPortService {
 
     @Override
     public String resolveDestinationObjectId(String destinationName) {
-        String keyword = destinationName;
-        if (!StringUtils.hasText(keyword)) {
-            keyword = HeartPortConstants.DESTINATION_NAME_FIXED;
-            log.info("【{}】目的地名称为空, 使用固定关键字 keyword={}",
-                    HeartPortLogConstants.LOG_BIZ, keyword);
-        }
-        return resolveObjectId(HeartPortConstants.OBJECT_KEY_DESTINATION, keyword,
+        return resolveObjectId(HeartPortConstants.OBJECT_KEY_DESTINATION, destinationName,
                 HeartPortConstants.PORT_TYPE_DESTINATION);
     }
 

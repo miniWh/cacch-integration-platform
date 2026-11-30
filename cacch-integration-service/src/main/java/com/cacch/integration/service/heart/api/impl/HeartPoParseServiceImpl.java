@@ -161,7 +161,7 @@ public class HeartPoParseServiceImpl implements IHeartPoParseService {
             heartPoMapper.insert(po);
             insertItems(po.getId(), poInfo.getItems());
         });
-        log.info("【{}】PO 解析落库完成, mailId={}, poNo={}, file={}",
+        log.info("【{}】PO 解析落库完成, 待规则校验, mailId={}, poNo={}, file={}",
                 LOG_BIZ, mail.getId(), poNo, fileName);
         return 1;
     }
@@ -217,7 +217,7 @@ public class HeartPoParseServiceImpl implements IHeartPoParseService {
         if (StringUtils.hasText(result.getRawJson())) {
             po.setParsePayload(objectMapper.readTree(result.getRawJson()));
         }
-        po.setProcessStatus(HeartPoProcessStatusConstants.CUSTOMER_RESOLVED);
+        po.setProcessStatus(HeartPoProcessStatusConstants.PARSED);
         po.setRemark(buildRemark(poInfo.getRemark(), result.getWarnings()));
         po.setSubmitCount(0);
         po.setRetryCount(0);
@@ -243,6 +243,7 @@ public class HeartPoParseServiceImpl implements IHeartPoParseService {
             row.setProductName(item.getProductName());
             row.setPdCode(item.getProductCode());
             row.setCartonCount(item.getCartons() == null ? null : BigDecimal.valueOf(item.getCartons()));
+            row.setUnitsPerCarton(item.getUnitsPerCarton());
             row.setLiters(item.getQuantity());
             row.setUnitPrice(item.getUnitPrice());
             row.setAmount(item.getAmount());

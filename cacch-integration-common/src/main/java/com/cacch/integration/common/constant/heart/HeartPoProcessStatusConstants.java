@@ -13,6 +13,11 @@ public final class HeartPoProcessStatusConstants {
     }
 
     /**
+     * 已解析落库：待规则校验
+     */
+    public static final String PARSED = "PARSED";
+
+    /**
      * 客户已解析：可取号
      */
     public static final String CUSTOMER_RESOLVED = "CUSTOMER_RESOLVED";

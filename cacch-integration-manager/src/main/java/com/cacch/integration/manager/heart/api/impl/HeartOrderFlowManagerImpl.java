@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.cacch.integration.common.constant.heart.HeartOrderConstants;
 import com.cacch.integration.common.constant.heart.HeartOrderLogConstants;
 import com.cacch.integration.common.constant.heart.HeartPoParseConstants;
+import com.cacch.integration.common.constant.heart.HeartPoRuleConstants;
 import com.cacch.integration.common.constant.heart.HeartPoProcessStatusConstants;
 import com.cacch.integration.common.dto.heart.HeartMailPullResult;
 import com.cacch.integration.common.dto.heart.HeartOrderBatchSubmitResult;
@@ -18,6 +19,7 @@ import com.cacch.integration.service.heart.api.IHeartBomVersionService;
 import com.cacch.integration.service.heart.api.IHeartMailService;
 import com.cacch.integration.service.heart.api.IHeartOrderCreateService;
 import com.cacch.integration.service.heart.api.IHeartPoParseService;
+import com.cacch.integration.service.heart.api.IHeartPoValidateService;
 import com.cacch.integration.service.heart.api.IHeartPortService;
 import com.cacch.integration.service.heart.api.IHeartSerialNoService;
 import lombok.RequiredArgsConstructor;
@@ -61,11 +63,14 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
 
     private final IHeartPoParseService heartPoParseService;
 
+    private final IHeartPoValidateService heartPoValidateService;
+
     @Override
     public HeartOrderBatchSubmitResult submitOrder(LocalDateTime startTime, LocalDateTime endTime) {
         log.info("【{}】收到 ESB Heart 订单提交请求", HeartOrderLogConstants.LOG_BIZ);
         pullMails(startTime, endTime);
         parseMails();
+        validatePos();
 
         List<HeartOrderItemSubmitResult> items = new ArrayList<>();
         Set<Long> processedIds = new HashSet<>();
@@ -129,6 +134,20 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             log.info("【{}】邮件解析落库完成, 新增 PO {} 条", HeartOrderLogConstants.LOG_BIZ, created);
         } catch (Exception e) {
             log.error("【{}】邮件解析落库失败, 本轮继续处理已入库 PO", HeartOrderLogConstants.LOG_BIZ, e);
+        }
+    }
+
+    /**
+     * 对待校验 PO 执行 F5 规则校验
+     *
+     * <p>校验失败只转人工复核，不阻塞同批其余 PO 的建单流程。</p>
+     */
+    private void validatePos() {
+        try {
+            int passed = heartPoValidateService.validatePendingPos(HeartPoRuleConstants.VALIDATE_MAX_PER_ROUND);
+            log.info("【{}】PO 规则校验完成, 通过 {} 条", HeartOrderLogConstants.LOG_BIZ, passed);
+        } catch (Exception e) {
+            log.error("【{}】PO 规则校验失败, 本轮继续处理已校验 PO", HeartOrderLogConstants.LOG_BIZ, e);
         }
     }
 

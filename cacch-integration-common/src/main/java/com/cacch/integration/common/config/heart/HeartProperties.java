@@ -6,6 +6,8 @@ import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Heart 订单自动化配置属性
@@ -32,6 +34,11 @@ public class HeartProperties {
      * PO 智能解析参数
      */
     private Ai ai = new Ai();
+
+    /**
+     * PO 规则校验参数
+     */
+    private Rule rule = new Rule();
 
     /**
      * Heart 建单 CRM 固定参数
@@ -172,5 +179,64 @@ public class HeartProperties {
          * 单次最多渲染页数
          */
         private Integer maxPages = HeartAiConstants.DEFAULT_MAX_PAGES;
+    }
+
+    /**
+     * PO 规则校验参数
+     */
+    @Data
+    public static class Rule {
+
+        /**
+         * 行金额 / 总金额比较容差（元）
+         */
+        private BigDecimal amountTolerance = new BigDecimal("0.05");
+
+        /**
+         * 出运比例（中信保公式中的 Z*F*0.45 系数）
+         */
+        private BigDecimal shipmentRate = new BigDecimal("0.45");
+
+        /**
+         * 中信保费率（0.315%）
+         */
+        private BigDecimal insuranceRate = new BigDecimal("0.00315");
+
+        /**
+         * 中信保折减系数
+         */
+        private BigDecimal insuranceDiscount = new BigDecimal("0.65");
+
+        /**
+         * 毛利率保留小数位
+         */
+        private Integer grossMarginScale = 4;
+
+        /**
+         * 包干费报价表：按启运港名称 + 柜型配置，任意港口均可扩展
+         */
+        private List<PackageFeeQuote> packageFeeQuotes = new ArrayList<>();
+    }
+
+    /**
+     * 包干费报价条目
+     */
+    @Data
+    public static class PackageFeeQuote {
+
+        /**
+         * 启运港名称（与 PO 解析值精确匹配，忽略大小写）
+         */
+        private String port;
+
+        /**
+         * 柜型（小柜 / 大柜）
+         */
+        private String container;
+
+        /**
+         * 单柜包干费（元）
+         */
+        private BigDecimal fee;
     }
 }
