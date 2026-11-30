@@ -1,6 +1,7 @@
 package com.cacch.integration.common.constant.heart;
 
 import java.time.LocalTime;
+import java.util.Set;
 
 /**
  * Heart 邮件拉取业务参数常量
@@ -58,9 +59,13 @@ public final class HeartMailConstants {
     public static final int MAX_RETRY = 3;
 
     /**
-     * Heart 发件人白名单地址
+     * 发件人白名单地址（忽略大小写）
+     *
+     * <p>{@code alex_wang@cacch.com} 为测试阶段临时放行，上线前需移除。</p>
      */
-    public static final String HEART_SENDER_ADDRESS = "ycho@heart-jp.com";
+    public static final Set<String> SENDER_WHITELIST = Set.of(
+            "ycho@heart-jp.com",
+            "alex_wang@cacch.com");
 
     /**
      * PO 标识关键字（主题/正文忽略大小写包含匹配）

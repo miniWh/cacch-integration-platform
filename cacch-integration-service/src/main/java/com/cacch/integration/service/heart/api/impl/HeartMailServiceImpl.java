@@ -350,15 +350,16 @@ public class HeartMailServiceImpl implements IHeartMailService {
     /**
      * 校验发件人白名单与 PO 标识，返回流程状态
      *
-     * <p>仅发件人为 Heart 白名单且主题/正文包含 PO 关键字时进入主流程，
+     * <p>仅发件人在白名单内且主题/正文包含 PO 关键字时进入主流程，
      * 其余邮件照常入库但置 {@code SKIP}。</p>
      *
      * @param mail 邮件信息
      * @return MAIL_RECEIVED 或 SKIP
      */
     private String resolveStatus(HeartMailInfo mail) {
-        boolean heartMail = StringUtils.hasText(mail.getFrom())
-                && HeartMailConstants.HEART_SENDER_ADDRESS.equalsIgnoreCase(mail.getFrom().trim());
+        String sender = extractAddress(mail.getFrom());
+        boolean heartMail = sender != null
+                && HeartMailConstants.SENDER_WHITELIST.stream().anyMatch(address -> address.equalsIgnoreCase(sender));
         if (heartMail && containsPoKeyword(mail)) {
             return HeartMailProcessStatusConstants.MAIL_RECEIVED;
         }
@@ -366,6 +367,27 @@ public class HeartMailServiceImpl implements IHeartMailService {
                 "非 Heart PO 邮件, 置 SKIP, uid=" + mail.getUid()
                         + ", subject=" + truncate(mail.getSubject(), 200)));
         return HeartMailProcessStatusConstants.SKIP;
+    }
+
+    /**
+     * 从 From 头中提取邮箱地址
+     *
+     * <p>兼容 {@code Heart <ycho@heart-jp.com>} 与纯地址两种格式。</p>
+     *
+     * @param from 原始发件人
+     * @return 邮箱地址；无法提取时返回 null
+     */
+    private String extractAddress(String from) {
+        if (!StringUtils.hasText(from)) {
+            return null;
+        }
+        String value = from.trim();
+        int left = value.lastIndexOf('<');
+        int right = value.lastIndexOf('>');
+        if (left >= 0 && right > left) {
+            value = value.substring(left + 1, right).trim();
+        }
+        return value.isEmpty() ? null : value;
     }
 
     /**
