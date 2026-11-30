@@ -257,7 +257,7 @@ public class HeartPoParseServiceImpl implements IHeartPoParseService {
             row.setPoId(poId);
             row.setLineNo(item.getLineNo() != null ? item.getLineNo() : index);
             row.setProductName(item.getProductName());
-            row.setPdCode(item.getProductCode());
+            row.setSpec(item.getProductCode());
             row.setCartonCount(item.getCartons() == null ? null : BigDecimal.valueOf(item.getCartons()));
             row.setUnitsPerCarton(item.getUnitsPerCarton());
             row.setLiters(item.getQuantity());
