@@ -47,6 +47,11 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
 
+    /**
+     * 备注最大长度，与 remark 列宽一致
+     */
+    private static final int REMARK_MAX_LENGTH = 1000;
+
     private final HeartPoMapper heartPoMapper;
 
     private final IHeartSerialNoService heartSerialNoService;
@@ -138,7 +143,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     }
 
     /**
-     * 对待校验 PO 执行 F5 规则校验
+     * 对待校验 PO 执行规则校验
      *
      * <p>校验失败只转人工复核，不阻塞同批其余 PO 的建单流程。</p>
      */
@@ -255,8 +260,10 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         } catch (Exception e) {
             log.error("【{}】单条处理异常, 继续处理下一条, poId={}, poNo={}",
                     HeartOrderLogConstants.LOG_BIZ, poId, poNo, e);
+            String reason = "处理异常: " + e.getMessage();
+            recordFailure(poId, token, reason);
             return new HeartOrderItemSubmitResult(poId, poNo,
-                    HeartOrderConstants.SUBMIT_STATUS_FAILED, "处理异常: " + e.getMessage(), cacPoNo, null);
+                    HeartOrderConstants.SUBMIT_STATUS_FAILED, reason, cacPoNo, null);
         } finally {
             if (success) {
                 releaseClaim(poId, token);
@@ -405,10 +412,76 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         if (StringUtils.hasText(existing) && existing.contains(note)) {
             return;
         }
-        String remark = StringUtils.hasText(existing) ? existing + "；" + note : note;
         heartPoMapper.update(null, Wrappers.<HeartPoDO>lambdaUpdate()
                 .eq(HeartPoDO::getId, poId)
-                .set(HeartPoDO::getRemark, remark)
+                .set(HeartPoDO::getRemark, mergeRemark(existing, note))
                 .set(HeartPoDO::getUpdatedAt, LocalDateTime.now()));
+    }
+
+    /**
+     * 记录失败原因并释放本轮认领
+     *
+     * <p>原因追加到备注，同时写入 {@code fail_reason}；当前处于 {@code CREATING} 时回退为
+     * {@code PORT_RESOLVED}，并清空本次认领令牌，保证下一轮调度自动重新执行（含接口重查），
+     * 无需人工修改状态。</p>
+     *
+     * @param poId   PO 主键
+     * @param token  本轮认领令牌
+     * @param reason 失败原因
+     */
+    private void recordFailure(Long poId, String token, String reason) {
+        try {
+            HeartPoDO latest = heartPoMapper.selectById(poId);
+            if (latest == null) {
+                return;
+            }
+            heartPoMapper.update(null, Wrappers.<HeartPoDO>lambdaUpdate()
+                    .eq(HeartPoDO::getId, poId)
+                    .eq(HeartPoDO::getClaimToken, token)
+                    .set(HeartPoDO::getClaimToken, null)
+                    .set(HeartPoDO::getClaimAt, null)
+                    .set(HeartPoDO::getFailReason, truncate(reason))
+                    .set(HeartPoDO::getRemark, mergeRemark(latest.getRemark(), reason))
+                    .set(HeartPoProcessStatusConstants.CREATING.equals(latest.getProcessStatus()),
+                            HeartPoDO::getProcessStatus, HeartPoProcessStatusConstants.PORT_RESOLVED)
+                    .set(HeartPoDO::getUpdatedAt, LocalDateTime.now()));
+        } catch (Exception e) {
+            log.error("【{}】失败原因回写异常, poId={}, reason={}",
+                    HeartOrderLogConstants.LOG_BIZ, poId, reason, e);
+        }
+    }
+
+    /**
+     * 合并备注：保留原有内容，已包含同一说明时不重复追加，超长按列宽截断
+     *
+     * @param remark   原备注
+     * @param addition 追加说明
+     * @return 合并后的备注
+     */
+    private String mergeRemark(String remark, String addition) {
+        if (!StringUtils.hasText(addition)) {
+            return remark;
+        }
+        String note = truncate(addition);
+        if (!StringUtils.hasText(remark)) {
+            return note;
+        }
+        if (remark.contains(note)) {
+            return remark;
+        }
+        return truncate(remark + HeartPoParseConstants.WARNING_SEPARATOR + note);
+    }
+
+    /**
+     * 按列宽截断文本
+     *
+     * @param text 原始文本
+     * @return 截断后的文本
+     */
+    private String truncate(String text) {
+        if (text == null) {
+            return null;
+        }
+        return text.length() > REMARK_MAX_LENGTH ? text.substring(0, REMARK_MAX_LENGTH) : text;
     }
 }

@@ -7,6 +7,7 @@ import com.cacch.integration.common.constant.heart.HeartBomConstants;
 import com.cacch.integration.common.constant.heart.HeartContractConstants;
 import com.cacch.integration.common.constant.heart.HeartOrderConstants;
 import com.cacch.integration.common.constant.heart.HeartOrderLogConstants;
+import com.cacch.integration.common.constant.heart.HeartPoParseConstants;
 import com.cacch.integration.common.constant.heart.HeartPoProcessStatusConstants;
 import com.cacch.integration.common.dto.heart.HeartOrderCreateResult;
 import com.cacch.integration.common.exception.BizException;
@@ -61,6 +62,8 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
     private static final String LOG_BIZ = HeartOrderLogConstants.LOG_BIZ;
 
     private static final int FAIL_REASON_MAX_LENGTH = 1000;
+
+    private static final int REMARK_MAX_LENGTH = 1000;
 
     /**
      * 附件字段序列化用，与 Mdm*IngestServiceImpl 保持同一写法
@@ -685,11 +688,14 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
      * @param message 失败原因
      */
     private void markFailed(Long poId, String message) {
+        HeartPoDO latest = heartPoMapper.selectById(poId);
+        String remark = latest == null ? null : latest.getRemark();
         int rows = heartPoMapper.update(null, Wrappers.<HeartPoDO>lambdaUpdate()
                 .eq(HeartPoDO::getId, poId)
                 .eq(HeartPoDO::getProcessStatus, HeartPoProcessStatusConstants.CREATING)
                 .set(HeartPoDO::getProcessStatus, HeartPoProcessStatusConstants.PORT_RESOLVED)
                 .set(HeartPoDO::getFailReason, truncate(message))
+                .set(HeartPoDO::getRemark, mergeRemark(remark, message))
                 .setSql("retry_count = retry_count + 1"));
         if (rows == 0) {
             log.info("【{}】失败状态回写未生效（状态已变更）, poId={}", LOG_BIZ, poId);
@@ -705,11 +711,14 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
      */
     private void releaseClaim(Long poId, String poNo, String message) {
         try {
+            HeartPoDO latest = heartPoMapper.selectById(poId);
+            String remark = latest == null ? null : latest.getRemark();
             heartPoMapper.update(null, Wrappers.<HeartPoDO>lambdaUpdate()
                     .eq(HeartPoDO::getId, poId)
                     .eq(HeartPoDO::getProcessStatus, HeartPoProcessStatusConstants.CREATING)
                     .set(HeartPoDO::getProcessStatus, HeartPoProcessStatusConstants.PORT_RESOLVED)
-                    .set(HeartPoDO::getFailReason, truncate(message)));
+                    .set(HeartPoDO::getFailReason, truncate(message))
+                    .set(HeartPoDO::getRemark, mergeRemark(remark, message)));
         } catch (Exception e) {
             log.error("【{}】释放建单认领异常, poId={}, poNo={}", LOG_BIZ, poId, poNo, e);
         }
@@ -723,11 +732,14 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
      */
     private void markManualReview(Long poId, String message) {
         try {
+            HeartPoDO latest = heartPoMapper.selectById(poId);
+            String remark = latest == null ? null : latest.getRemark();
             heartPoMapper.update(null, Wrappers.<HeartPoDO>lambdaUpdate()
                     .eq(HeartPoDO::getId, poId)
                     .eq(HeartPoDO::getProcessStatus, HeartPoProcessStatusConstants.CREATING)
                     .set(HeartPoDO::getProcessStatus, HeartPoProcessStatusConstants.MANUAL_REVIEW)
-                    .set(HeartPoDO::getFailReason, truncate(message)));
+                    .set(HeartPoDO::getFailReason, truncate(message))
+                    .set(HeartPoDO::getRemark, mergeRemark(remark, message)));
         } catch (Exception e) {
             log.error("【{}】转人工标记异常, poId={}", LOG_BIZ, poId, e);
         }
@@ -806,6 +818,28 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
             return null;
         }
         return text.length() > FAIL_REASON_MAX_LENGTH ? text.substring(0, FAIL_REASON_MAX_LENGTH) : text;
+    }
+
+    /**
+     * 合并备注：保留原有内容，已包含同一说明时不重复追加，超长按列宽截断
+     *
+     * @param remark   原备注
+     * @param addition 追加说明
+     * @return 合并后的备注
+     */
+    private String mergeRemark(String remark, String addition) {
+        if (!StringUtils.hasText(addition)) {
+            return remark;
+        }
+        String note = truncate(addition);
+        if (!StringUtils.hasText(remark)) {
+            return note;
+        }
+        if (remark.contains(note)) {
+            return remark;
+        }
+        String merged = remark + HeartPoParseConstants.WARNING_SEPARATOR + note;
+        return merged.length() > REMARK_MAX_LENGTH ? merged.substring(0, REMARK_MAX_LENGTH) : merged;
     }
 
     /**
