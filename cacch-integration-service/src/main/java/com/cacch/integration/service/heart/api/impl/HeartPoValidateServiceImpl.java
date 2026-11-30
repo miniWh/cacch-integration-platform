@@ -30,7 +30,7 @@ import java.util.Locale;
  *
  * <p>校验项与处理口径：</p>
  * <ol>
- *   <li>产品名称与物料编码只做非空、13 位数字格式校验，不维护任何固定产品清单；</li>
+ *   <li>物料编码由规格对照 {@code HeartProductSpecEnum} 回填，仅做非空、13 位数字格式校验；</li>
  *   <li>箱数 × 单箱量必须等于明细升数，单箱量缺失时跳过该项并记备注；</li>
  *   <li>行金额 = 升数 × 单价，明细合计 = PO 总额，超出容差转人工；</li>
  *   <li>港口仅去除首尾空白，识别不到即留空并转人工；</li>
@@ -124,7 +124,10 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
             }
             String pdCode = StringUtils.hasText(item.getPdCode()) ? item.getPdCode().trim() : null;
             if (pdCode == null) {
-                reasons.add(line + "物料编码为空");
+                String spec = StringUtils.hasText(item.getSpec()) ? item.getSpec().trim() : null;
+                reasons.add(spec == null
+                        ? line + "物料编码为空"
+                        : line + "规格 " + spec + " 未匹配到物料编码, 请人工维护");
             } else if (!pdCode.matches("\\d{" + HeartPoRuleConstants.PRODUCT_CODE_LENGTH + "}")) {
                 reasons.add(line + "物料编码格式非 " + HeartPoRuleConstants.PRODUCT_CODE_LENGTH
                         + " 位数字: " + pdCode);

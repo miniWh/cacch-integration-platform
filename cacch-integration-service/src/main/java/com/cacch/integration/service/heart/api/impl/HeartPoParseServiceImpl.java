@@ -5,6 +5,7 @@ import com.cacch.integration.common.config.heart.HeartProperties;
 import com.cacch.integration.common.constant.heart.HeartMailProcessStatusConstants;
 import com.cacch.integration.common.constant.heart.HeartPoParseConstants;
 import com.cacch.integration.common.constant.heart.HeartPoProcessStatusConstants;
+import com.cacch.integration.common.enums.heart.HeartProductSpecEnum;
 import com.cacch.integration.entity.heart.HeartMailDO;
 import com.cacch.integration.entity.heart.HeartPoDO;
 import com.cacch.integration.entity.heart.HeartPoItemDO;
@@ -258,6 +259,12 @@ public class HeartPoParseServiceImpl implements IHeartPoParseService {
             row.setLineNo(item.getLineNo() != null ? item.getLineNo() : index);
             row.setProductName(item.getProductName());
             row.setSpec(item.getProductCode());
+            HeartProductSpecEnum specEnum = HeartProductSpecEnum.of(item.getProductCode());
+            row.setPdCode(specEnum == null ? null : specEnum.getPdCode());
+            if (specEnum == null && StringUtils.hasText(item.getProductCode())) {
+                log.info("【{}】规格未匹配到物料编码, poId={}, lineNo={}, spec={}",
+                        LOG_BIZ, poId, row.getLineNo(), item.getProductCode());
+            }
             row.setCartonCount(item.getCartons() == null ? null : BigDecimal.valueOf(item.getCartons()));
             row.setUnitsPerCarton(item.getUnitsPerCarton());
             row.setLiters(item.getQuantity());
