@@ -2,6 +2,7 @@ package com.cacch.integration.service.heart.api.impl;
 
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.cacch.integration.common.constant.heart.HeartPoParseConstants;
 import com.cacch.integration.common.constant.heart.HeartPoProcessStatusConstants;
 import com.cacch.integration.common.constant.heart.HeartPortConstants;
 import com.cacch.integration.common.constant.heart.HeartPortLogConstants;
@@ -22,6 +23,7 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClientException;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -46,7 +48,7 @@ public class HeartPortServiceImpl implements IHeartPortService {
     private final ICrmCustomObjectService crmCustomObjectService;
 
     @Override
-    public void resolveAndSavePorts(Long poId) {
+    public String resolveAndSavePorts(Long poId) {
         if (poId == null) {
             log.info("【{}】港口解析终止, reason=poId为空", HeartPortLogConstants.LOG_BIZ);
             throw new BizException(ResultCode.PARAM_MISSING, "poId 不能为空");
@@ -64,11 +66,14 @@ public class HeartPortServiceImpl implements IHeartPortService {
                     HeartPortLogConstants.LOG_BIZ, poId, po.getPortOfLoadingId(), po.getPortOfDischargeId(),
                     po.getDestinationId());
             advanceToPortResolved(poId);
-            return;
+            return null;
         }
 
-        String loadingId = loadingMissing
-                ? resolvePortObjectId(po.getPortOfLoading(), HeartPortConstants.PORT_TYPE_LOADING) : null;
+        Map<String, Object> loadingRecord = loadingMissing
+                ? queryObjectRecord(HeartPortConstants.OBJECT_KEY_PORT, po.getPortOfLoading(),
+                HeartPortConstants.PORT_TYPE_LOADING) : null;
+        String loadingId = loadingRecord == null ? null
+                : toText(loadingRecord.get(HeartPortConstants.RESPONSE_FIELD_ID));
         String dischargeId = null;
         String dischargeName = null;
         if (dischargeMissing) {
@@ -81,8 +86,10 @@ public class HeartPortServiceImpl implements IHeartPortService {
             }
             Map<String, Object> record = queryObjectRecord(HeartPortConstants.OBJECT_KEY_PORT, keyword,
                     HeartPortConstants.PORT_TYPE_DISCHARGE);
-            dischargeId = toText(record.get(HeartPortConstants.RESPONSE_FIELD_ID));
-            dischargeName = toText(record.get(HeartPortConstants.RESPONSE_FIELD_NAME));
+            if (record != null) {
+                dischargeId = toText(record.get(HeartPortConstants.RESPONSE_FIELD_ID));
+                dischargeName = toText(record.get(HeartPortConstants.RESPONSE_FIELD_NAME));
+            }
         }
         String destinationId = destinationMissing
                 ? resolveDestinationObjectId(po.getDestinationName()) : null;
@@ -98,18 +105,56 @@ public class HeartPortServiceImpl implements IHeartPortService {
         }
 
         HeartPoDO latest = heartPoMapper.selectById(poId);
-        if (latest == null
-                || !StringUtils.hasText(latest.getPortOfLoadingId())
-                || !StringUtils.hasText(latest.getPortOfDischargeId())
-                || !StringUtils.hasText(latest.getDestinationId())) {
-            log.info("【{}】港口与目的地解析回写失败, poId={}, loadingId={}, dischargeId={}, destinationId={}",
-                    HeartPortLogConstants.LOG_BIZ, poId, loadingId, dischargeId, destinationId);
-            throw new BizException(ResultCode.SYSTEM_ERROR, "港口/目的地对象ID回写失败, poId=" + poId);
+        List<String> reasons = new ArrayList<>();
+        if (latest == null || !StringUtils.hasText(latest.getPortOfLoadingId())) {
+            reasons.add(HeartPortConstants.REMARK_LOADING_PORT_UNMATCHED);
+        }
+        if (latest == null || !StringUtils.hasText(latest.getPortOfDischargeId())) {
+            reasons.add(HeartPortConstants.REMARK_DISCHARGE_PORT_UNMATCHED);
+        }
+        if (latest == null || !StringUtils.hasText(latest.getDestinationId())) {
+            reasons.add(HeartPortConstants.REMARK_DESTINATION_UNMATCHED);
+        }
+        if (!reasons.isEmpty()) {
+            String reason = String.join(HeartPoParseConstants.WARNING_SEPARATOR, reasons);
+            appendRemark(poId, reason);
+            log.info("【{}】港口/目的地未匹配, 已记录备注等待重试, poId={}, reason={}",
+                    HeartPortLogConstants.LOG_BIZ, poId, reason);
+            return reason;
         }
         advanceToPortResolved(poId);
         log.info("【{}】港口与目的地解析完成, poId={}, loadingId={}, dischargeId={}, destinationId={}",
                 HeartPortLogConstants.LOG_BIZ, poId, latest.getPortOfLoadingId(), latest.getPortOfDischargeId(),
                 latest.getDestinationId());
+        return null;
+    }
+
+    /**
+     * 追加港口解析未匹配备注
+     *
+     * <p>备注已包含相同内容时跳过，保证重复执行不重复追加。</p>
+     *
+     * @param poId   PO 主键
+     * @param reason 未匹配原因
+     */
+    private void appendRemark(Long poId, String reason) {
+        HeartPoDO latest = heartPoMapper.selectById(poId);
+        if (latest == null) {
+            return;
+        }
+        String remark = latest.getRemark();
+        if (StringUtils.hasText(remark) && remark.contains(reason)) {
+            return;
+        }
+        String merged = StringUtils.hasText(remark)
+                ? remark + HeartPoParseConstants.WARNING_SEPARATOR + reason
+                : reason;
+        int rows = heartPoMapper.update(null, Wrappers.<HeartPoDO>lambdaUpdate()
+                .eq(HeartPoDO::getId, poId)
+                .set(HeartPoDO::getRemark, merged)
+                .set(HeartPoDO::getUpdatedAt, LocalDateTime.now()));
+        log.info("【{}】追加港口解析备注, poId={}, rows={}, remark={}",
+                HeartPortLogConstants.LOG_BIZ, poId, rows, merged);
     }
 
     /**
@@ -129,15 +174,15 @@ public class HeartPortServiceImpl implements IHeartPortService {
 
     @Override
     public String resolvePortObjectId(String portName, String portType) {
-        return toText(queryObjectRecord(HeartPortConstants.OBJECT_KEY_PORT, portName, portType)
-                .get(HeartPortConstants.RESPONSE_FIELD_ID));
+        Map<String, Object> record = queryObjectRecord(HeartPortConstants.OBJECT_KEY_PORT, portName, portType);
+        return record == null ? null : toText(record.get(HeartPortConstants.RESPONSE_FIELD_ID));
     }
 
     @Override
     public String resolveDestinationObjectId(String destinationName) {
-        return toText(queryObjectRecord(HeartPortConstants.OBJECT_KEY_DESTINATION, destinationName,
-                HeartPortConstants.PORT_TYPE_DESTINATION)
-                .get(HeartPortConstants.RESPONSE_FIELD_ID));
+        Map<String, Object> record = queryObjectRecord(HeartPortConstants.OBJECT_KEY_DESTINATION, destinationName,
+                HeartPortConstants.PORT_TYPE_DESTINATION);
+        return record == null ? null : toText(record.get(HeartPortConstants.RESPONSE_FIELD_ID));
     }
 
     /**
@@ -145,13 +190,13 @@ public class HeartPortServiceImpl implements IHeartPortService {
      *
      * @param objectKey 自定义对象 key
      * @param nameInput 名称关键字
-     * @param typeLabel 类型标识（启运港 / 目的港 / 目的地），仅用于日志与异常提示
-     * @return 唯一匹配记录
+     * @param typeLabel 类型标识（启运港 / 目的港 / 目的地），仅用于日志
+     * @return 唯一匹配记录，未匹配时返回 {@code null}
      */
     private Map<String, Object> queryObjectRecord(String objectKey, String nameInput, String typeLabel) {
         if (!StringUtils.hasText(nameInput)) {
-            log.info("【{}】{}解析终止, reason=名称为空", HeartPortLogConstants.LOG_BIZ, typeLabel);
-            throw new BizException(ResultCode.PARAM_MISSING, typeLabel + "名称为空");
+            log.info("【{}】{}未匹配到对象, reason=名称为空", HeartPortLogConstants.LOG_BIZ, typeLabel);
+            return null;
         }
         String keyword = nameInput.trim();
         CrmCustomObjectQueryRequest request = new CrmCustomObjectQueryRequest();
@@ -170,11 +215,14 @@ public class HeartPortServiceImpl implements IHeartPortService {
         try {
             CrmCustomObjectQueryResponse response = crmCustomObjectService.queryObjectData(request);
             Map<String, Object> matched = matchRecord(response.getResponseData(), keyword, typeLabel);
+            if (matched == null) {
+                return null;
+            }
             String id = toText(matched.get(HeartPortConstants.RESPONSE_FIELD_ID));
             if (!StringUtils.hasText(id)) {
-                log.info("【{}】{}解析终止, reason=匹配记录缺少id, keyword={}",
+                log.info("【{}】{}未匹配到对象, reason=匹配记录缺少id, keyword={}",
                         HeartPortLogConstants.LOG_BIZ, typeLabel, keyword);
-                throw new BizException(ResultCode.INTEGRATION_ERROR, typeLabel + "对象ID缺失, keyword=" + keyword);
+                return null;
             }
             log.info("【{}】{}对象ID解析成功, keyword={}, id={}, name={}", HeartPortLogConstants.LOG_BIZ,
                     typeLabel, keyword, id, toText(matched.get(HeartPortConstants.RESPONSE_FIELD_NAME)));
@@ -245,18 +293,18 @@ public class HeartPortServiceImpl implements IHeartPortService {
      * 从查询结果中确定唯一匹配记录
      *
      * <p>优先取名称精确匹配（忽略大小写）；无精确匹配且结果仅一条时取该条；
-     * 其余情况视为无法唯一确定，转人工处理。</p>
+     * 其余情况视为无法唯一确定，返回 {@code null}，由调用方记录备注。</p>
      *
      * @param records   查询结果
      * @param keyword   名称关键字
      * @param typeLabel 类型标识（启运港 / 目的港 / 目的地）
-     * @return 唯一匹配记录
+     * @return 唯一匹配记录，无法唯一确定时返回 {@code null}
      */
     private Map<String, Object> matchRecord(List<Map<String, Object>> records, String keyword, String typeLabel) {
         if (records == null || records.isEmpty()) {
-            log.info("【{}】{}解析终止, reason=未查询到匹配记录, keyword={}",
+            log.info("【{}】{}未匹配到对象, reason=未查询到匹配记录, keyword={}",
                     HeartPortLogConstants.LOG_BIZ, typeLabel, keyword);
-            throw new BizException(ResultCode.INTEGRATION_ERROR, typeLabel + "未查询到匹配记录, keyword=" + keyword);
+            return null;
         }
         List<Map<String, Object>> exact = records.stream()
                 .filter(record -> keyword.equalsIgnoreCase(toText(record.get(HeartPortConstants.RESPONSE_FIELD_NAME))))
@@ -267,10 +315,9 @@ public class HeartPortServiceImpl implements IHeartPortService {
         if (records.size() == 1) {
             return records.getFirst();
         }
-        log.info("【{}】{}解析终止, reason=匹配多条且无唯一精确匹配, keyword={}, count={}",
+        log.info("【{}】{}未匹配到对象, reason=匹配多条且无唯一精确匹配, keyword={}, count={}",
                 HeartPortLogConstants.LOG_BIZ, typeLabel, keyword, records.size());
-        throw new BizException(ResultCode.INTEGRATION_ERROR,
-                typeLabel + "匹配到 " + records.size() + " 条且无唯一精确匹配, 请人工确认, keyword=" + keyword);
+        return null;
     }
 
     /**

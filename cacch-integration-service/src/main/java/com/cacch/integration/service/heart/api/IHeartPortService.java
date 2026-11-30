@@ -18,30 +18,30 @@ public interface IHeartPortService {
     /**
      * 解析并回写指定 PO 的启运港、目的港、目的地对象 ID
      *
+     * <p>名称未匹配、匹配多条或缺 id 均不抛异常，只把原因追加到 PO 备注并返回，
+     * 由调度下一轮重试；三项齐全时才推进 {@code PORT_RESOLVED}。</p>
+     *
      * @param poId PO 主键（t_integration_crm_heart_po.id）
+     * @return 跳过原因，全部解析成功返回 {@code null}
      * @throws BizException poId 为空（PARAM_MISSING）、PO 不存在（PARAM_INVALID）、
-     *                      港口/目的地名称为空（PARAM_MISSING）、未匹配或匹配不唯一（INTEGRATION_ERROR）、
-     *                      回写失败（SYSTEM_ERROR）
+     *                      查询调用失败（INTEGRATION_ERROR）
      */
-    void resolveAndSavePorts(Long poId);
+    String resolveAndSavePorts(Long poId);
 
     /**
      * 按港口名称查询勤策港口对象 ID
      *
      * @param portName 港口名称关键字（来自 PO 的启运港 / 目的港列）
-     * @param portType 港口类型标识（启运港 / 目的港），仅用于日志与异常提示
-     * @return 港口对象 ID
-     * @throws BizException 港口名称为空（PARAM_MISSING）、未匹配或匹配不唯一（INTEGRATION_ERROR）
+     * @param portType 港口类型标识（启运港 / 目的港），仅用于日志
+     * @return 港口对象 ID，未匹配时返回 {@code null}
      */
     String resolvePortObjectId(String portName, String portType);
 
     /**
      * 按目的地名称查询勤策目的地对象 ID
      *
-     * @param destinationName 目的地名称关键字（来自 PO 的 destination_name 列）；
-     *                        为空时回退固定关键字 {@code SHIBUSHI}
-     * @return 目的地对象 ID
-     * @throws BizException 未匹配或匹配不唯一（INTEGRATION_ERROR）
+     * @param destinationName 目的地名称关键字（来自 PO 的 destination_name 列）
+     * @return 目的地对象 ID，未匹配时返回 {@code null}
      */
     String resolveDestinationObjectId(String destinationName);
 }

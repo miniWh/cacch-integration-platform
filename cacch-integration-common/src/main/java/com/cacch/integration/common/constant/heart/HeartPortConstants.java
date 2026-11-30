@@ -66,4 +66,19 @@ public final class HeartPortConstants {
      * 目的地类型标识（用于日志与异常提示）
      */
     public static final String PORT_TYPE_DESTINATION = "目的地";
+
+    /**
+     * 启运港未匹配到港口对象时的备注
+     */
+    public static final String REMARK_LOADING_PORT_UNMATCHED = "启运港未匹配到港口对象，请人工维护后重新执行";
+
+    /**
+     * 目的港未匹配到港口对象时的备注
+     */
+    public static final String REMARK_DISCHARGE_PORT_UNMATCHED = "目的港未匹配到港口对象，请人工维护后重新执行";
+
+    /**
+     * 目的地未匹配到对象时的备注
+     */
+    public static final String REMARK_DESTINATION_UNMATCHED = "目的地未匹配到对象，请人工维护后重新执行";
 }

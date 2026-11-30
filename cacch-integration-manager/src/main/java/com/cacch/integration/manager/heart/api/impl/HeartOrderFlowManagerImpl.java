@@ -237,7 +237,11 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             cacPoNo = acquireCacPoNo(po);
             // 港口未解析时执行附件上传与港口解析；已解析（含建单认领超时回到 CREATING）的 PO 直接进入后续步骤
             if (needResolvePorts(po)) {
-                resolveAttachmentAndPorts(poId, poNo);
+                String portSkipReason = resolveAttachmentAndPorts(poId, poNo);
+                if (portSkipReason != null) {
+                    return new HeartOrderItemSubmitResult(poId, poNo,
+                            HeartOrderConstants.SUBMIT_STATUS_FAILED, portSkipReason, cacPoNo, null);
+                }
             }
             String bomSkipReason = resolveBomVersion(poId, poNo);
             if (bomSkipReason != null) {
@@ -293,16 +297,25 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     /**
      * 上传附件并解析港口对象 ID
      *
+     * <p>港口/目的地未匹配时不抛异常，原因已写入 PO 备注，由调用方跳过本轮建单等待重试。</p>
+     *
      * @param poId PO 主键
      * @param poNo PO 单号
+     * @return 跳过原因，解析成功返回 {@code null}
      */
-    private void resolveAttachmentAndPorts(Long poId, String poNo) {
+    private String resolveAttachmentAndPorts(Long poId, String poNo) {
         // 附件上传并按需落盘 NAS，已有 URL 时跳过
         heartAttachmentService.resolveAndSaveAttachment(poId);
         log.info("【{}】PO 附件上传完成, poId={}, poNo={}", HeartOrderLogConstants.LOG_BIZ, poId, poNo);
-        // 港口解析并回写对象 ID，成功后推进 PORT_RESOLVED
-        heartPortService.resolveAndSavePorts(poId);
+        // 港口解析并回写对象 ID，三项齐全后推进 PORT_RESOLVED
+        String skipReason = heartPortService.resolveAndSavePorts(poId);
+        if (skipReason != null) {
+            log.info("【{}】港口/目的地未匹配, 已记录备注等待重试, poId={}, poNo={}, reason={}",
+                    HeartOrderLogConstants.LOG_BIZ, poId, poNo, skipReason);
+            return skipReason;
+        }
         log.info("【{}】港口对象ID回写完成, poId={}, poNo={}", HeartOrderLogConstants.LOG_BIZ, poId, poNo);
+        return null;
     }
 
     /**
