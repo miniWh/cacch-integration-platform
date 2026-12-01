@@ -77,7 +77,7 @@ public class AiPoParseClient implements IHeartPoParser {
               "items": [
                 {
                   "lineNo": 1,
-                  "productName": "产品名称原文",
+                  "productName": "产品名称（不含规格、容量与包装，如 GlyphoACE-PRO）",
                   "productCode": "产品编码，找不到填 null",
                   "quantity": 0,
                   "unit": "计量单位，取 L 列时填 L",
@@ -101,7 +101,8 @@ public class AiPoParseClient implements IHeartPoParser {
             5. 只输出 JSON，不要输出 markdown 代码块标记；
             6. 明细行 quantity 取表格 L / LTR / 数量(L) 列的升数，严禁填箱数、件数、桶数；
             7. 明细行同时存在「箱数」与「L」两列时：quantity 取 L 列，cartons 取箱数列，unitsPerCarton 取单箱量（每箱升数），三者严禁互换；
-            8. 目的地与目的国必须拆分到 destination / destinationCountry，禁止把「城市, 国家」整体写入 portOfDischarge；无法确定目的港时 portOfDischarge 填 null。
+            8. 目的地与目的国必须拆分到 destination / destinationCountry，禁止把「城市, 国家」整体写入 portOfDischarge；无法确定目的港时 portOfDischarge 填 null；
+            9. 明细行 productName 只填产品名称主体，必须剔除规格（如 GA500、HWB1L）及容量/包装描述（如 500ml×20、1L×12），例如原文「GlyphoACE-PRO GA500 500ml×20」填「GlyphoACE-PRO」；规格信息填入 productCode。该筛选属于字段归位，不视为改写，不应触发第 1 条限制。
             """;
 
     private final HeartProperties heartProperties;
