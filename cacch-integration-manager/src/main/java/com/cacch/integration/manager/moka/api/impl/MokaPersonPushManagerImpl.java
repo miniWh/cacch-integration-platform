@@ -81,11 +81,16 @@ public class MokaPersonPushManagerImpl implements IMokaPersonPushManager {
                     continue;
                 }
                 if (!MokaPersonConstants.isAutoSyncEligible(p.getMokaUserId(), p.getMokaBuiltinRole())) {
+                    log.info("【{}】角色豁免，跳过同步, userId={}, employeeNo={}, mokaUserId={}, mokaBuiltinRole={}, 允许角色=0/5/10",
+                            BIZ, p.getUserId(), p.getEmployeeNo(), p.getMokaUserId(), p.getMokaBuiltinRole());
                     if (p.getId() != null) {
                         gateSkipIds.add(p.getId());
                     }
                     continue;
                 }
+                log.info("【{}】角色允许，将{} Moka 人员信息, userId={}, employeeNo={}, mokaUserId={}, mokaBuiltinRole={}",
+                        BIZ, p.getMokaUserId() == null ? "创建" : "更新",
+                        p.getUserId(), p.getEmployeeNo(), p.getMokaUserId(), p.getMokaBuiltinRole());
                 pushable.add(p);
             }
         }

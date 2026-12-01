@@ -142,6 +142,17 @@ public class MokaPersonServiceImpl implements IMokaPersonService {
                     syncStatus = existing != null && existing.getMokaSyncStatus() != null
                             ? existing.getMokaSyncStatus() : MokaPersonConstants.SYNC_PENDING;
                 }
+                if (syncStatus == MokaPersonConstants.SYNC_SKIP) {
+                    log.info("【{}】角色豁免，不同步, userId={}, employeeNo={}, mokaUserId={}, mokaBuiltinRole={}, mokaSyncStatus=SKIP",
+                            BIZ, incoming.getUserId(), incoming.getEmployeeNo(),
+                            existing != null ? existing.getMokaUserId() : null,
+                            existing != null ? existing.getMokaBuiltinRole() : null);
+                } else if (syncStatus == MokaPersonConstants.SYNC_PENDING) {
+                    log.info("【{}】角色允许，待同步, userId={}, employeeNo={}, mokaUserId={}, mokaBuiltinRole={}, mokaSyncStatus=PENDING",
+                            BIZ, incoming.getUserId(), incoming.getEmployeeNo(),
+                            existing != null ? existing.getMokaUserId() : null,
+                            existing != null ? existing.getMokaBuiltinRole() : null);
+                }
                 personMapper.upsertFromIhr(id, incoming.getUserId(), incoming.getEmployeeNo(),
                         incoming.getUserName(), incoming.getNickname(), incoming.getCompanyEmail(),
                         incoming.getContactPhone(), roleId, incoming.getDepartmentCode(),
