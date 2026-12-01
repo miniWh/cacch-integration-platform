@@ -77,18 +77,33 @@ public class HeartPortServiceImpl implements IHeartPortService {
         String dischargeId = null;
         String dischargeName = null;
         if (dischargeMissing) {
-            String keyword = StringUtils.hasText(po.getPortOfDischarge())
-                    ? po.getPortOfDischarge().trim() : null;
-            if (keyword == null && StringUtils.hasText(po.getDestinationName())) {
-                keyword = po.getDestinationName().trim();
-                log.info("【{}】目的港为空, 改用目的地查询港口对象, poId={}, destinationName={}",
-                        HeartPortLogConstants.LOG_BIZ, poId, keyword);
+            List<String> keywords = new ArrayList<>();
+            boolean portTextMissing = !StringUtils.hasText(po.getPortOfDischarge());
+            if (!portTextMissing) {
+                keywords.add(po.getPortOfDischarge().trim());
             }
-            Map<String, Object> record = queryObjectRecord(HeartPortConstants.OBJECT_KEY_PORT, keyword,
-                    HeartPortConstants.PORT_TYPE_DISCHARGE);
-            if (record != null) {
-                dischargeId = toText(record.get(HeartPortConstants.RESPONSE_FIELD_ID));
-                dischargeName = toText(record.get(HeartPortConstants.RESPONSE_FIELD_NAME));
+            if (StringUtils.hasText(po.getDestinationName())) {
+                String destinationName = po.getDestinationName().trim();
+                if (!keywords.contains(destinationName)) {
+                    keywords.add(destinationName);
+                }
+            }
+            for (int index = 0; index < keywords.size(); index++) {
+                String keyword = keywords.get(index);
+                if (index > 0) {
+                    log.info("【{}】目的港原文未匹配, 改用目的地查询港口对象, poId={}, portOfDischarge={}, destinationName={}",
+                            HeartPortLogConstants.LOG_BIZ, poId, po.getPortOfDischarge(), keyword);
+                } else if (portTextMissing) {
+                    log.info("【{}】目的港为空, 改用目的地查询港口对象, poId={}, destinationName={}",
+                            HeartPortLogConstants.LOG_BIZ, poId, keyword);
+                }
+                Map<String, Object> record = queryObjectRecord(HeartPortConstants.OBJECT_KEY_PORT, keyword,
+                        HeartPortConstants.PORT_TYPE_DISCHARGE);
+                if (record != null) {
+                    dischargeId = toText(record.get(HeartPortConstants.RESPONSE_FIELD_ID));
+                    dischargeName = toText(record.get(HeartPortConstants.RESPONSE_FIELD_NAME));
+                    break;
+                }
             }
         }
         String destinationId = destinationMissing
