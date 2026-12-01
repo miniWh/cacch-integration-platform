@@ -115,4 +115,5 @@ draft → reviewing → approved → in-progress → testing → done → closed
 | REQ-WECOM-001 | 智能表格人员忙闲状态 | WECOM | feature | draft | wecom/feature/ (待创建) |
 | REQ-PLAT-001 | 法大大企业及个人实名认证 | PLAT | integration | draft | [platform/integration/REQ-PLAT-001-法大大企业及个人实名认证.md](./platform/integration/REQ-PLAT-001-法大大企业及个人实名认证.md) |
 | REQ-MOKA-001 | iHR人员信息同步Moka | MOKA | integration | draft | [moka/integration/REQ-MOKA-001-iHR人员信息同步Moka.md](./moka/integration/REQ-MOKA-001-iHR人员信息同步Moka.md) |
+| REQ-MOKA-002 | Moka待入职同步iHR待入职 | MOKA | integration | done | [moka/integration/REQ-MOKA-002-Moka待入职同步iHR待入职.md](./moka/integration/REQ-MOKA-002-Moka待入职同步iHR待入职.md) |
 | REQ-HEART-001 | Heart客户PO邮件自动化与CRM建单 | HEART | integration | draft | [heart/integration/REQ-HEART-001-Heart订单自动化与CRM对接.md](./heart/integration/REQ-HEART-001-Heart订单自动化与CRM对接.md) |
