@@ -12,9 +12,8 @@
 | 需求标题 | Moka 待入职候选人同步至 iHR 待入职（快照 + 补全 + 推送 + 薪资补数） |
 | 需求类型 | integration |
 | 所属系统 | Moka HR SaaS（源）/ iHR 开放平台（目标） |
-| 优先级 | P1 |
 | 状态 | done |
-| 提出人 | 待补充 |
+| 提出人 | 陈希娴 |
 | 提出日期 | 2026-10-12 |
 | 负责人 | hongfu_zhou@cacch.com |
 | 关联文档 | [REQ-MOKA-001 iHR人员信息同步Moka](./REQ-MOKA-001-iHR人员信息同步Moka.md)、[API-IHR-MOKA-ENTRY-EXTENSION](../../../requirements/moka/integration/API-IHR-MOKA-ENTRY-EXTENSION.md) |
@@ -263,18 +262,7 @@ Flyway 脚本：`V26`（建 5 表）、`V27`（归档字段等调整）、`V32`�
 
 目标接口：`POST {ihr.base-url}/openapi/thirdparty/api/staff/v1/entryForms/create`（新增待入职-简略），`Authorization: Bearer <token>`。
 
-| iHR 字段 | 必填 | 本地来源 | 转换规则 |
-|----------|------|----------|----------|
-| `staffName` | 是 | `candidate_base.moka_name` | 直接映射 |
-| `mobile` | 是 | `candidate_base.moka_contact_phone` | 直接映射，日志脱敏 |
-| `expectEntryDate` | 是 | `application.check_in_date` | 格式化为 `yyyy-MM-dd` |
-| `departmentId` | 是 | `ihr_department.ihr_dept_id` | 按 `moka_department_code` 匹配 |
-| `email` | 否 | `candidate_base.moka_contact_email` | 直接映射 |
-| `sex` | 否 | `candidate_base.moka_gender` | 1→`MALE`，2→`FEMALE`，其他不传 |
-| `idCardNo` | 否 | `citizen.citizen_id` | 直接映射，日志脱敏 |
-| `staffType` | 否 | `application.hire_mode` | 1→`FULLTIME`，2→`INTERSHIP`，其他不传 |
-| `idCardType` | 否 | — | 未映射（Moka 证件类型与 iHR 枚举不一致，暂不传） |
-| `remark` | 否 | 主表 | 拼接 `职位:xxx; Offer部门:xxx; 阶段:xxx` |
+必填项仅 `staffName`、`mobile`、`expectEntryDate`、`departmentId`，缺失时按 7.3 节置 `SKIPPED`。全部同步字段（含紧急联系人、教育经历）与 Moka 原字段的对应关系见 **9.3 节**。
 
 ### 7.5 iHR 调用与重试
 
@@ -379,6 +367,98 @@ Flyway 脚本：`V26`（建 5 表）、`V27`（归档字段等调整）、`V32`�
 | `offer_status` | Step 1c / 薪资补数 | 同上 | `status` |
 | 紧急联系人 4 列 | Step 1d | `POST /api-platform/v2/data/ehrApplications` | 登记表自定义字段 |
 | 教育经历 N 行 | Step 1d | 同上 | `educationInfo` + 自定义字段 |
+
+### 9.3 iHR 同步字段 ↔ Moka 字段对应关系（全量）
+
+iHR 侧共涉及 3 个写接口，以下按接口列出**实际会同步的字段**；未列出的 iHR 字段均不传。
+
+#### 9.3.1 新增待入职（`POST .../entryForms/create`）
+
+| iHR 字段 | 必填 | 本地列 | Moka 原字段 | 转换规则 |
+|----------|------|--------|-------------|----------|
+| `staffName` | 是 | `candidate_base.moka_name` | `candidateBaseInfo.name` | 直接映射 |
+| `mobile` | 是 | `candidate_base.moka_contact_phone` | `candidateBaseInfo.contactInfo.phone` | 直接映射，日志脱敏 |
+| `expectEntryDate` | 是 | `application.check_in_date` | Offer 扩展 `checkInDate`（Step 1c 补全） | 格式化为 `yyyy-MM-dd` |
+| `departmentId` | 是 | `ihr_department.ihr_dept_id` | `application.moka_department_code` ← 职位详情 `departmentCode`（Step 1b 补全） | 按 `moka_department_code = department_code AND department_status='ENABLE'` 匹配 |
+| `email` | 否 | `candidate_base.moka_contact_email` | `candidateBaseInfo.contactInfo.email` | 直接映射 |
+| `sex` | 否 | `candidate_base.moka_gender` | `candidateBaseInfo.gender` | 1→`MALE`，2→`FEMALE`，其他不传 |
+| `idCardNo` | 否 | `citizen.citizen_id` | `candidateBaseInfo.citizen.citizenId` | 直接映射，日志脱敏 |
+| `staffType` | 否 | `application.hire_mode` | `application.hireMode` | 1→`FULLTIME`，2→`INTERSHIP`，其他不传 |
+| `remark` | 否 | `application` 多列拼接 | `job.jobTitle` / Offer 扩展 `hcmDepartmentName` / `stage.name` | 拼接 `职位:xxx; Offer部门:xxx; 阶段:xxx` |
+| `idCardType` | 否 | — | `candidateBaseInfo.citizen.certificateType` | **不映射**（Moka 与 iHR 枚举不一致，暂不传） |
+| `positionId` | 否 | — | — | 不传（Moka 职位 ID 与 iHR 职位 UUID 体系不同） |
+| `contractType` | 否 | — | — | 不传 |
+
+#### 9.3.2 修改员工基础信息（紧急联系人，`PUT /openapi/thirdparty/api/v1/staff/{staffId}`）
+
+| iHR 字段 | 必填 | 本地列 | Moka 原字段 | 转换规则 |
+|----------|------|--------|-------------|----------|
+| `emergencyContactName` | 否 | `candidate_base.emergency_contact_name` | EHR v2 customField `399165` | 去空格后传 |
+| `emergencyContactMobile` | 否 | `candidate_base.emergency_contact_phone` | EHR v2 customField `410633` | 去空格后传，日志脱敏 |
+| 自定义字段（key 由 `moka.entry-ihr.emergency-relation-field-key` 配置） | 否 | `candidate_base.emergency_contact_relation_ihr` | EHR v2 customField `412655` | Moka 关系文本 → iHR 下拉值；未命中映射时不传 |
+| `mobileNo` / `staffName` / `sex` 等 | — | — | — | **不传**（传 `mobileNo` 会触发企微解绑，禁止回写） |
+
+- 触发条件：紧急联系人姓名、电话、关系（iHR 值）三者任一非空；`staffId` 由手机号在 iHR 花名册（`persondetail`，在职优先）解析，解析不到则整体跳过。
+
+#### 9.3.3 创建教育经历 V2（`POST /openapi/thirdparty/api/staff/v1/educations/create`）
+
+| iHR 字段 | 必填 | 本地列 | Moka 原字段 | 转换规则 |
+|----------|------|--------|-------------|----------|
+| `staffId` | 是 | — | — | 由手机号在 `persondetail` 解析（非 entryId） |
+| `schoolName` | 是 | `education.school` | EHR v2 `educationInfo` 学校 | 去空格 |
+| `major` | 是 | `education.speciality` | EHR v2 `educationInfo` 专业 | 去空格 |
+| `entryDate` | 是 | `education.start_date` | EHR v2 `educationInfo` 入学时间 | `yyyy-MM` → `yyyy-MM-dd`（补 `-01`） |
+| `graduateDate` | 是 | `education.end_date` | EHR v2 `educationInfo` 毕业时间 | 同上 |
+| `diplomaType` | 否 | `education.academic_degree` | EHR v2 `educationInfo` 学历 | 学历文本经 `MokaEntryAcademicDegreeMappingConstants` 映射为 iHR 枚举 |
+| `flexAttributes[是否全日制 key]` | 否 | `education.is_full_time` | EHR v2 customField `399166` | 「是」→`true`，「否」→`false`，其他原样 |
+| `hasGotDegree` | 否 | — | — | 不传（无来源） |
+
+- 任必填字段（学校、专业、入学/毕业时间）为空时整条跳过，不调用 iHR。
+
+### 9.4 Moka 字段使用盘点与可下线数据库列
+
+> 依据：以「是否参与 iHR 同步、部门匹配或追溯」为判定标准。**本清单仅作为后续清理依据，不改变现有功能**；删除前必须评估查询依赖、索引、历史数据与下游系统，建议通过新增 Flyway 迁移删除，不改写历史脚本。
+
+#### 9.4.1 主表 `t_integration_moka_entry_application`
+
+| 列 | 当前用途 | 结论 |
+|----|---------|------|
+| `application_id` | 业务唯一键、全表关联 | 保留 |
+| `candidate_id` | 无业务使用（仅索引） | 可删除 |
+| `hire_mode` | `staffType` 映射 | 保留 |
+| `applied_at` / `moved_at` | 未使用 | 可删除 |
+| `moka_created_at` / `moka_updated_at` | 未使用 | 可删除 |
+| `moka_job_id` | Step 1b 查职位详情 | 保留 |
+| `moka_job_title` | `remark` 拼接 | 保留 |
+| `moka_pipeline_id` / `moka_pipeline_name` | 未使用 | 可删除 |
+| `moka_stage_id` / `moka_stage_type` | 未使用 | 可删除 |
+| `moka_stage_name` | `remark` 拼接 | 保留 |
+| `moka_owner_id` / `moka_owner_name` | 未使用 | 可删除 |
+| `moka_department_code` | iHR 部门匹配 | 保留 |
+| `check_in_date` | `expectEntryDate` 来源 | 保留 |
+| `salary_number` | 薪资补数目标列 | 保留 |
+| `offer_department_code` | 未参与匹配、未推送（值为 HCM 部门 ID） | 待确认：建议删除或重命名为 `hcm_department_id` |
+| `offer_department_name` | `remark` 拼接 | 保留 |
+| `offer_status` | 薪资缺口筛选条件 | 保留（或改为语义化标记列） |
+| `archived` / `archive_reason_id` / `archive_reason_type` / `archive_reason_name` / `archived_at` | 未使用（阶段固定为待入职） | 可删除 |
+| `sync_batch` | 同步批次追溯 | 保留 |
+| `created_at` / `updated_at` / `is_deleted` | 审计与逻辑删除 | 保留 |
+
+#### 9.4.2 其他表
+
+| 表 | 字段 | 当前用途 | 结论 |
+|----|------|---------|------|
+| `candidate_base` | `moka_name` / `moka_gender` / `moka_contact_phone` / `moka_contact_email` | iHR 姓名/性别/手机/邮箱 | 保留 |
+| `candidate_base` | `moka_age` / `moka_birth_date` / `moka_nationality` / `moka_experience` / `moka_candidate_created_at` / `moka_candidate_archived` / `moka_candidate_archived_at` / `moka_is_blacklist` / `moka_country_calling_code` | 未同步、未查询 | 可删除 |
+| `candidate_base` | `emergency_contact_name` / `emergency_contact_phone` / `emergency_contact_relation_ihr` | 紧急联系人推送 | 保留 |
+| `candidate_base` | `emergency_contact_relation`（Moka 原文） | 仅用于映射校验 | 可删除（保留 `_ihr` 值即可） |
+| `graduate_school` | 整表（`last_school` / `last_speciality` / `graduate_date` / `academic_degree` / `school_city_id`） | 未参与 iHR 推送（教育经历取 `education` 表） | 待确认：如无其他查询用途可整表下线 |
+| `citizen` | `citizen_id` | `idCardNo` | 保留 |
+| `citizen` | `certificate_type` / `id_card_sign_organization` / `id_card_validity` | 未推送 | 可删除 |
+| `education` | 全部列 | 教育经历 V2 推送 | 保留 |
+| `sync` | 全部列 | 推送状态与结果 | 保留 |
+
+> 结论：**待入职同步真正依赖的本地列约 20 个**（含 3 个补全字段、3 个紧急联系人字段与 7 个教育经历字段），其余列可在确认无查询依赖后逐步下线。字段清理须与 `DO`、`Mapper`（含 `upsert` SQL）、转换代码、索引与前端查询同步调整。
 
 ---
 

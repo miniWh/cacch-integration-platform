@@ -12,7 +12,6 @@
 | 需求标题 | {一句话描述需求} |
 | 需求类型 | feature / optimization / bug / integration |
 | 所属系统 | wecom / tencent-meeting / crm / oa / platform |
-| 优先级 | P0(紧急) / P1(高) / P2(中) / P3(低) |
 | 状态 | draft / reviewing / approved / in-progress / testing / done / closed |
 | 提出人 | {姓名} |
 | 提出日期 | YYYY-MM-DD |
