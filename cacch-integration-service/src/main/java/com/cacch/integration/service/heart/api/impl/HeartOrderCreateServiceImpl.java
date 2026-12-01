@@ -3,6 +3,7 @@ package com.cacch.integration.service.heart.api.impl;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.cacch.integration.common.config.heart.HeartProperties;
+import com.cacch.integration.common.constant.crm.CrmProductConstants;
 import com.cacch.integration.common.constant.heart.HeartBomConstants;
 import com.cacch.integration.common.constant.heart.HeartContractConstants;
 import com.cacch.integration.common.constant.heart.HeartOrderConstants;
@@ -15,9 +16,13 @@ import com.cacch.integration.common.result.ResultCode;
 import com.cacch.integration.entity.heart.HeartOrderSubmitDO;
 import com.cacch.integration.entity.heart.HeartPoDO;
 import com.cacch.integration.entity.heart.HeartPoItemDO;
+import com.cacch.integration.integration.crm.client.CrmProductClient;
 import com.cacch.integration.integration.crm.client.dto.CrmContractAddRequest;
 import com.cacch.integration.integration.crm.client.dto.CrmContractAddResponse;
 import com.cacch.integration.integration.crm.client.dto.CrmContractDetailItem;
+import com.cacch.integration.integration.crm.client.dto.CrmProductInfo;
+import com.cacch.integration.integration.crm.client.dto.CrmProductQueryRequest;
+import com.cacch.integration.integration.crm.client.dto.CrmProductQueryResponse;
 import com.cacch.integration.mapper.heart.HeartOrderSubmitMapper;
 import com.cacch.integration.mapper.heart.HeartPoItemMapper;
 import com.cacch.integration.mapper.heart.HeartPoMapper;
@@ -78,6 +83,8 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
 
     private final ICrmContractService crmContractService;
 
+    private final CrmProductClient crmProductClient;
+
     private final HeartProperties heartProperties;
 
     private final PlatformTransactionManager transactionManager;
@@ -135,6 +142,7 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
             if (CollectionUtils.isEmpty(items)) {
                 throw new BizException(ResultCode.PARAM_MISSING, "PO 明细为空, poNo=" + po.getPoNo());
             }
+            fillProductIds(po, items);
             request = buildRequest(po, items);
             savePayloadSnapshot(poId, request);
         } catch (BizException e) {
@@ -195,6 +203,89 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
         log.info("【{}】建单成功, poId={}, poNo={}, crmContractId={}, crmContractNo={}, durationMs={}",
                 LOG_BIZ, poId, po.getPoNo(), crmContractId, crmContractNo, durationMs);
         return HeartOrderCreateResult.created(crmContractId, crmContractNo);
+    }
+
+    /**
+     * 按物料编码补全 CRM 产品对象 ID
+     *
+     * <p>已有产品对象 ID 的明细跳过，同一物料编码在本次提交内只查询一次；
+     * 查询失败、未命中或物料编码为空时抛出 {@link BizException}，由建单流程写入失败原因并阻断提交。</p>
+     *
+     * @param po    PO 主表
+     * @param items 明细行
+     */
+    private void fillProductIds(HeartPoDO po, List<HeartPoItemDO> items) {
+        Map<String, String> resolved = new LinkedHashMap<>();
+        List<String> missing = new ArrayList<>();
+        for (HeartPoItemDO item : items) {
+            if (StringUtils.hasText(item.getProductId())) {
+                log.info("【{}】跳过产品对象ID查询：明细已有产品ID, poNo={}, lineNo={}, pdCode={}, productId={}",
+                        LOG_BIZ, po.getPoNo(), item.getLineNo(), item.getPdCode(), item.getProductId());
+                continue;
+            }
+            String pdCode = item.getPdCode() == null ? "" : item.getPdCode().trim();
+            if (pdCode.isEmpty()) {
+                missing.add("lineNo=" + item.getLineNo());
+                continue;
+            }
+            if (!resolved.containsKey(pdCode)) {
+                resolved.put(pdCode, queryProductId(po, pdCode));
+            }
+            String productId = resolved.get(pdCode);
+            if (!StringUtils.hasText(productId)) {
+                if (!missing.contains(pdCode)) {
+                    missing.add(pdCode);
+                }
+                continue;
+            }
+            item.setProductId(productId);
+            heartPoItemMapper.updateById(item);
+            log.info("【{}】回写产品对象ID, poNo={}, lineNo={}, pdCode={}, productId={}",
+                    LOG_BIZ, po.getPoNo(), item.getLineNo(), pdCode, productId);
+        }
+        if (!missing.isEmpty()) {
+            throw new BizException(ResultCode.PARAM_MISSING,
+                    "CRM产品对象ID缺失, poNo=" + po.getPoNo() + ", pdCode=" + String.join(";", missing));
+        }
+    }
+
+    /**
+     * 按物料编码查询 CRM 产品对象 ID（prd_id）
+     *
+     * @param po     PO 主表
+     * @param pdCode 物料编码
+     * @return 产品对象 ID；未命中或商品已删除时返回 {@code null}
+     */
+    private String queryProductId(HeartPoDO po, String pdCode) {
+        CrmProductQueryRequest query = new CrmProductQueryRequest();
+        query.setPageNumber(CrmProductConstants.DEFAULT_PAGE_NUMBER);
+        query.setPrdCode(pdCode);
+        CrmProductQueryResponse response;
+        try {
+            response = crmProductClient.queryProducts(query);
+        } catch (Exception e) {
+            log.error("【{}】CRM商品查询异常, poNo={}, pdCode={}", LOG_BIZ, po.getPoNo(), pdCode, e);
+            throw new BizException(ResultCode.INTEGRATION_ERROR,
+                    "CRM商品查询异常, poNo=" + po.getPoNo() + ", pdCode=" + pdCode + ", error=" + e.getMessage(), e);
+        }
+        if (!response.isSuccess()) {
+            log.error("【{}】CRM商品查询失败, poNo={}, pdCode={}, returnCode={}, returnMsg={}",
+                    LOG_BIZ, po.getPoNo(), pdCode, response.getReturnCode(), response.getReturnMsg());
+            throw new BizException(ResultCode.INTEGRATION_ERROR,
+                    "CRM商品查询失败, poNo=" + po.getPoNo() + ", pdCode=" + pdCode
+                            + ", return_code=" + response.getReturnCode() + ", return_msg=" + response.getReturnMsg());
+        }
+        List<CrmProductInfo> products = response.getResponseData();
+        if (CollectionUtils.isEmpty(products)) {
+            return null;
+        }
+        return products.stream()
+                .filter(product -> pdCode.equals(product.getPrdCode() == null ? null : product.getPrdCode().trim()))
+                .filter(product -> !CrmProductConstants.STATUS_DELETED.equals(product.getStatus()))
+                .map(CrmProductInfo::getPrdId)
+                .filter(StringUtils::hasText)
+                .findFirst()
+                .orElse(null);
     }
 
     /**
@@ -302,6 +393,13 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
         // ETD 为出运计划必填值，缺失时阻断建单并回写失败原因，禁止以当天日期兜底
         if (po.getEtd() == null) {
             throw new BizException(ResultCode.PARAM_MISSING, "ETD预计开船日期为空, poNo=" + po.getPoNo());
+        }
+        // 产品对象 ID 为报关明细必填值，缺失时阻断建单并回写失败原因
+        for (HeartPoItemDO item : items) {
+            if (!StringUtils.hasText(item.getProductId())) {
+                throw new BizException(ResultCode.PARAM_MISSING,
+                        "CRM产品对象ID为空, lineNo=" + item.getLineNo() + ", pdCode=" + item.getPdCode());
+            }
         }
 
         CrmContractAddRequest request = new CrmContractAddRequest();
@@ -460,7 +558,7 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
      */
     private Map<String, Object> buildCustomsRow(HeartPoItemDO item, LineMetrics metrics) {
         Map<String, Object> row = new LinkedHashMap<>();
-        row.put("field_kpfT7__c", StringUtils.hasText(item.getProductId()) ? item.getProductId() : item.getPdCode());
+        row.put("field_kpfT7__c", item.getProductId());
         row.put("field_o5i8Y__c", metrics.actualPrice());
         row.put("currency_type", HeartContractConstants.CURRENCY_CNY);
         row.put("exchange_rate", HeartContractConstants.EXCHANGE_RATE_ONE);
