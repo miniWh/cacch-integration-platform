@@ -299,6 +299,10 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
         if (!StringUtils.hasText(po.getAttachmentUrl())) {
             throw new BizException(ResultCode.PARAM_MISSING, "PO 附件 URL 为空, poNo=" + po.getPoNo());
         }
+        // ETD 为出运计划必填值，缺失时阻断建单并回写失败原因，禁止以当天日期兜底
+        if (po.getEtd() == null) {
+            throw new BizException(ResultCode.PARAM_MISSING, "ETD预计开船日期为空, poNo=" + po.getPoNo());
+        }
 
         CrmContractAddRequest request = new CrmContractAddRequest();
         request.setCustomerCode(heartProperties.getCrm().getCustomerCode());
@@ -433,7 +437,7 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
      */
     private Map<String, Object> buildShipmentRow(HeartPoDO po, HeartPoItemDO item, LineMetrics metrics) {
         Map<String, Object> row = new LinkedHashMap<>();
-        row.put("field_Gbeyu__c", po.getEtd() == null ? LocalDate.now().toString() : po.getEtd().toString());
+        row.put(HeartContractConstants.FIELD_SHIPMENT_ETD, po.getEtd().toString());
         row.put("field_VgRQI__c", StringUtils.hasText(item.getProductId()) ? item.getProductId() : item.getPdCode());
         row.put("field_KCPjb__c", metrics.pdCount());
         row.put("field_2AZ9H__c", metrics.actualPrice());

@@ -59,6 +59,11 @@ public final class HeartContractConstants {
     public static final String OBJECT_SHIPMENT_PLAN = "object_t3TPJ__c";
 
     /**
+     * 出运计划 ETD 预计开船日期字段 key（仅 object_t3TPJ__c 行使用）
+     */
+    public static final String FIELD_SHIPMENT_ETD = "field_qnF4Z__c";
+
+    /**
      * 费用从对象 key
      */
     public static final String OBJECT_FEE = "object_CmMeu__c";
