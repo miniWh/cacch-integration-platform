@@ -1,3 +1,9 @@
+---
+description: 第三方系统接口对接规范（Client 抽象基类/响应基类/常量三分类/测试端点）
+globs: **/cacch-integration-integration/**/*.java
+alwaysApply: false
+---
+
 # 第三方系统接口对接规范
 
 适用模块：`cacch-integration-integration`（第三方客户端封装）。覆盖勤策 CRM、企业微信、iHR、客如云等外部系统接口对接。

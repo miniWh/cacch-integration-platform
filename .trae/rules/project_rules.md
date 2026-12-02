@@ -1,10 +1,13 @@
 ---
-description: cacch-integration-platform 项目总规范（架构、编码、日志、事务、Git 提交等）
-alwaysApply: true
+description: cacch-integration-platform 项目完整规范手册（架构、编码、日志、事务、Git 提交等，按需查阅）
+alwaysApply: false
 ---
 
 # cacch-integration-platform 项目规则
 # 适用：Spring Boot 4 + Java 21 模块化单体集成中台
+
+> **常驻强约束**见 `.trae/rules/project-core-constraints.md`（核心红线）与 `.trae/rules/workflow-three-step.md`（三步流程）。
+> 本文件为完整参考手册（含细则、示例、需求文档模板），按需读取；两者冲突时以本文件原文为准。
 
 ---
 
