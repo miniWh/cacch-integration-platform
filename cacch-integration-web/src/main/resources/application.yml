@@ -262,6 +262,14 @@ fdd:
     - 南通泰禾化工股份有限公司
     - 上海泰禾国际贸易有限公司
 
+# ==================== 用友 NC 接口（公共占位） ====================
+# 实际地址请在 application-{profile}.yml 中覆盖；Token 按 usercode 申请后进程内缓存
+nc:
+  base-url: ${NC_BASE_URL:http://192.168.1.13:8071}
+  usercode: ${NC_USERCODE:qince}
+  # NC 未返回 token 有效期，按分钟缓存，过期后重新申请
+  token-cache-minutes: 20
+
 share-drive:
   protocol: smb
   root-path: "\\\\192.168.1.8\\国内登记资料"
