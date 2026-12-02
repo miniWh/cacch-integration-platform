@@ -1013,3 +1013,25 @@ revert: feat(wecom): 实现 Token Redis 缓存与自动刷新
 ### E. 环境适配
 
 - **E1 环境兼容**：命令与脚本需兼容当前 Windows / PowerShell 环境。
+
+---
+
+## 二十一、接口异常 Webhook 告警规范
+
+> 完整细则见 `.trae/rules/java-integration-exception-alert.md`，本节为同步摘要。
+
+Service 层调用第三方接口发生异常时，**必须**按以下链路告警，不得简化：
+
+```
+Client（异常转 BizException）→ Service（ERROR 日志 + publishEvent + 原样重抛）
+→ Manager 监听器（@EventListener + WebhookAlertCommand + IWeComWebhookManager）
+→ 企微群机器人
+```
+
+- **禁止** Service 直接注入 `IWeComWebhookManager` / `WeComWebhookClient`（违反依赖流向）。
+- **禁止** Client 层发告警；告警不得吞异常，发布事件后必须原样重抛。
+- 失败事件放 `common.event.{biz}`，用 `record`，字段含定位键（账号/单号/轮次）与 `reason`。
+- 新告警必须在 `common.enums.wecom.WebhookAlertEnum` 登记（biz、标题、默认对象、去重前缀、@ 策略）。
+- Manager 监听器放 `manager.{biz}.listener`，发送必须 try-catch 兜底，失败仅记 ERROR。
+- `dedupId` 使用可定位业务键，避免刷屏；告警内容禁止包含 token、appKey、secret。
+- 告警触发场景：超时/网络异常、三方非成功返回码、响应为空或关键字段缺失、鉴权失败或凭证未配置。
