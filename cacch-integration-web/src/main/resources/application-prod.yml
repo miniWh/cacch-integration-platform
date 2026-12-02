@@ -177,7 +177,6 @@ fdd:
 # Token 接口：POST {base-url}/uapws/rest/apiserver/getToken
 nc:
   base-url: ${NC_BASE_URL:http://10.80.65.10:8090}
-  usercode: ${NC_USERCODE:qince}
   # NC 未返回 token 有效期，按分钟缓存，过期后重新申请
   token-cache-minutes: 20
 

@@ -1,6 +1,5 @@
 package com.cacch.integration.service.nc.api.impl;
 
-import com.cacch.integration.common.config.nc.NcProperties;
 import com.cacch.integration.common.event.nc.NcTokenFetchFailedEvent;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.integration.nc.support.NcTokenSupport;
@@ -22,17 +21,15 @@ public class NcTokenServiceImpl implements INcTokenService {
 
     private final NcTokenSupport ncTokenSupport;
 
-    private final NcProperties ncProperties;
-
     private final ApplicationEventPublisher applicationEventPublisher;
 
     @Override
-    public String getToken() {
+    public String getToken(String usercode) {
         try {
-            return ncTokenSupport.getToken();
+            return ncTokenSupport.getToken(usercode);
         } catch (BizException e) {
-            log.error("【NcToken】获取 Token 终止, reason={}", e.getMessage());
-            applicationEventPublisher.publishEvent(new NcTokenFetchFailedEvent(ncProperties.getUsercode(), e.getMessage()));
+            log.error("【NcToken】获取 Token 终止, usercode={}, reason={}", usercode, e.getMessage());
+            applicationEventPublisher.publishEvent(new NcTokenFetchFailedEvent(usercode, e.getMessage()));
             throw e;
         }
     }

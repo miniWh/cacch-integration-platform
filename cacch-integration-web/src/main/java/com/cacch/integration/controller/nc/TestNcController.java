@@ -6,6 +6,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -22,13 +23,14 @@ public class TestNcController {
     private final INcTokenService ncTokenService;
 
     /**
-     * 获取 Token
+     * 按用户编码获取 Token
      *
+     * @param usercode 用户编码
      * @return NC 返回的访问令牌
      */
     @PostMapping("/token")
-    public Result<String> getToken() {
-        log.info("【NcToken】收到获取 Token 测试请求");
-        return Result.success(ncTokenService.getToken());
+    public Result<String> getToken(@RequestParam(value = "usercode", required = false) String usercode) {
+        log.info("【NcToken】收到获取 Token 测试请求, usercode={}", usercode);
+        return Result.success(ncTokenService.getToken(usercode));
     }
 }
