@@ -13,5 +13,5 @@ public final class NcTokenPathConstants {
     /**
      * 获取 Token 路径（POST）
      */
-    public static final String GET_TOKEN_PATH = "/uapws/rest/apiserver/getToken";
+    public static final String GET_TOKEN_PATH = "/uapws/rest/apiservice/getToken";
 }

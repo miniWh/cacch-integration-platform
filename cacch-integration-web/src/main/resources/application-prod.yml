@@ -174,7 +174,7 @@ fdd:
     - 上海晓明检测技术服务有限公司
 
 # ---------- 用友 NC ----------
-# Token 接口：POST {base-url}/uapws/rest/apiserver/getToken
+# Token 接口：POST {base-url}/uapws/rest/apiservice/getToken
 nc:
   base-url: ${NC_BASE_URL:http://10.80.65.10:8090}
   # NC 未返回 token 有效期，按分钟缓存，过期后重新申请
