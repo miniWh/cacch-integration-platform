@@ -1,5 +1,6 @@
 package com.cacch.integration.common.config.wecom;
 
+import lombok.Getter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.util.List;
@@ -11,6 +12,7 @@ import java.util.List;
  *
  * @author hongfu_zhou@cacch.com
  */
+@Getter
 @ConfigurationProperties(prefix = "wecom.webhook")
 public class WeComWebhookProperties {
 
@@ -18,29 +20,19 @@ public class WeComWebhookProperties {
     private final String key;
     private final List<String> mentionMobiles;
     private final long alertIntervalSeconds;
+    /**
+     * -- GETTER --
+     * 是否仅在 prod 环境真正发送，非生产环境只记录日志
+     */
+    private final boolean sendOnlyInProd;
 
     public WeComWebhookProperties(boolean enabled, String key, List<String> mentionMobiles,
-                                  long alertIntervalSeconds) {
+                                  long alertIntervalSeconds, Boolean sendOnlyInProd) {
         this.enabled = enabled;
         this.key = key != null ? key : "";
         this.mentionMobiles = mentionMobiles != null ? List.copyOf(mentionMobiles) : List.of();
         this.alertIntervalSeconds = alertIntervalSeconds > 0 ? alertIntervalSeconds : 1800L;
-    }
-
-    public boolean isEnabled() {
-        return enabled;
-    }
-
-    public String getKey() {
-        return key;
-    }
-
-    public List<String> getMentionMobiles() {
-        return mentionMobiles;
-    }
-
-    public long getAlertIntervalSeconds() {
-        return alertIntervalSeconds;
+        this.sendOnlyInProd = sendOnlyInProd == null || sendOnlyInProd;
     }
 
     /**
@@ -49,6 +41,6 @@ public class WeComWebhookProperties {
      * @return 是否可发送 Webhook 消息
      */
     public boolean isReady() {
-        return enabled && !key.isBlank();
+        return !enabled || key.isBlank();
     }
 }

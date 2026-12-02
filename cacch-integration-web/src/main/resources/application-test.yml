@@ -64,6 +64,8 @@ wecom:
     key: ${WECOM_WEBHOOK_KEY:}
     mention-mobiles: [ ]
     alert-interval-seconds: 1800
+    # 测试环境只记录日志，不发送企微消息（临时联调可改为 false）
+    send-only-in-prod: true
 
 # ---------- IHR 开放平台 OpenAPI ----------
 # 鉴权走 OAuth2 client_credentials（appKey:appSecret → Basic base64）

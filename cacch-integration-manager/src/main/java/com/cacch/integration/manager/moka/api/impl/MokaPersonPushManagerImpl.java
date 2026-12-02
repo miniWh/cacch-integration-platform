@@ -2,7 +2,8 @@ package com.cacch.integration.manager.moka.api.impl;
 
 import com.cacch.integration.common.constant.moka.MokaConstants;
 import com.cacch.integration.common.constant.moka.MokaPersonConstants;
-import com.cacch.integration.common.dto.wecom.WeComAlertCommand;
+import com.cacch.integration.common.dto.wecom.WebhookAlertCommand;
+import com.cacch.integration.common.enums.wecom.WebhookAlertEnum;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.common.result.ResultCode;
 import com.cacch.integration.entity.moka.MokaPersonDO;
@@ -204,15 +205,10 @@ public class MokaPersonPushManagerImpl implements IMokaPersonPushManager {
 
     private void alertReconcileFailed(String errorMessage) {
         String hourKey = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHH"));
-        weComWebhookManager.sendAlert(WeComAlertCommand.builder()
-                .biz("moka")
-                .title("Moka 人员推送对账失败")
-                .subject("pushToMoka")
+        weComWebhookManager.sendAlert(WebhookAlertCommand.builder(WebhookAlertEnum.MOKA_PERSON_RECONCILE)
                 .context("对账失败已终止推送，请检查 MOKA_API_KEY 与 V3 接口")
                 .errorMessage(errorMessage)
-                .dedupType("moka-person-reconcile")
                 .dedupId(hourKey)
-                .mention(true)
                 .build());
     }
 

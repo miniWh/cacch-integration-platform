@@ -33,7 +33,7 @@ public class WeComWebhookServiceImpl implements IWeComWebhookService {
 
     @Override
     public void sendMarkdown(String dedupKey, String markdownContent) {
-        if (!webhookProperties.isReady()) {
+        if (webhookProperties.isReady()) {
             log.info("【WeComWebhook】未启用或未配置 key，跳过发送");
             return;
         }
@@ -57,7 +57,7 @@ public class WeComWebhookServiceImpl implements IWeComWebhookService {
 
     @Override
     public void sendText(String dedupKey, String textContent, List<String> mentionMobiles) {
-        if (!webhookProperties.isReady()) {
+        if (webhookProperties.isReady()) {
             log.info("【WeComWebhook】未启用或未配置 key，跳过发送");
             return;
         }

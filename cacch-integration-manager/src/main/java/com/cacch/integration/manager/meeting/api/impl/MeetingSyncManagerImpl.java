@@ -5,7 +5,8 @@ import com.cacch.integration.common.constant.meeting.MeetingConstants;
 import com.cacch.integration.common.constant.meeting.MeetingSheetColumnDef;
 import com.cacch.integration.common.constant.wecom.WeComConstants;
 import com.cacch.integration.common.dto.meeting.MeetingCreateScanResult;
-import com.cacch.integration.common.dto.wecom.WeComAlertCommand;
+import com.cacch.integration.common.dto.wecom.WebhookAlertCommand;
+import com.cacch.integration.common.enums.wecom.WebhookAlertEnum;
 import com.cacch.integration.common.enums.meeting.MeetingMinutesStatusEnum;
 import com.cacch.integration.common.enums.meeting.MeetingRecordStatusEnum;
 import com.cacch.integration.common.enums.meeting.SmartTableTypeEnum;
@@ -76,7 +77,6 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class MeetingSyncManagerImpl implements IMeetingSyncManager {
 
-    private static final String BIZ = "meeting";
     private static final int RECORD_PAGE_SIZE = 100;
 
     private final ISmartTableService smartTableService;
@@ -737,13 +737,10 @@ public class MeetingSyncManagerImpl implements IMeetingSyncManager {
             smartTableService.markSyncSuccess(table.getId());
         } catch (Exception e) {
             smartTableService.markSyncError(table.getId(), e.getMessage());
-            weComWebhookManager.sendAlert(WeComAlertCommand.builder()
-                    .biz(BIZ)
-                    .title("智能表格扫描建会异常")
+            weComWebhookManager.sendAlert(WebhookAlertCommand.builder(WebhookAlertEnum.MEETING_TABLE_SCAN)
                     .subject(table.getTableName())
                     .context("smartTableId=" + table.getId() + ", docId=" + table.getDocId())
                     .error(e)
-                    .dedupType("table")
                     .dedupId(String.valueOf(table.getId()))
                     .build());
             log.info("【MeetingSync】扫描建会批次终止, smartTableId={}, docId={}, reason={}",

@@ -4,7 +4,8 @@ import com.cacch.integration.common.config.oa.ShareDirProvisionProperties;
 import com.cacch.integration.common.config.sharedrive.ShareDriveProperties;
 import com.cacch.integration.common.constant.oa.ShareDirProvisionConstants;
 import com.cacch.integration.common.dto.oa.OaRegShareDirProvisionResult;
-import com.cacch.integration.common.dto.wecom.WeComAlertCommand;
+import com.cacch.integration.common.dto.wecom.WebhookAlertCommand;
+import com.cacch.integration.common.enums.wecom.WebhookAlertEnum;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.entity.oa.OaRegShareDirProvisionDO;
 import com.cacch.integration.integration.oa.client.OaRegReportDbClient;
@@ -403,24 +404,17 @@ public class OaRegShareDirectoryProvisionManagerImpl implements IOaRegShareDirec
     // ── 告警 ──
 
     private void alertSmbUnavailable(String runId) {
-        weComWebhookManager.sendAlert(WeComAlertCommand.builder()
-                .biz("oa")
-                .title("共享盘目录治理：SMB 不可用")
-                .subject("目录治理任务终止")
+        weComWebhookManager.sendAlert(WebhookAlertCommand.builder(WebhookAlertEnum.OA_SHARE_DIR_SMB_UNAVAILABLE)
                 .context("runId=" + runId)
                 .errorMessage("共享盘不可用, 无法执行目录治理")
-                .dedupType("oa-share-dir-provision-smb")
                 .dedupId("smb-unavailable")
                 .build());
     }
 
     private void alertNotEmptySkipped(String runId, int count) {
-        weComWebhookManager.sendAlert(WeComAlertCommand.builder()
-                .biz("oa")
-                .title("共享盘目录治理：非空目录跳过删除")
+        weComWebhookManager.sendAlert(WebhookAlertCommand.builder(WebhookAlertEnum.OA_SHARE_DIR_NOT_EMPTY)
                 .subject(count + " 个「不需要」L3 目录非空, 已跳过删除")
                 .context("runId=" + runId + ", 请负责人手动清理后下轮自动删除")
-                .dedupType("oa-share-dir-provision-not-empty")
                 .dedupId(runId)
                 .build());
     }
@@ -486,16 +480,12 @@ public class OaRegShareDirectoryProvisionManagerImpl implements IOaRegShareDirec
                 ? String.join("；", failureLines.subList(0, MAX_ALERT_FAILURE_LINES))
                 + "；……其余 " + (failureLines.size() - MAX_ALERT_FAILURE_LINES) + " 项见治理记录表"
                 : String.join("；", failureLines);
-        weComWebhookManager.sendAlert(WeComAlertCommand.builder()
-                .biz("oa")
-                .title("共享盘目录治理：存在失败记录")
+        weComWebhookManager.sendAlert(WebhookAlertCommand.builder(WebhookAlertEnum.OA_SHARE_DIR_PROVISION_FAILED)
                 .subject(failedCount + " 条记录处理失败")
                 .context("runId=" + runId)
                 .detail(detail)
                 .errorMessage(errorSummary)
-                .dedupType("oa-share-dir-provision-failed")
                 .dedupId(runId)
-                .mention(true)
                 .build());
     }
 

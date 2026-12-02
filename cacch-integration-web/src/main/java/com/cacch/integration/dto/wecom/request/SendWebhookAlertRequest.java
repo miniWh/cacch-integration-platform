@@ -1,28 +1,22 @@
 package com.cacch.integration.dto.wecom.request;
 
-import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 
 /**
  * 手动触发 Webhook 告警请求（平台级）
+ *
  * @author hongfu_zhou@cacch.com
  */
 @Data
 public class SendWebhookAlertRequest {
 
     /**
-     * 业务域，如 meeting、apikey；测试时可填 platform
+     * 告警类型（WebhookAlertEnum 枚举名），为空时使用 WEBHOOK_MANUAL_TEST
      */
-    @NotBlank
-    private String biz = "platform";
+    private String alertType;
 
     /**
-     * 告警标题
-     */
-    private String title = "手动测试告警";
-
-    /**
-     * 告警对象（任务名、模块名等）
+     * 告警对象（任务名、模块名等），为空时使用类型默认对象
      */
     private String subject = "Webhook 连通性测试";
 

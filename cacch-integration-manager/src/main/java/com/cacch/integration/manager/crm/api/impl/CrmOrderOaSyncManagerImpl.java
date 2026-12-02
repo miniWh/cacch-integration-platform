@@ -6,7 +6,8 @@ import com.cacch.integration.common.constant.crm.CrmOaFormConstants;
 import com.cacch.integration.common.constant.oa.OaConstants;
 import com.cacch.integration.common.dto.crm.CrmOaUserMappingResult;
 import com.cacch.integration.common.dto.crm.CrmOrderOaSyncResult;
-import com.cacch.integration.common.dto.wecom.WeComAlertCommand;
+import com.cacch.integration.common.dto.wecom.WebhookAlertCommand;
+import com.cacch.integration.common.enums.wecom.WebhookAlertEnum;
 import com.cacch.integration.common.enums.crm.CrmDetailFetchStatusEnum;
 import com.cacch.integration.common.enums.crm.CrmOaSyncStatusEnum;
 import com.cacch.integration.common.exception.BizException;
@@ -40,8 +41,6 @@ import java.util.Map;
 @Component
 @RequiredArgsConstructor
 public class CrmOrderOaSyncManagerImpl implements ICrmOrderOaSyncManager {
-
-    private static final String BIZ = "crm";
 
     private final ICrmOrderService crmOrderService;
     private final ICrmOrderDetailService crmOrderDetailService;
@@ -215,15 +214,11 @@ public class CrmOrderOaSyncManagerImpl implements ICrmOrderOaSyncManager {
     }
 
     private void alertFailed(CrmOrderDetailDO detail, String errorMessage) {
-        weComWebhookManager.sendAlert(WeComAlertCommand.builder()
-                .biz(BIZ)
-                .title("CRM订单OA同步失败需人工介入")
+        weComWebhookManager.sendAlert(WebhookAlertCommand.builder(WebhookAlertEnum.CRM_ORDER_OA_SYNC_FAILED)
                 .subject("明细 " + detail.getCrmDetailId())
                 .context("orderNo=" + detail.getOrderNo() + ", detailId=" + detail.getId())
                 .errorMessage(errorMessage)
-                .dedupType("crm-oa-sync")
                 .dedupId(String.valueOf(detail.getId()))
-                .mention(true)
                 .build());
     }
 }

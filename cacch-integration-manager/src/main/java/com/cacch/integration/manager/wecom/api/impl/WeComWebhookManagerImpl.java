@@ -2,7 +2,7 @@ package com.cacch.integration.manager.wecom.api.impl;
 
 import com.cacch.integration.common.config.wecom.WeComWebhookProperties;
 import com.cacch.integration.common.constant.trace.TraceConstants;
-import com.cacch.integration.common.dto.wecom.WeComAlertCommand;
+import com.cacch.integration.common.dto.wecom.WebhookAlertCommand;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.common.result.ResultCode;
 import com.cacch.integration.manager.wecom.api.IWeComWebhookManager;
@@ -32,75 +32,99 @@ public class WeComWebhookManagerImpl implements IWeComWebhookManager {
 
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final int MAX_ERROR_LENGTH = 500;
+    private static final String PROD_PROFILE = "prod";
 
     private final IWeComWebhookService weComWebhookService;
     private final WeComWebhookProperties webhookProperties;
     private final Environment environment;
 
     @Override
-    public void sendAlert(WeComAlertCommand command) {
-        if (!webhookProperties.isReady()) {
+    public void sendAlert(WebhookAlertCommand command) {
+        if (isLogOnly()) {
+            logLogOnly(command);
+            return;
+        }
+        if (webhookProperties.isReady()) {
             log.info("【WeComWebhook】未启用，跳过告警, biz={}, title={}", command.getBiz(), command.getTitle());
             return;
         }
         String dedupKey = resolveDedupKey(command);
         String markdown = buildMarkdown(command);
         weComWebhookService.sendMarkdown(dedupKey, markdown);
-        if (command.isMention()) {
+        if (command.resolveMention()) {
             sendMentionText(command, dedupKey);
         }
         log.info("【WeComWebhook】平台告警已发送, biz={}, title={}", command.getBiz(), command.getTitle());
     }
 
     @Override
-    public void sendManualTest(WeComAlertCommand command) {
-        assertWebhookReady();
-        WeComAlertCommand testCommand = WeComAlertCommand.builder()
-                .biz(command.getBiz())
-                .title(StringUtils.hasText(command.getTitle()) ? command.getTitle() : "手动测试告警")
-                .subject(command.getSubject())
-                .context(command.getContext())
-                .detail(command.getDetail())
-                .errorMessage(command.getErrorMessage())
-                .error(command.getError())
-                .skipDedup(true)
-                .mention(command.isMention())
-                .build();
-        sendAlert(testCommand);
-        log.info("【WeComWebhook】手动测试告警已触发, biz={}", command.getBiz());
+    public void sendManualTest(WebhookAlertCommand command) {
+        if (!isLogOnly()) {
+            assertWebhookReady();
+        }
+        sendAlert(command);
+    }
+
+    /**
+     * 判断当前是否仅记录日志（非生产环境且开启 send-only-in-prod）
+     *
+     * @return true 表示只记录日志，不发送企微消息
+     */
+    private boolean isLogOnly() {
+        return webhookProperties.isSendOnlyInProd() && !isProdProfile();
+    }
+
+    private boolean isProdProfile() {
+        for (String profile : environment.getActiveProfiles()) {
+            if (PROD_PROFILE.equalsIgnoreCase(profile)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void logLogOnly(WebhookAlertCommand command) {
+        log.info("【Webhook】非生产环境仅记录不发送, env={}, biz={}, title={}, subject={}, dedupType={}, dedupId={}, context={}, detail={}, error={}",
+                resolveActiveProfile(), command.getBiz(), command.getTitle(), command.resolveSubject(),
+                command.getDedupType(), resolveDedupId(command), command.getContext(), command.getDetail(),
+                truncate(resolveErrorMessage(command), MAX_ERROR_LENGTH));
     }
 
     private void assertWebhookReady() {
-        if (!webhookProperties.isReady()) {
+        if (webhookProperties.isReady()) {
             throw new BizException(ResultCode.PARAM_INVALID,
                     "企微 Webhook 未启用或未配置 key，请在 wecom.webhook 中配置");
         }
     }
 
-    private void sendMentionText(WeComAlertCommand command, String dedupKey) {
+    private void sendMentionText(WebhookAlertCommand command, String dedupKey) {
         if (webhookProperties.getMentionMobiles().isEmpty()) {
             log.info("【WeComWebhook】跳过 @提醒, reason=未配置 mentionMobiles");
             return;
         }
         String textDedupKey = command.isSkipDedup() ? null : dedupKey + ":text";
         String prefix = StringUtils.hasText(command.getBiz()) ? command.getBiz() : "platform";
-        String text = String.format("[%s告警] %s: %s", prefix, command.getSubject(),
+        String text = String.format("[%s告警] %s: %s", prefix, command.resolveSubject(),
                 truncate(resolveErrorMessage(command), 200));
         weComWebhookService.sendText(textDedupKey, text, webhookProperties.getMentionMobiles());
     }
 
-    private String resolveDedupKey(WeComAlertCommand command) {
+    private String resolveDedupKey(WebhookAlertCommand command) {
         if (command.isSkipDedup()) {
             return null;
         }
         if (!StringUtils.hasText(command.getDedupType())) {
             return null;
         }
-        String dedupId = StringUtils.hasText(command.getDedupId()) ? command.getDedupId() : command.getSubject();
-        return buildDedupKey(command.getBiz(), command.getDedupType(), dedupId, resolveErrorMessage(command));
+        return buildDedupKey(command.getBiz(), command.getDedupType(),
+                resolveDedupId(command), resolveErrorMessage(command));
     }
 
-    private String buildMarkdown(WeComAlertCommand command) {
+    private String resolveDedupId(WebhookAlertCommand command) {
+        return StringUtils.hasText(command.getDedupId()) ? command.getDedupId() : command.resolveSubject();
+    }
+
+    private String buildMarkdown(WebhookAlertCommand command) {
         String traceId = MDC.get(TraceConstants.MDC_TRACE_ID);
         StringBuilder sb = new StringBuilder();
         sb.append("## ").append(command.getTitle()).append("\n");
@@ -108,7 +132,7 @@ public class WeComWebhookManagerImpl implements IWeComWebhookManager {
             sb.append("> **业务域**: ").append(escapeMarkdown(command.getBiz())).append("\n");
         }
         sb.append("> **对象**: <font color=\"warning\">")
-                .append(escapeMarkdown(command.getSubject())).append("</font>\n");
+                .append(escapeMarkdown(command.resolveSubject())).append("</font>\n");
         sb.append("> **环境**: ").append(resolveActiveProfile()).append("\n");
         sb.append("> **时间**: ").append(LocalDateTime.now().format(TIME_FMT)).append("\n");
         if (StringUtils.hasText(traceId)) {
@@ -125,7 +149,7 @@ public class WeComWebhookManagerImpl implements IWeComWebhookManager {
         return sb.toString();
     }
 
-    private String resolveErrorMessage(WeComAlertCommand command) {
+    private String resolveErrorMessage(WebhookAlertCommand command) {
         if (StringUtils.hasText(command.getErrorMessage())) {
             return command.getErrorMessage();
         }

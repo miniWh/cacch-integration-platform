@@ -4,7 +4,8 @@ import com.cacch.integration.common.config.oa.OaRegAttachmentSyncProperties;
 import com.cacch.integration.common.constant.oa.OaRegReportConstants;
 import com.cacch.integration.common.constant.sharedrive.ShareDriveConstants;
 import com.cacch.integration.common.dto.oa.OaRegAttachmentSyncResult;
-import com.cacch.integration.common.dto.wecom.WeComAlertCommand;
+import com.cacch.integration.common.dto.wecom.WebhookAlertCommand;
+import com.cacch.integration.common.enums.wecom.WebhookAlertEnum;
 import com.cacch.integration.common.enums.oa.OaRegAttachmentSyncStatusEnum;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.common.result.ResultCode;
@@ -185,7 +186,7 @@ public class OaRegAttachmentSyncManagerImpl implements IOaRegAttachmentSyncManag
             batch = oaRegReportDbClient.listFormMainIdsAfterCursor("0", formBatchSize, ownerFilter);
         }
         if (!batch.isEmpty()) {
-            String newCursor = batch.get(batch.size() - 1);
+            String newCursor = batch.getLast();
             formMainCursorService.saveLastFormMainId(newCursor);
             log.info("【{}】本批主表游标批次, previousCursor={}, newCursor={}, formCount={}, formMainIds={}",
                     BIZ, cursor, newCursor, batch.size(), batch);
@@ -319,9 +320,9 @@ public class OaRegAttachmentSyncManagerImpl implements IOaRegAttachmentSyncManag
     }
 
     private OaRegReportItemRow resolveOaRow(ShareDriveScannedItem scanned,
-                                          Long formMainId,
-                                          List<String> cursorBatchFormMainIds,
-                                          Map<String, List<OaRegReportItemRow>> ownerRowsCache) {
+                                            Long formMainId,
+                                            List<String> cursorBatchFormMainIds,
+                                            Map<String, List<OaRegReportItemRow>> ownerRowsCache) {
         List<OaRegReportItemRow> ownerRows = loadOwnerRows(
                 scanned.ownerName(), formMainId, cursorBatchFormMainIds, ownerRowsCache);
         String formMainIdFilter = formMainId != null && formMainId > 0 ? String.valueOf(formMainId) : null;
@@ -500,16 +501,12 @@ public class OaRegAttachmentSyncManagerImpl implements IOaRegAttachmentSyncManag
     }
 
     private void alertFailed(OaRegReportItemRow row, String errorMessage) {
-        weComWebhookManager.sendAlert(WeComAlertCommand.builder()
-                .biz("oa")
-                .title("国内登记报告附件同步失败需人工介入")
+        weComWebhookManager.sendAlert(WebhookAlertCommand.builder(WebhookAlertEnum.OA_REG_ATTACHMENT_FAILED)
                 .subject(row.itemName())
                 .context("formMainId=" + row.formMainId() + ", subRowId=" + row.subRowId()
                         + ", owner=" + row.ownerName())
                 .errorMessage(errorMessage)
-                .dedupType("oa-reg-attachment-sync")
                 .dedupId(String.valueOf(row.subRowId()))
-                .mention(true)
                 .build());
     }
 

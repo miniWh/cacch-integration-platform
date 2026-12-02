@@ -98,6 +98,8 @@ wecom:
     key: ${WECOM_WEBHOOK_KEY:}
     mention-mobiles: [ ]
     alert-interval-seconds: 1800
+    # 仅 prod 环境真正发送，本地/测试只输出带前缀日志，不发送企微消息
+    send-only-in-prod: true
 
 # ==================== IHR 开放平台 OpenAPI（公共占位） ====================
 # 实际值请在 application-{profile}.yml 中覆盖

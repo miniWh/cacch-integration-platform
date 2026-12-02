@@ -3,7 +3,8 @@ package com.cacch.integration.manager.mdm.emp.incremental.support;
 import com.cacch.integration.common.dto.batch.BatchProcessDetail;
 import com.cacch.integration.common.dto.batch.BatchProcessResult;
 import com.cacch.integration.common.dto.batch.BatchProcessStatus;
-import com.cacch.integration.common.dto.wecom.WeComAlertCommand;
+import com.cacch.integration.common.dto.wecom.WebhookAlertCommand;
+import com.cacch.integration.common.enums.wecom.WebhookAlertEnum;
 import com.cacch.integration.manager.wecom.api.IWeComWebhookManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -21,9 +22,6 @@ import java.time.format.DateTimeFormatter;
 @RequiredArgsConstructor
 public class MdmEmpIncrementalSyncAlerter {
 
-    private static final String WEBHOOK_BIZ = "人员主数据";
-    private static final String DEDUP_TYPE_PULL = "人员主数据拉取";
-    private static final String DEDUP_TYPE_PROCESS = "人员主数据处理";
     private static final DateTimeFormatter ALERT_HOUR_FMT = DateTimeFormatter.ofPattern("yyyyMMddHH");
     private static final int PROCESS_FAILURE_SAMPLE_LIMIT = 5;
 
@@ -65,52 +63,45 @@ public class MdmEmpIncrementalSyncAlerter {
         String dedupId = StringUtils.hasText(alert.dedupIdSuffix())
                 ? hourKey + alert.dedupIdSuffix()
                 : hourKey;
-        weComWebhookManager.sendAlert(WeComAlertCommand.builder()
-                .biz(WEBHOOK_BIZ)
-                .title(alert.title())
+        weComWebhookManager.sendAlert(WebhookAlertCommand.builder(alert.type())
                 .subject(alert.subject())
                 .context(alert.context())
                 .detail(alert.detail())
                 .errorMessage(alert.errorMessage())
                 .error(alert.error())
-                .dedupType(alert.dedupType())
                 .dedupId(dedupId)
-                .mention(true)
                 .build());
     }
 
     private record WebhookAlertParams(
-            String title,
+            WebhookAlertEnum type,
             String subject,
             String context,
             String detail,
             String errorMessage,
             Throwable error,
-            String dedupType,
             String dedupIdSuffix
     ) {
 
         static WebhookAlertParams pullStage(String errorMessage, Throwable error) {
             return new WebhookAlertParams(
-                    "人员增量 Pull 异常",
+                    WebhookAlertEnum.MDM_EMP_PULL,
                     "iHR增量Pull入队",
                     "从 iHR 拉取 additions/modifications 入队 stg_staff_record 失败",
                     null,
                     errorMessage,
                     error,
-                    DEDUP_TYPE_PULL,
                     null);
         }
 
         static WebhookAlertParams processStage(String errorMessage, Throwable error, int limit) {
             return new WebhookAlertParams(
-                    "人员增量 Process 异常",
+                    WebhookAlertEnum.MDM_EMP_PROCESS,
                     "iHR增量Process落库",
                     "limit=" + limit + "，从 stg_staff_record 认领并落库整轮终止",
                     null,
                     errorMessage,
                     error,
-                    DEDUP_TYPE_PROCESS,
                     ":stage");
         }
 
@@ -120,13 +111,12 @@ public class MdmEmpIncrementalSyncAlerter {
                     result.getTotalCount(), result.getSuccessCount(), result.getSkipCount(),
                     result.getFailureCount(), sample);
             return new WebhookAlertParams(
-                    "人员增量 Process 部分失败",
+                    WebhookAlertEnum.MDM_EMP_PROCESS_PARTIAL,
                     "iHR增量Process落库",
                     "limit=" + limit + "，本轮存在单员工拉取或落库失败",
                     detail,
                     "失败数=" + result.getFailureCount(),
                     null,
-                    DEDUP_TYPE_PROCESS,
                     ":partial:" + result.getFailureCount());
         }
 
