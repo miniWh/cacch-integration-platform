@@ -33,7 +33,8 @@ public class HeartMailOpenApiController {
     /**
      * 触发邮件拉取入库
      *
-     * <p>时间范围为空时由服务基于 Redis 时间游标续拉。</p>
+     * <p>传入 {@code startTime} 即为手动区间：严格按入参扫描，不读取 Redis 游标，区间内数据不会被跳过；
+     * 时间范围为空时才基于 Redis 时间游标续拉。</p>
      *
      * @param request 拉取时间范围，可为空
      * @return 拉取入库结果

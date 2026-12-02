@@ -123,13 +123,15 @@ public class HeartMailServiceImpl implements IHeartMailService {
         long begin = System.currentTimeMillis();
         try {
             retryFailedMails(result);
+            boolean manualMode = startTime != null;
             LocalDateTime queryStart = resolveWindowStart(startTime);
             LocalDateTime queryEnd = resolveEnd(endTime);
             validateRange(queryStart, queryEnd);
             log.info("【{}】{}", LOG_BIZ, HeartMailLogConstants.buildAction(
-                    "开始拉取并入库邮件, startTime=" + queryStart + ", endTime=" + queryEnd));
+                    "开始拉取并入库邮件, 模式=" + (manualMode ? "手动时间区间(不读游标)" : "增量游标")
+                            + ", startTime=" + queryStart + ", endTime=" + queryEnd));
             int batchSize = resolveMaxPerBatch();
-            Long sinceUid = redisCursorStore.readWindowUid(
+            Long sinceUid = manualMode ? null : redisCursorStore.readWindowUid(
                     HeartMailConstants.PULL_UID_CURSOR_REDIS_KEY, toEpochMillis(queryStart));
             int batchCount = 0;
             while (true) {
@@ -146,9 +148,11 @@ public class HeartMailServiceImpl implements IHeartMailService {
                     saveOneMail(result, mail);
                 }
                 long previousUid = sinceUid == null ? 0L : sinceUid;
-                redisCursorStore.writeWindowUid(HeartMailConstants.PULL_UID_CURSOR_REDIS_KEY,
-                        toEpochMillis(queryStart), batch.maxUid(),
-                        Duration.ofSeconds(HeartMailConstants.PULL_UID_CURSOR_TTL_SECONDS));
+                if (!manualMode) {
+                    redisCursorStore.writeWindowUid(HeartMailConstants.PULL_UID_CURSOR_REDIS_KEY,
+                            toEpochMillis(queryStart), batch.maxUid(),
+                            Duration.ofSeconds(HeartMailConstants.PULL_UID_CURSOR_TTL_SECONDS));
+                }
                 redisDistributedLock.renew(HeartMailConstants.PULL_LOCK_REDIS_KEY, lockToken,
                         Duration.ofSeconds(HeartMailConstants.PULL_LOCK_TTL_SECONDS));
                 log.info("【{}】{}", LOG_BIZ, HeartMailLogConstants.buildAction(
@@ -169,7 +173,9 @@ public class HeartMailServiceImpl implements IHeartMailService {
                     break;
                 }
             }
-            advancePullCursor(queryEnd);
+            if (!manualMode) {
+                advancePullCursor(queryEnd);
+            }
             result.setBatchCount(batchCount);
             result.setElapsedMs(System.currentTimeMillis() - begin);
             logRoundSummary(result);

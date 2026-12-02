@@ -28,7 +28,10 @@ public interface IHeartMailService {
      * <p>先重试历史失败邮件，再拉取指定区间的新邮件；正文与 PDF 附件一并落库，
      * 以 {@code mail_key}（Message-ID，缺失时 UID）去重，重复邮件跳过。</p>
      *
-     * @param startTime 开始时间，为空时取当天 00:00:00
+     * <p>传入 {@code startTime} 即为手动区间模式：完全以入参为准，不读取也不推进 Redis 游标，保证区间内数据全部扫描、不跳过；
+     * 未传时按时间游标增量拉取。</p>
+     *
+     * @param startTime 开始时间，非空时进入手动区间模式（不读游标），为空时取游标增量起点
      * @param endTime   结束时间，为空时取当天 23:59:59
      * @param roundId   本轮标识，用于失败告警去重
      * @return 执行结果（含拉取、重试、成功、失败、跳过统计与明细）
