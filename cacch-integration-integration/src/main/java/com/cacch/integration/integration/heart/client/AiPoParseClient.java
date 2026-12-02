@@ -37,7 +37,8 @@ import java.util.Map;
  * Heart PO AI 解析客户端（OpenAI 兼容对话补全接口）
  *
  * <p>链路：PDF 文本层抽取 → 文本模型结构化抽取 → JSON 解析。
- * 模型只做抄录，禁止计算与推断；密钥仅从配置（环境变量）读取，任何日志不得输出。</p>
+ * 模型只做抄录，禁止计算与推断；唯一例外是单箱量按「总升数 ÷ 总箱数」派生。
+ * 密钥仅从配置（环境变量）读取，任何日志不得输出。</p>
  *
  * @author hongfu_zhou@cacch.com
  */
@@ -94,15 +95,21 @@ public class AiPoParseClient implements IHeartPoParser {
             }
             
             规则：
-            1. 只抄录原文，禁止计算、四舍五入、补全或改写；
+            1. 只抄录原文，禁止计算、四舍五入、补全或改写；唯一例外是第 7 条的 unitsPerCarton 允许按「总升数 ÷ 总箱数」派生；
             2. 找不到的字段填 null，禁止编造；
             3. 数字不带千分位与货币符号；
             4. confidence 为整体抽取置信度（0~1），字段缺失或文本模糊时降低；
             5. 只输出 JSON，不要输出 markdown 代码块标记；
-            6. 明细行 quantity 取表格 L / LTR / 数量(L) 列的升数，严禁填箱数、件数、桶数；
-            7. 明细行同时存在「箱数」与「L」两列时：quantity 取 L 列，cartons 取箱数列，unitsPerCarton 取单箱量（每箱升数），三者严禁互换；
+            6. 明细行 quantity 取数量列括号内的总升数（如「(800 LTR)」填 800），严禁填箱数、托数、瓶数；
+            7. 数量列常见三行写法「80 cartons / 40 cartons × 2 pallets / (800 LTR)」，按以下规则归位：
+               - cartons（箱数）只取单独成行的总箱数，如上例填 80，严禁取「40 cartons」；
+               - quantity（升数）取括号内的总升数，如上例填 800；
+               - unitsPerCarton（单箱量，L/箱）用 quantity ÷ cartons 计算，如上例 800 ÷ 80 = 10，保留至多 4 位小数，且必须满足 cartons × unitsPerCarton = quantity；
+               - 「40 cartons × 2 pallets」为打托方式，原样写入 remark，不参与 cartons / quantity 计算；
+               - 产品列中的「500ml×20」「1L×12」「5L×4」等包装规格仅用于区分产品，严禁作为 cartons、unitsPerCarton 或 quantity 的来源；
             8. 目的地与目的国必须拆分到 destination / destinationCountry，禁止把「城市, 国家」整体写入 portOfDischarge；无法确定目的港时 portOfDischarge 填 null；
-            9. 明细行 productName 只填产品名称主体，productCode 只填规格代码本身（如 GA500、HWB1L）；容量与包装描述（如 500ml×20、1L×12）既不写入 productName 也不写入 productCode。例如原文「GlyphoACE-PRO GA500 500ml×20」填 productName=「GlyphoACE-PRO」、productCode=「GA500」。该筛选属于字段归位，不视为改写，不应触发第 1 条限制。
+            9. 明细行 productName 只填产品名称主体，productCode 只填规格代码本身（如 GA500、HWB1L）；容量与包装描述（如 500ml×20、1L×12）既不写入 productName 也不写入 productCode。例如原文「GlyphoACE-PRO GA500 500ml×20」填 productName=「GlyphoACE-PRO」、productCode=「GA500」。该筛选属于字段归位，不视为改写，不应触发第 1 条限制；
+            10. 页脚汇总行（如「20 pallets, 560 cartons, 8,976 LTR」「Total」）不是明细行，禁止生成 items。
             """;
 
     private final HeartProperties heartProperties;

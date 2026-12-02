@@ -8,7 +8,8 @@ import java.math.BigDecimal;
 /**
  * Heart PO 明细行解析结果
  *
- * <p>字段仅抄录 PO 原文，不做任何金额计算与编码转换。</p>
+ * <p>字段仅抄录 PO 原文，不做任何金额计算与编码转换；唯一派生字段为
+ * {@code unitsPerCarton = quantity ÷ cartons}（单箱量，L/箱）。</p>
  *
  * @author hongfu_zhou@cacch.com
  */
@@ -32,7 +33,7 @@ public class HeartPoItemInfo {
     private String productCode;
 
     /**
-     * 数量
+     * 数量（总升数，取数量列括号内 LTR）
      */
     private BigDecimal quantity;
 
@@ -57,7 +58,7 @@ public class HeartPoItemInfo {
     private Integer cartons;
 
     /**
-     * 单箱量
+     * 单箱量（L/箱，= 总升数 ÷ 总箱数）
      */
     private BigDecimal unitsPerCarton;
 
