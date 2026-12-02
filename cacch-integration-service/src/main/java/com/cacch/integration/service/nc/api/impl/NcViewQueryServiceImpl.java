@@ -16,6 +16,10 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.Map;
+
 /**
  * 用友 NC 视图数据查询服务实现
  *
@@ -48,7 +52,9 @@ public class NcViewQueryServiceImpl implements INcViewQueryService {
             if (response == null || !response.isSuccess()) {
                 throw new BizException(ResultCode.INTEGRATION_ERROR, "用友NC视图查询失败：" + resolveFailReason(response));
             }
-            return response.getData();
+            NcViewQueryData data = response.getData();
+            normalizeNumbers(data);
+            return data;
         } catch (BizException e) {
             log.error("【NcViewQuery】查询终止, usercode={}, viewname={}, code={}, reason={}",
                     usercode, viewname, code, e.getMessage());
@@ -74,6 +80,34 @@ public class NcViewQueryServiceImpl implements INcViewQueryService {
         }
         if (!StringUtils.hasText(code)) {
             throw new BizException(ResultCode.PARAM_INVALID, "code 不能为空");
+        }
+    }
+
+    /**
+     * 规范行内浮点数值为 BigDecimal
+     *
+     * <p>视图字段以 Map 承载，Jackson 默认把浮点解析为 Double，存在精度丢失
+     * 与科学计数法展示问题（如 1.564554392E7）；此处按原始十进制字符串还原为
+     * BigDecimal，保证金额精度与普通小数展示。</p>
+     *
+     * @param data 查询结果，可为空
+     */
+    private void normalizeNumbers(NcViewQueryData data) {
+        if (data == null || data.getRecords() == null) {
+            return;
+        }
+        for (Map<String, Object> record : data.getRecords()) {
+            if (record == null) {
+                continue;
+            }
+            record.replaceAll((key, value) -> {
+                if (value instanceof Float || value instanceof Double) {
+                    BigDecimal decimal = new BigDecimal(String.valueOf(value));
+                    // scale < 0 表示数值为整数（如 1.0E10），补全到 0 位小数，无需舍入
+                    return decimal.scale() < 0 ? decimal.setScale(0, RoundingMode.UNNECESSARY) : decimal;
+                }
+                return value;
+            });
         }
     }
 
