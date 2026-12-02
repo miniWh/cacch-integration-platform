@@ -6,6 +6,8 @@ import com.cacch.integration.common.constant.heart.HeartPoParseConstants;
 import com.cacch.integration.common.constant.heart.HeartPoProcessStatusConstants;
 import com.cacch.integration.common.constant.heart.HeartPoRuleConstants;
 import com.cacch.integration.common.constant.heart.HeartPoRuleLogConstants;
+import com.cacch.integration.common.event.heart.HeartPoBlockedEvent;
+import com.cacch.integration.common.event.heart.HeartPoValidateFailedEvent;
 import com.cacch.integration.entity.heart.HeartPoDO;
 import com.cacch.integration.entity.heart.HeartPoItemDO;
 import com.cacch.integration.mapper.heart.HeartPoItemMapper;
@@ -13,6 +15,7 @@ import com.cacch.integration.mapper.heart.HeartPoMapper;
 import com.cacch.integration.service.heart.api.IHeartPoValidateService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -55,8 +58,10 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
 
     private final PlatformTransactionManager transactionManager;
 
+    private final ApplicationEventPublisher applicationEventPublisher;
+
     @Override
-    public int validatePendingPos(int maxPerRound) {
+    public int validatePendingPos(int maxPerRound, String roundId) {
         int limit = maxPerRound <= 0 ? HeartPoRuleConstants.VALIDATE_MAX_PER_ROUND : maxPerRound;
         List<HeartPoDO> pending = heartPoMapper.selectList(Wrappers.<HeartPoDO>lambdaQuery()
                 .eq(HeartPoDO::getProcessStatus, HeartPoProcessStatusConstants.PARSED)
@@ -70,7 +75,7 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
         int passed = 0;
         for (HeartPoDO po : pending) {
             try {
-                if (validateOne(po)) {
+                if (validateOne(po, roundId)) {
                     passed++;
                 }
             } catch (Exception e) {
@@ -78,6 +83,7 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
                 log.info("【{}】单条 PO 校验异常, 保留待校验状态等待下轮, poId={}, poNo={}, reason={}",
                         LOG_BIZ, po.getId(), po.getPoNo(), e.getMessage());
                 log.error("【{}】单条 PO 校验失败, poId={}, poNo={}", LOG_BIZ, po.getId(), po.getPoNo(), e);
+                applicationEventPublisher.publishEvent(new HeartPoValidateFailedEvent(roundId, po.getPoNo(), e.getMessage()));
             }
         }
         log.info("【{}】规则校验完成, 待校验 {} 条, 通过 {} 条", LOG_BIZ, pending.size(), passed);
@@ -87,15 +93,16 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
     /**
      * 校验单个 PO
      *
-     * @param po PO 主表
+     * @param po      PO 主表
+     * @param roundId 轮次标识
      * @return true 表示校验通过并已推进状态
      */
-    private boolean validateOne(HeartPoDO po) {
+    private boolean validateOne(HeartPoDO po, String roundId) {
         List<HeartPoItemDO> items = heartPoItemMapper.selectList(Wrappers.<HeartPoItemDO>lambdaQuery()
                 .eq(HeartPoItemDO::getPoId, po.getId())
                 .orderByAsc(HeartPoItemDO::getLineNo));
         if (items.isEmpty()) {
-            markManualReview(po, List.of("PO 明细为空"));
+            markManualReview(po, List.of("PO 明细为空"), roundId);
             return false;
         }
 
@@ -181,7 +188,7 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
         }
 
         if (!reasons.isEmpty()) {
-            markManualReview(po, reasons);
+            markManualReview(po, reasons, roundId);
             return false;
         }
 
@@ -284,8 +291,9 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
      *
      * @param po      PO 主表
      * @param reasons 不通过原因
+     * @param roundId 轮次标识
      */
-    private void markManualReview(HeartPoDO po, List<String> reasons) {
+    private void markManualReview(HeartPoDO po, List<String> reasons, String roundId) {
         String reason = truncate(String.join(HeartPoParseConstants.WARNING_SEPARATOR, reasons));
         HeartPoDO latest = heartPoMapper.selectById(po.getId());
         String remark = latest == null ? null : latest.getRemark();
@@ -306,6 +314,8 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
                 .set(HeartPoDO::getUpdatedAt, LocalDateTime.now()));
         log.info("【{}】PO 规则校验不通过, 转人工复核, poId={}, poNo={}, reason={}",
                 LOG_BIZ, po.getId(), po.getPoNo(), reason);
+        applicationEventPublisher.publishEvent(new HeartPoBlockedEvent(roundId, po.getPoNo(), po.getCacPoNo(),
+                HeartPoProcessStatusConstants.MANUAL_REVIEW, reason, true));
     }
 
     /**

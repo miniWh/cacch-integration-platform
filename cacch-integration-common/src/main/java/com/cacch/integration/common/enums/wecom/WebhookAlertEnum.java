@@ -108,6 +108,10 @@ public enum WebhookAlertEnum {
      */
     HEART_PO_CREATE_FAILED("heart", "Heart 建单失败需人工介入", "PO 建单", "heart-po-create", true),
     /**
+     * Heart PO 流程阶段异常（校验 / 建单阶段）
+     */
+    HEART_PO_FLOW_TASK("heart", "Heart PO 流程异常", "PO 流程", "heart-po-flow", true),
+    /**
      * 人员增量 Pull 阶段异常
      */
     MDM_EMP_PULL("mdm", "人员增量 Pull 异常", "iHR增量Pull入队", "人员主数据拉取", true),

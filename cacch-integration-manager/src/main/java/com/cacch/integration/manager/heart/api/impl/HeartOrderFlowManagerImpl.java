@@ -115,8 +115,8 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 new HeartFlowStage(STAGE_PULL, WebhookAlertEnum.HEART_MAIL_PULL_TASK, this::pullMails),
                 new HeartFlowStage(STAGE_PARSE, WebhookAlertEnum.HEART_MAIL_PARSE_TASK,
                         ctx -> parseMails(ctx, HeartPoParseConstants.PARSE_MAX_PER_ROUND)),
-                new HeartFlowStage(STAGE_VALIDATE, null, this::validatePos),
-                new HeartFlowStage(STAGE_SUBMIT, null, this::submitPendingPos)));
+                new HeartFlowStage(STAGE_VALIDATE, WebhookAlertEnum.HEART_PO_FLOW_TASK, this::validatePos),
+                new HeartFlowStage(STAGE_SUBMIT, WebhookAlertEnum.HEART_PO_FLOW_TASK, this::submitPendingPos)));
         log.info("【{}】本轮订单提交完成, roundId={}, 成功={} 条, 失败={} 条, 是否还有剩余={}, 耗时={}ms",
                 HeartOrderLogConstants.LOG_BIZ, context.getRoundId(), context.getSuccessCount(),
                 context.getFailedCount(), context.isHasMore(), System.currentTimeMillis() - begin);
@@ -183,12 +183,13 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     /**
      * 对待校验 PO 执行规则校验
      *
-     * <p>校验失败只转人工复核，不阻塞同批其余 PO 的建单流程。</p>
+     * <p>校验失败转人工复核、单条校验异常均发布事件，由告警监听器统一发送。</p>
      *
      * @param context 流程上下文
      */
     private void validatePos(HeartFlowContext context) {
-        int passed = heartPoValidateService.validatePendingPos(HeartPoRuleConstants.VALIDATE_MAX_PER_ROUND);
+        int passed = heartPoValidateService.validatePendingPos(HeartPoRuleConstants.VALIDATE_MAX_PER_ROUND,
+                context.getRoundId());
         log.info("【{}】PO 规则校验完成, roundId={}, 通过 {} 条",
                 HeartOrderLogConstants.LOG_BIZ, context.getRoundId(), passed);
     }

@@ -6,6 +6,7 @@ import com.cacch.integration.common.enums.wecom.WebhookAlertEnum;
 import com.cacch.integration.common.event.heart.HeartMailParseFailedEvent;
 import com.cacch.integration.common.event.heart.HeartMailSaveFailedEvent;
 import com.cacch.integration.common.event.heart.HeartPoBlockedEvent;
+import com.cacch.integration.common.event.heart.HeartPoValidateFailedEvent;
 import com.cacch.integration.manager.wecom.api.IWeComWebhookManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -73,6 +74,21 @@ public class HeartFlowAlertListener {
                 .subject(event.poNo())
                 .context("CAC PO: " + event.cacPoNo())
                 .errorMessage(event.message())
+                .dedupId(event.roundId() + ":" + event.poNo())
+                .build());
+    }
+
+    /**
+     * 单条 PO 校验异常告警
+     *
+     * @param event 校验异常事件
+     */
+    @EventListener
+    public void onPoValidateFailed(HeartPoValidateFailedEvent event) {
+        send(WebhookAlertCommand.builder(WebhookAlertEnum.HEART_PO_FLOW_TASK)
+                .subject(event.poNo())
+                .context("PO 规则校验")
+                .errorMessage(event.reason())
                 .dedupId(event.roundId() + ":" + event.poNo())
                 .build());
     }

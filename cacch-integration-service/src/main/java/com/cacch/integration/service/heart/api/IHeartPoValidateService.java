@@ -15,7 +15,8 @@ public interface IHeartPoValidateService {
      * 校验处于 {@code PARSED} 状态的 PO 并推进状态
      *
      * @param maxPerRound 单轮最多校验条数，小于等于 0 时使用默认值
+     * @param roundId     轮次标识，用于阻断与异常告警去重
      * @return 校验通过条数
      */
-    int validatePendingPos(int maxPerRound);
+    int validatePendingPos(int maxPerRound, String roundId);
 }
