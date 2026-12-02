@@ -1,5 +1,7 @@
 package com.cacch.integration.service.heart.api;
 
+import com.cacch.integration.common.dto.heart.HeartPoParseRoundResult;
+
 /**
  * Heart 邮件 PO 解析服务
  *
@@ -13,8 +15,8 @@ public interface IHeartPoParseService {
     /**
      * 解析待处理邮件并落库 PO 记录
      *
-     * @param maxPerRound 单轮最多解析邮件数，小于等于 0 时取默认值
-     * @return 本轮新增 PO 条数
+     * @param maxPerRound 单批最多解析邮件数，小于等于 0 时取默认值
+     * @return 本轮解析结果（新增 PO 数 + 失败明细）
      */
-    int parsePendingMails(int maxPerRound);
+    HeartPoParseRoundResult parsePendingMails(int maxPerRound);
 }

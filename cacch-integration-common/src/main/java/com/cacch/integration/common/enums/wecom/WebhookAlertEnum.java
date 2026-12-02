@@ -82,6 +82,32 @@ public enum WebhookAlertEnum {
      */
     MOKA_PERSON_RECONCILE("moka", "Moka 人员推送对账失败", "pushToMoka", "moka-person-reconcile", true),
     /**
+     * Heart 邮件拉取任务异常
+     */
+    HEART_MAIL_PULL_TASK("heart", "Heart 邮件拉取任务异常", "邮件拉取入库", "task", true),
+    /**
+     * Heart 邮件解析任务异常
+     */
+    HEART_MAIL_PARSE_TASK("heart", "Heart 邮件解析任务异常", "邮件解析", "task", true),
+    /**
+     * Heart 单封邮件入库失败需人工介入
+     */
+    HEART_MAIL_SAVE_FAILED("heart", "Heart 邮件入库失败需人工介入", "邮件入库",
+            "heart-mail-save", false),
+    /**
+     * Heart 单封邮件解析失败需人工介入
+     */
+    HEART_MAIL_PARSE_FAILED("heart", "Heart 邮件解析失败需人工介入", "邮件解析",
+            "heart-mail-parse", false),
+    /**
+     * Heart PO 转人工需处理
+     */
+    HEART_PO_MANUAL_REVIEW("heart", "Heart PO 转人工需处理", "PO 处理", "heart-po-manual", true),
+    /**
+     * Heart PO 建单失败需人工介入
+     */
+    HEART_PO_CREATE_FAILED("heart", "Heart 建单失败需人工介入", "PO 建单", "heart-po-create", true),
+    /**
      * 人员增量 Pull 阶段异常
      */
     MDM_EMP_PULL("mdm", "人员增量 Pull 异常", "iHR增量Pull入队", "人员主数据拉取", true),

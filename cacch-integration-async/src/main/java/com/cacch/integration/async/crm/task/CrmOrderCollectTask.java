@@ -1,7 +1,8 @@
 package com.cacch.integration.async.crm.task;
 
 import com.cacch.integration.async.support.ScheduledTaskGuard;
-import com.cacch.integration.common.dto.wecom.WeComAlertCommand;
+import com.cacch.integration.common.dto.wecom.WebhookAlertCommand;
+import com.cacch.integration.common.enums.wecom.WebhookAlertEnum;
 import com.cacch.integration.manager.crm.api.ICrmOrderCollectManager;
 import com.cacch.integration.manager.wecom.api.IWeComWebhookManager;
 import lombok.RequiredArgsConstructor;
@@ -43,14 +44,10 @@ public class CrmOrderCollectTask {
             } catch (Exception e) {
                 log.info("【CrmTask】{}异常终止, reason={}", TASK_NAME, e.getMessage());
                 log.error("【CrmTask】{}失败", TASK_NAME, e);
-                weComWebhookManager.sendAlert(WeComAlertCommand.builder()
-                        .biz(BIZ)
-                        .title("定时同步任务异常")
+                weComWebhookManager.sendAlert(WebhookAlertCommand.builder(WebhookAlertEnum.CRM_ORDER_COLLECT)
                         .subject(TASK_NAME)
                         .error(e)
-                        .dedupType("task")
                         .dedupId(TASK_NAME)
-                        .mention(true)
                         .build());
             }
         });

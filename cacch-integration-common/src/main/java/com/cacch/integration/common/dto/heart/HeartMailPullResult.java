@@ -25,4 +25,14 @@ public class HeartMailPullResult extends BatchProcessResult<HeartMailPullItem> {
      * 本轮重试处理的历史失败邮件数
      */
     private int retried;
+
+    /**
+     * 本轮续拉批次数量
+     */
+    private int batchCount;
+
+    /**
+     * 本轮耗时（毫秒）
+     */
+    private long elapsedMs;
 }

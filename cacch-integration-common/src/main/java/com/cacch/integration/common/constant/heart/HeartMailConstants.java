@@ -1,5 +1,7 @@
 package com.cacch.integration.common.constant.heart;
 
+import com.cacch.integration.common.constant.redis.RedisConstants;
+
 import java.time.LocalTime;
 import java.util.Set;
 
@@ -24,7 +26,7 @@ public final class HeartMailConstants {
     public static final String DEFAULT_FOLDER = "INBOX";
 
     /**
-     * 单轮最多处理邮件数
+     * 单批处理邮件数（非单轮上限，单轮会持续分批直到时间窗拉完）
      */
     public static final Integer DEFAULT_MAX_PER_ROUND = 20;
 
@@ -47,6 +49,46 @@ public final class HeartMailConstants {
      * Message-ID 缺失时去重键前缀
      */
     public static final String MAIL_KEY_UID_PREFIX = "UID:";
+
+    /**
+     * Message-ID 与 UID 均缺失时，按内容摘要合成的去重键前缀
+     */
+    public static final String MAIL_KEY_HASH_PREFIX = "HASH:";
+
+    /**
+     * 拉取分布式锁 Key
+     */
+    public static final String PULL_LOCK_REDIS_KEY = RedisConstants.KEY_PREFIX + "heart:mail:pull:lock";
+
+    /**
+     * 拉取时间游标 Key（值：最后成功拉取窗口结束时间的 epoch millis）
+     */
+    public static final String PULL_CURSOR_REDIS_KEY = RedisConstants.KEY_PREFIX + "heart:mail:pull:cursor";
+
+    /**
+     * 窗口内 UID 游标 Key（值：窗口起点epoch|已处理最大UID）
+     */
+    public static final String PULL_UID_CURSOR_REDIS_KEY = RedisConstants.KEY_PREFIX + "heart:mail:pull:uid";
+
+    /**
+     * 邮件解析游标 Key（值：最后处理成功的邮件 id）
+     */
+    public static final String PARSE_CURSOR_REDIS_KEY = RedisConstants.KEY_PREFIX + "heart:mail:parse:cursor";
+
+    /**
+     * 拉取锁过期时间（秒），每批完成后续期
+     */
+    public static final long PULL_LOCK_TTL_SECONDS = 1800L;
+
+    /**
+     * 拉取窗口重叠分钟数，避免边界邮件漏拉
+     */
+    public static final int PULL_OVERLAP_MINUTES = 10;
+
+    /**
+     * 窗内 UID 游标过期时间（秒），窗口推进后自动失效
+     */
+    public static final long PULL_UID_CURSOR_TTL_SECONDS = 172800L;
 
     /**
      * 正文单段最大字符数（超出截断）

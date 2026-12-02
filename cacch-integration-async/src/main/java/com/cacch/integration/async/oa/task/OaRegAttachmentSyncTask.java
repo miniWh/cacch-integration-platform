@@ -3,7 +3,8 @@ package com.cacch.integration.async.oa.task;
 import com.cacch.integration.async.support.ScheduledTaskGuard;
 import com.cacch.integration.common.config.oa.OaRegAttachmentSyncProperties;
 import com.cacch.integration.common.constant.oa.OaRegReportConstants;
-import com.cacch.integration.common.dto.wecom.WeComAlertCommand;
+import com.cacch.integration.common.dto.wecom.WebhookAlertCommand;
+import com.cacch.integration.common.enums.wecom.WebhookAlertEnum;
 import com.cacch.integration.manager.oa.api.IOaRegAttachmentSyncManager;
 import com.cacch.integration.manager.wecom.api.IWeComWebhookManager;
 import lombok.RequiredArgsConstructor;
@@ -48,14 +49,10 @@ public class OaRegAttachmentSyncTask {
             } catch (Exception e) {
                 log.info("【OaTask】{}异常终止, reason={}", TASK_NAME, e.getMessage());
                 log.error("【OaTask】{}失败", TASK_NAME, e);
-                weComWebhookManager.sendAlert(WeComAlertCommand.builder()
-                        .biz(BIZ)
-                        .title("定时同步任务异常")
+                weComWebhookManager.sendAlert(WebhookAlertCommand.builder(WebhookAlertEnum.OA_REG_ATTACHMENT_SYNC_TASK)
                         .subject(TASK_NAME)
                         .error(e)
-                        .dedupType("task")
                         .dedupId(OaRegReportConstants.LOG_BIZ)
-                        .mention(true)
                         .build());
             }
         });

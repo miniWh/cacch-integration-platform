@@ -6,6 +6,7 @@ import com.cacch.integration.common.constant.heart.HeartMailLogConstants;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.common.result.ResultCode;
 import com.cacch.integration.integration.heart.client.dto.HeartMailAttachmentInfo;
+import com.cacch.integration.integration.heart.client.dto.HeartMailBatch;
 import com.cacch.integration.integration.heart.client.dto.HeartMailInfo;
 import jakarta.mail.Folder;
 import jakarta.mail.Message;
@@ -34,6 +35,7 @@ import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.HexFormat;
 import java.util.List;
@@ -107,6 +109,23 @@ public class HeartMailClient {
     }
 
     /**
+     * 拉取指定时间区间内的一批邮件，并下载正文与 PDF 附件
+     *
+     * <p>按 IMAP UID 升序分批：仅返回 UID 大于 {@code sinceUid} 的邮件，
+     * 单批最多 {@code batchSize} 封；{@code hasMore} 表示时间窗内是否还有剩余邮件。</p>
+     *
+     * @param startTime 开始时间（含）
+     * @param endTime   结束时间（含）
+     * @param sinceUid  已处理的最大 UID，为空表示从窗口起点开始
+     * @param batchSize 单批最大封数，小于等于 0 时取配置默认值
+     * @return 分批拉取结果
+     */
+    public HeartMailBatch fetchMailBatch(LocalDateTime startTime, LocalDateTime endTime,
+                                         Long sinceUid, int batchSize) {
+        return fetchBatch(startTime, endTime, sinceUid, batchSize, true);
+    }
+
+    /**
      * 拉取邮件（摘要或带内容）
      *
      * <p>按收件时间区间检索，已读/未读邮件均返回，由调用方按去重键幂等过滤。</p>
@@ -117,15 +136,33 @@ public class HeartMailClient {
      * @return 邮件列表
      */
     private List<HeartMailInfo> fetch(LocalDateTime startTime, LocalDateTime endTime, boolean withContent) {
+        int maxPerRound = heartProperties.getMail().getMaxPerRound() == null
+                ? HeartMailConstants.DEFAULT_MAX_PER_ROUND : heartProperties.getMail().getMaxPerRound();
+        return fetchBatch(startTime, endTime, null, maxPerRound, withContent).mails();
+    }
+
+    /**
+     * 拉取邮件批次（内部实现）
+     *
+     * <p>腾讯企业邮对 JavaMail 的 LE 条件（生成 OR BEFORE ... ON ...）解析异常，
+     * 上界改用 LT 次日 00:00 表达。</p>
+     *
+     * @param startTime   开始时间（含）
+     * @param endTime     结束时间（含）
+     * @param sinceUid    已处理的最大 UID，为空表示不限
+     * @param batchSize   单批最大封数
+     * @param withContent 是否下载正文与附件
+     * @return 分批拉取结果
+     */
+    private HeartMailBatch fetchBatch(LocalDateTime startTime, LocalDateTime endTime,
+                                      Long sinceUid, int batchSize, boolean withContent) {
         HeartProperties.Mail mail = heartProperties.getMail();
         String host = mail.getHost();
         int port = mail.getPort();
-        int maxPerRound = mail.getMaxPerRound() == null
-                ? HeartMailConstants.DEFAULT_MAX_PER_ROUND : mail.getMaxPerRound();
+        int limit = batchSize <= 0 ? HeartMailConstants.DEFAULT_MAX_PER_ROUND : batchSize;
 
         MailSession session = connect(mail);
         try {
-            // 腾讯企业邮对 JavaMail 的 LE 条件（生成 OR BEFORE ... ON ...）解析异常，改用 LT 次日 00:00 表达上界
             LocalDateTime endExclusive = endTime.toLocalDate().plusDays(1).atStartOfDay();
             SearchTerm searchTerm = new AndTerm(
                     new ReceivedDateTerm(ComparisonTerm.GE,
@@ -133,27 +170,47 @@ public class HeartMailClient {
                     new ReceivedDateTerm(ComparisonTerm.LT,
                             Date.from(endExclusive.atZone(ZoneId.systemDefault()).toInstant())));
             Message[] messages = session.folder().search(searchTerm);
-            int count = Math.min(messages.length, maxPerRound);
+            UIDFolder uidFolder = (UIDFolder) session.folder();
+
+            List<MessageRef> refs = new ArrayList<>(messages.length);
+            for (Message message : messages) {
+                long uid;
+                try {
+                    uid = uidFolder.getUID(message);
+                } catch (Exception e) {
+                    log.warn("【{}】读取邮件 UID 失败, 已跳过, error={}", LOG_BIZ, e.getMessage());
+                    continue;
+                }
+                if (sinceUid == null || uid > sinceUid) {
+                    refs.add(new MessageRef(message, uid));
+                }
+            }
+            refs.sort(Comparator.comparingLong(MessageRef::uid));
+            int count = Math.min(refs.size(), limit);
+            boolean hasMore = refs.size() > count;
+            long maxUid = sinceUid == null ? 0L : sinceUid;
             log.info("【{}】{}", LOG_BIZ, HeartMailLogConstants.buildAction(
                     "IMAP 连接成功, host=" + host + ", port=" + port
                             + ", startTime=" + startTime + ", endTime=" + endTime
-                            + ", 命中邮件=" + messages.length + ", 本轮处理=" + count
-                            + ", 下载内容=" + withContent));
+                            + ", 命中邮件=" + messages.length + ", 待处理=" + refs.size()
+                            + ", 本批=" + count + ", sinceUid=" + sinceUid
+                            + ", 是否还有剩余=" + hasMore + ", 下载内容=" + withContent));
 
             List<HeartMailInfo> result = new ArrayList<>(count);
-            UIDFolder uidFolder = (UIDFolder) session.folder();
             for (int i = 0; i < count; i++) {
+                MessageRef ref = refs.get(i);
+                maxUid = Math.max(maxUid, ref.uid());
                 try {
-                    result.add(toMailInfo(messages[i], uidFolder, withContent));
+                    result.add(toMailInfo(ref.message(), uidFolder, withContent));
                 } catch (Exception e) {
                     if (!withContent) {
                         throw e;
                     }
-                    log.error("【{}】邮件解析失败, error={}", LOG_BIZ, e.getMessage());
-                    result.add(buildFailedInfo(messages[i], uidFolder, e));
+                    log.error("【{}】邮件解析失败, uid={}, error={}", LOG_BIZ, ref.uid(), e.getMessage());
+                    result.add(buildFailedInfo(ref.message(), uidFolder, e));
                 }
             }
-            return result;
+            return new HeartMailBatch(result, maxUid, hasMore);
         } catch (BizException e) {
             throw e;
         } catch (Exception e) {
@@ -465,5 +522,14 @@ public class HeartMailClient {
      * @param folder 邮件文件夹
      */
     private record MailSession(Store store, Folder folder) {
+    }
+
+    /**
+     * 邮件与 UID 引用，用于按 UID 升序分批
+     *
+     * @param message 邮件
+     * @param uid     IMAP UID
+     */
+    private record MessageRef(Message message, long uid) {
     }
 }

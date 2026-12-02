@@ -2,9 +2,12 @@ package com.cacch.integration.service.heart.api.impl;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.cacch.integration.common.config.heart.HeartProperties;
+import com.cacch.integration.common.constant.heart.HeartMailConstants;
 import com.cacch.integration.common.constant.heart.HeartMailProcessStatusConstants;
 import com.cacch.integration.common.constant.heart.HeartPoParseConstants;
 import com.cacch.integration.common.constant.heart.HeartPoProcessStatusConstants;
+import com.cacch.integration.common.dto.heart.HeartPoParseFailure;
+import com.cacch.integration.common.dto.heart.HeartPoParseRoundResult;
 import com.cacch.integration.common.enums.heart.HeartProductSpecEnum;
 import com.cacch.integration.entity.heart.HeartMailDO;
 import com.cacch.integration.entity.heart.HeartPoDO;
@@ -20,6 +23,7 @@ import com.cacch.integration.mapper.heart.HeartPoMapper;
 import com.cacch.integration.service.heart.api.IHeartPoParseService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
@@ -31,6 +35,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -73,20 +78,26 @@ public class HeartPoParseServiceImpl implements IHeartPoParseService {
 
     private final TransactionTemplate transactionTemplate;
 
+    private final StringRedisTemplate stringRedisTemplate;
+
     @Override
-    public int parsePendingMails(int maxPerRound) {
+    public HeartPoParseRoundResult parsePendingMails(int maxPerRound) {
         int limit = maxPerRound <= 0 ? HeartPoParseConstants.PARSE_MAX_PER_ROUND : maxPerRound;
+        long cursor = loadParseCursor();
         List<HeartMailDO> mails = heartMailMapper.selectList(Wrappers.<HeartMailDO>lambdaQuery()
                 .eq(HeartMailDO::getProcessStatus, HeartMailProcessStatusConstants.MAIL_RECEIVED)
                 .isNotNull(HeartMailDO::getAttachFiles)
-                .orderByAsc(HeartMailDO::getCreatedAt)
+                .and(wrapper -> wrapper.gt(HeartMailDO::getId, cursor)
+                        .or().gt(HeartMailDO::getRetryCount, 0))
+                .orderByAsc(HeartMailDO::getId)
                 .last("LIMIT " + limit));
         if (mails.isEmpty()) {
-            log.info("【{}】无待解析邮件, 跳过", LOG_BIZ);
-            return 0;
+            log.info("【{}】无待解析邮件, 跳过, cursor={}", LOG_BIZ, cursor);
+            return new HeartPoParseRoundResult(0, 0);
         }
-        log.info("【{}】开始解析邮件, 待解析 {} 封", LOG_BIZ, mails.size());
+        log.info("【{}】开始解析邮件, 待解析 {} 封, cursor={}", LOG_BIZ, mails.size(), cursor);
         int created = 0;
+        List<HeartPoParseFailure> failures = new ArrayList<>();
         for (HeartMailDO mail : mails) {
             try {
                 created += parseOne(mail);
@@ -95,10 +106,48 @@ public class HeartPoParseServiceImpl implements IHeartPoParseService {
                         LOG_BIZ, mail.getId(), truncate(mail.getSubject(), 200), e.getMessage());
                 log.error("【{}】单封邮件解析失败, 继续下一封, mailId={}", LOG_BIZ, mail.getId(), e);
                 markFailed(mail.getId(), e.getMessage());
+                failures.add(new HeartPoParseFailure(mail.getId(), mail.getMailKey(),
+                        mail.getSubject(), e.getMessage()));
             }
         }
-        log.info("【{}】邮件解析落库完成, 待解析 {} 封, 新增 PO {} 条", LOG_BIZ, mails.size(), created);
-        return created;
+        long lastId = mails.getLast().getId();
+        if (lastId > cursor) {
+            saveParseCursor(lastId);
+        }
+        HeartPoParseRoundResult result = new HeartPoParseRoundResult(mails.size(), created);
+        failures.forEach(result::addFailure);
+        log.info("【{}】邮件解析落库完成, 待解析 {} 封, 新增 PO {} 条, 失败 {} 封, cursor {} -> {}",
+                LOG_BIZ, mails.size(), created, failures.size(), cursor, lastId);
+        return result;
+    }
+
+    /**
+     * 读取解析游标
+     *
+     * @return 最后处理成功的邮件 id，缺失或格式异常时返回 0
+     */
+    private long loadParseCursor() {
+        String raw = stringRedisTemplate.opsForValue().get(HeartMailConstants.PARSE_CURSOR_REDIS_KEY);
+        if (!StringUtils.hasText(raw)) {
+            return 0L;
+        }
+        try {
+            return Long.parseLong(raw.trim());
+        } catch (NumberFormatException e) {
+            log.warn("【{}】解析游标格式异常, 从头开始, raw={}", LOG_BIZ, raw);
+            return 0L;
+        }
+    }
+
+    /**
+     * 保存解析游标
+     *
+     * @param mailId 本轮最后处理的邮件 id
+     */
+    private void saveParseCursor(long mailId) {
+        stringRedisTemplate.opsForValue().set(
+                HeartMailConstants.PARSE_CURSOR_REDIS_KEY, String.valueOf(mailId));
+        log.info("【{}】解析游标已更新, mailId={}", LOG_BIZ, mailId);
     }
 
     /**

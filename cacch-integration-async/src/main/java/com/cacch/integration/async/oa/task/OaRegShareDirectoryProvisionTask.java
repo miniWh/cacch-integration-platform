@@ -3,7 +3,8 @@ package com.cacch.integration.async.oa.task;
 import com.cacch.integration.async.support.ScheduledTaskGuard;
 import com.cacch.integration.common.config.oa.ShareDirProvisionProperties;
 import com.cacch.integration.common.constant.oa.ShareDirProvisionConstants;
-import com.cacch.integration.common.dto.wecom.WeComAlertCommand;
+import com.cacch.integration.common.dto.wecom.WebhookAlertCommand;
+import com.cacch.integration.common.enums.wecom.WebhookAlertEnum;
 import com.cacch.integration.manager.oa.api.IOaRegShareDirectoryProvisionManager;
 import com.cacch.integration.manager.wecom.api.IWeComWebhookManager;
 import lombok.RequiredArgsConstructor;
@@ -52,14 +53,10 @@ public class OaRegShareDirectoryProvisionTask {
             } catch (Exception e) {
                 log.info("【{}】{}异常终止, reason={}", ShareDirProvisionConstants.LOG_BIZ, TASK_NAME, e.getMessage());
                 log.error("【{}】{}失败", ShareDirProvisionConstants.LOG_BIZ, TASK_NAME, e);
-                weComWebhookManager.sendAlert(WeComAlertCommand.builder()
-                        .biz(BIZ)
-                        .title("定时目录治理任务异常")
+                weComWebhookManager.sendAlert(WebhookAlertCommand.builder(WebhookAlertEnum.OA_SHARE_DIR_PROVISION_TASK)
                         .subject(TASK_NAME)
                         .error(e)
-                        .dedupType("task")
                         .dedupId(ShareDirProvisionConstants.LOG_BIZ)
-                        .mention(true)
                         .build());
             }
         });

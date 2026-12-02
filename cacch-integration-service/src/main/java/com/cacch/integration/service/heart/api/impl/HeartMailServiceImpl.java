@@ -1,9 +1,12 @@
 package com.cacch.integration.service.heart.api.impl;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.cacch.integration.common.config.heart.HeartProperties;
 import com.cacch.integration.common.constant.heart.HeartMailConstants;
 import com.cacch.integration.common.constant.heart.HeartMailLogConstants;
 import com.cacch.integration.common.constant.heart.HeartMailProcessStatusConstants;
+import com.cacch.integration.common.dto.batch.BatchProcessDetail;
+import com.cacch.integration.common.dto.batch.BatchProcessStatus;
 import com.cacch.integration.common.dto.heart.HeartMailPullItem;
 import com.cacch.integration.common.dto.heart.HeartMailPullResult;
 import com.cacch.integration.common.exception.BizException;
@@ -12,24 +15,33 @@ import com.cacch.integration.entity.heart.HeartMailDO;
 import com.cacch.integration.integration.fileserver.client.FileServerUploadClient;
 import com.cacch.integration.integration.heart.client.HeartMailClient;
 import com.cacch.integration.integration.heart.client.dto.HeartMailAttachmentInfo;
+import com.cacch.integration.integration.heart.client.dto.HeartMailBatch;
 import com.cacch.integration.integration.heart.client.dto.HeartMailInfo;
 import com.cacch.integration.mapper.heart.HeartMailMapper;
 import com.cacch.integration.service.heart.api.IHeartMailService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * Heart 邮件拉取与入库服务实现
@@ -69,6 +81,10 @@ public class HeartMailServiceImpl implements IHeartMailService {
 
     private final FileServerUploadClient fileServerUploadClient;
 
+    private final HeartProperties heartProperties;
+
+    private final StringRedisTemplate stringRedisTemplate;
+
     @Override
     public List<HeartMailInfo> queryMails(LocalDateTime startTime, LocalDateTime endTime) {
         LocalDateTime queryStart = resolveStart(startTime);
@@ -90,29 +106,276 @@ public class HeartMailServiceImpl implements IHeartMailService {
     @Override
     public HeartMailPullResult pullAndSaveMails(LocalDateTime startTime, LocalDateTime endTime) {
         HeartMailPullResult result = new HeartMailPullResult();
-        retryFailedMails(result);
-        LocalDateTime queryStart = resolveStart(startTime);
-        LocalDateTime queryEnd = resolveEnd(endTime);
-        validateRange(queryStart, queryEnd);
+        String lockToken = UUID.randomUUID().toString();
+        if (!acquirePullLock(lockToken)) {
+            log.info("【{}】{}", LOG_BIZ, HeartMailLogConstants.buildAction(
+                    "拉取任务已被其他实例占用, 本轮跳过"));
+            return result;
+        }
+        long begin = System.currentTimeMillis();
+        try {
+            retryFailedMails(result);
+            LocalDateTime queryStart = resolveWindowStart(startTime);
+            LocalDateTime queryEnd = resolveEnd(endTime);
+            validateRange(queryStart, queryEnd);
+            log.info("【{}】{}", LOG_BIZ, HeartMailLogConstants.buildAction(
+                    "开始拉取并入库邮件, startTime=" + queryStart + ", endTime=" + queryEnd));
+            int batchSize = resolveMaxPerBatch();
+            Long sinceUid = loadUidCursor(queryStart);
+            int batchCount = 0;
+            while (true) {
+                HeartMailBatch batch = heartMailClient.fetchMailBatch(queryStart, queryEnd, sinceUid, batchSize);
+                batchCount++;
+                List<HeartMailInfo> mails = batch.mails();
+                if (mails.isEmpty()) {
+                    log.info("【{}】{}", LOG_BIZ, HeartMailLogConstants.buildAction(
+                            "第 " + batchCount + " 批无邮件, 结束续拉"));
+                    break;
+                }
+                result.setPulled(result.getPulled() + mails.size());
+                for (HeartMailInfo mail : mails) {
+                    saveOneMail(result, mail);
+                }
+                long previousUid = sinceUid == null ? 0L : sinceUid;
+                saveUidCursor(queryStart, batch.maxUid());
+                renewPullLock(lockToken);
+                log.info("【{}】{}", LOG_BIZ, HeartMailLogConstants.buildAction(
+                        "第 " + batchCount + " 批入库完成, 本批=" + mails.size()
+                                + " 封, maxUid=" + batch.maxUid() + ", 是否还有剩余=" + batch.hasMore()));
+                if (mails.size() >= batchSize && batch.hasMore()) {
+                    log.warn("【{}】本批取满 {} 封且仍有剩余, 疑似邮件积压, 建议评估单批大小与调度周期",
+                            LOG_BIZ, batchSize);
+                }
+                sinceUid = batch.maxUid();
+                if (!batch.hasMore()) {
+                    break;
+                }
+                if (batch.maxUid() <= previousUid) {
+                    log.warn("【{}】UID 未前进, 终止续拉防止死循环, sinceUid={}", LOG_BIZ, previousUid);
+                    result.recordFailure(new HeartMailPullItem("PULL_TASK", "邮件拉取"),
+                            "UID 未前进, 终止续拉");
+                    break;
+                }
+            }
+            advancePullCursor(queryEnd);
+            result.setBatchCount(batchCount);
+            result.setElapsedMs(System.currentTimeMillis() - begin);
+            logRoundSummary(result);
+            return result;
+        } finally {
+            releasePullLock(lockToken);
+        }
+    }
+
+    /**
+     * 保存单封邮件并记录结果
+     *
+     * <p>入库异常时补写 {@code FAILED} 行，保证后续重试任务可捞到该邮件。</p>
+     *
+     * @param result 执行结果
+     * @param mail   邮件信息
+     */
+    private void saveOneMail(HeartMailPullResult result, HeartMailInfo mail) {
+        HeartMailPullItem item = new HeartMailPullItem(resolveMailKey(mail), mail.getSubject());
+        try {
+            recordSaveResult(result, item, saveMail(mail));
+        } catch (Exception e) {
+            String reason = "邮件入库异常: " + e.getMessage();
+            saveFailedRowOnException(mail, item.mailKey(), reason);
+            deleteTempFiles(mail);
+            result.recordFailure(item, reason);
+            log.error("【{}】邮件入库异常, mailKey={}, messageId={}, uid={}, error={}",
+                    LOG_BIZ, item.mailKey(), mail.getMessageId(), mail.getUid(), e.getMessage());
+        }
+    }
+
+    /**
+     * 入库异常时补写失败行（按去重键幂等）
+     *
+     * @param mail    邮件信息
+     * @param mailKey 去重键
+     * @param reason  失败原因
+     */
+    private void saveFailedRowOnException(HeartMailInfo mail, String mailKey, String reason) {
+        try {
+            HeartMailDO existing = heartMailMapper.selectOne(Wrappers.<HeartMailDO>lambdaQuery()
+                    .eq(HeartMailDO::getMailKey, mailKey));
+            HeartMailDO row = buildRow(mail, mailKey);
+            failRow(row, reason, existing);
+            if (existing == null) {
+                heartMailMapper.insert(row);
+            } else {
+                row.setId(existing.getId());
+                heartMailMapper.updateById(row);
+            }
+        } catch (Exception e) {
+            log.error("【{}】失败行补写失败, mailKey={}, error={}", LOG_BIZ, mailKey, e.getMessage());
+        }
+    }
+
+    /**
+     * 输出本轮汇总与失败明细日志
+     *
+     * @param result 执行结果
+     */
+    private void logRoundSummary(HeartMailPullResult result) {
         log.info("【{}】{}", LOG_BIZ, HeartMailLogConstants.buildAction(
-                "开始拉取并入库邮件, startTime=" + queryStart + ", endTime=" + queryEnd));
-        List<HeartMailInfo> mails = heartMailClient.fetchMailsWithContent(queryStart, queryEnd);
-        result.setPulled(mails.size());
-        for (HeartMailInfo mail : mails) {
-            HeartMailPullItem item = new HeartMailPullItem(resolveMailKey(mail), mail.getSubject());
+                "邮件入库完成, 拉取=" + result.getPulled() + " 封, 批次数=" + result.getBatchCount()
+                        + ", 重试=" + result.getRetried() + " 封, 成功=" + result.getSuccessCount()
+                        + " 封, 跳过=" + result.getSkipCount() + " 封, 失败=" + result.getFailureCount()
+                        + " 封, 耗时=" + result.getElapsedMs() + "ms"));
+        for (BatchProcessDetail<HeartMailPullItem> detail : result.getDetails()) {
+            if (detail.getStatus() != BatchProcessStatus.FAILURE) {
+                continue;
+            }
+            HeartMailPullItem item = detail.getItem();
+            log.warn("【{}】失败明细, mailKey={}, subject={}, reason={}",
+                    LOG_BIZ, item.mailKey(), item.subject(), detail.getReason());
+        }
+    }
+
+    /**
+     * 获取拉取分布式锁
+     *
+     * @param token 实例令牌
+     * @return 是否获取成功
+     */
+    private boolean acquirePullLock(String token) {
+        Boolean acquired = stringRedisTemplate.opsForValue().setIfAbsent(
+                HeartMailConstants.PULL_LOCK_REDIS_KEY, token,
+                Duration.ofSeconds(HeartMailConstants.PULL_LOCK_TTL_SECONDS));
+        return Boolean.TRUE.equals(acquired);
+    }
+
+    /**
+     * 续期拉取锁（仅持有者可续期）
+     *
+     * @param token 实例令牌
+     */
+    private void renewPullLock(String token) {
+        String current = stringRedisTemplate.opsForValue().get(HeartMailConstants.PULL_LOCK_REDIS_KEY);
+        if (token.equals(current)) {
+            stringRedisTemplate.expire(HeartMailConstants.PULL_LOCK_REDIS_KEY,
+                    Duration.ofSeconds(HeartMailConstants.PULL_LOCK_TTL_SECONDS));
+        }
+    }
+
+    /**
+     * 释放拉取锁（仅持有者可释放）
+     *
+     * @param token 实例令牌
+     */
+    private void releasePullLock(String token) {
+        try {
+            String current = stringRedisTemplate.opsForValue().get(HeartMailConstants.PULL_LOCK_REDIS_KEY);
+            if (token.equals(current)) {
+                stringRedisTemplate.delete(HeartMailConstants.PULL_LOCK_REDIS_KEY);
+            }
+        } catch (Exception e) {
+            log.warn("【{}】释放拉取锁失败, error={}", LOG_BIZ, e.getMessage());
+        }
+    }
+
+    /**
+     * 计算拉取窗口起点
+     *
+     * <p>调用方显式传入开始时间时直接采用；否则从 Redis 时间游标回退重叠分钟数续拉，
+     * 游标缺失时从当天 00:00 开始。</p>
+     *
+     * @param startTime 调用方开始时间，可为空
+     * @return 实际开始时间
+     */
+    private LocalDateTime resolveWindowStart(LocalDateTime startTime) {
+        if (startTime != null) {
+            return startTime;
+        }
+        String raw = stringRedisTemplate.opsForValue().get(HeartMailConstants.PULL_CURSOR_REDIS_KEY);
+        if (!StringUtils.hasText(raw)) {
+            return LocalDate.now().atStartOfDay();
+        }
+        try {
+            LocalDateTime cursor = LocalDateTime.ofInstant(
+                    Instant.ofEpochMilli(Long.parseLong(raw.trim())), ZoneId.systemDefault());
+            return cursor.minusMinutes(HeartMailConstants.PULL_OVERLAP_MINUTES);
+        } catch (NumberFormatException e) {
+            log.warn("【{}】时间游标格式异常, 回退当天 00:00, raw={}", LOG_BIZ, raw);
+            return LocalDate.now().atStartOfDay();
+        }
+    }
+
+    /**
+     * 推进时间游标到本轮结束时间
+     *
+     * @param queryEnd 本轮结束时间
+     */
+    private void advancePullCursor(LocalDateTime queryEnd) {
+        long endMillis = queryEnd.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        String raw = stringRedisTemplate.opsForValue().get(HeartMailConstants.PULL_CURSOR_REDIS_KEY);
+        if (StringUtils.hasText(raw)) {
             try {
-                recordSaveResult(result, item, saveMail(mail));
-            } catch (Exception e) {
-                result.recordFailure(item, "邮件入库异常: " + e.getMessage());
-                log.error("【{}】邮件入库异常, messageId={}, uid={}, error={}",
-                        LOG_BIZ, mail.getMessageId(), mail.getUid(), e.getMessage());
+                if (Long.parseLong(raw.trim()) >= endMillis) {
+                    return;
+                }
+            } catch (NumberFormatException e) {
+                log.warn("【{}】时间游标格式异常, 覆盖为新值, raw={}", LOG_BIZ, raw);
             }
         }
-        log.info("【{}】{}", LOG_BIZ, HeartMailLogConstants.buildAction(
-                "邮件入库完成, 拉取=" + result.getPulled() + " 封, 重试=" + result.getRetried()
-                        + " 封, 成功=" + result.getSuccessCount() + " 封, 跳过=" + result.getSkipCount()
-                        + " 封, 失败=" + result.getFailureCount() + " 封"));
-        return result;
+        stringRedisTemplate.opsForValue().set(
+                HeartMailConstants.PULL_CURSOR_REDIS_KEY, String.valueOf(endMillis));
+        log.info("【{}】时间游标已推进, endTime={}", LOG_BIZ, queryEnd);
+    }
+
+    /**
+     * 读取窗口内 UID 游标
+     *
+     * @param windowStart 本轮窗口起点
+     * @return 已处理的最大 UID；窗口不匹配或格式异常时返回 null
+     */
+    private Long loadUidCursor(LocalDateTime windowStart) {
+        String raw = stringRedisTemplate.opsForValue().get(HeartMailConstants.PULL_UID_CURSOR_REDIS_KEY);
+        if (!StringUtils.hasText(raw)) {
+            return null;
+        }
+        String[] parts = raw.trim().split("\\|");
+        if (parts.length != 2) {
+            return null;
+        }
+        long windowMillis = windowStart.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        try {
+            if (Long.parseLong(parts[0]) != windowMillis) {
+                return null;
+            }
+            return Long.parseLong(parts[1]);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /**
+     * 保存窗口内 UID 游标
+     *
+     * @param windowStart 本轮窗口起点
+     * @param maxUid      已处理的最大 UID
+     */
+    private void saveUidCursor(LocalDateTime windowStart, long maxUid) {
+        long windowMillis = windowStart.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        stringRedisTemplate.opsForValue().set(
+                HeartMailConstants.PULL_UID_CURSOR_REDIS_KEY,
+                windowMillis + "|" + maxUid,
+                Duration.ofSeconds(HeartMailConstants.PULL_UID_CURSOR_TTL_SECONDS));
+    }
+
+    /**
+     * 解析单批大小
+     *
+     * @return 单批最大封数
+     */
+    private int resolveMaxPerBatch() {
+        Integer configured = heartProperties.getMail() == null ? null : heartProperties.getMail().getMaxPerRound();
+        if (configured == null || configured <= 0) {
+            return HeartMailConstants.DEFAULT_MAX_PER_ROUND;
+        }
+        return configured;
     }
 
     /**
@@ -143,14 +406,39 @@ public class HeartMailServiceImpl implements IHeartMailService {
      */
     private int saveMail(HeartMailInfo mail) {
         String mailKey = resolveMailKey(mail);
-        if (mailKey == null) {
-            log.warn("【{}】邮件缺少 Message-ID 与 UID, 无法去重入库", LOG_BIZ);
-            deleteTempFiles(mail);
-            return SAVE_SKIPPED;
+        if (mailKey.startsWith(HeartMailConstants.MAIL_KEY_HASH_PREFIX)) {
+            return saveSyntheticKeyMail(mail, mailKey);
         }
         HeartMailDO existing = heartMailMapper.selectOne(Wrappers.<HeartMailDO>lambdaQuery()
                 .eq(HeartMailDO::getMailKey, mailKey));
         return doSaveMail(mail, mailKey, existing);
+    }
+
+    /**
+     * 保存去重键缺失的邮件（内容摘要键，落失败状态待人工核对）
+     *
+     * <p>Message-ID 与 UID 均缺失时不再静默丢弃：按内容摘要键落库并置失败状态，
+     * 由失败重试任务与告警暴露给人工处理。</p>
+     *
+     * @param mail    邮件信息
+     * @param mailKey 内容摘要键
+     * @return 保存结果码
+     */
+    private int saveSyntheticKeyMail(HeartMailInfo mail, String mailKey) {
+        HeartMailDO existing = heartMailMapper.selectOne(Wrappers.<HeartMailDO>lambdaQuery()
+                .eq(HeartMailDO::getMailKey, mailKey));
+        HeartMailDO row = buildRow(mail, mailKey);
+        failRow(row, "缺少 Message-ID 与 UID, 已按内容摘要键落库, 请人工核对", existing);
+        deleteTempFiles(mail);
+        if (existing == null) {
+            heartMailMapper.insert(row);
+        } else {
+            row.setId(existing.getId());
+            heartMailMapper.updateById(row);
+        }
+        log.warn("【{}】邮件缺少 Message-ID 与 UID, 已落失败状态, mailKey={}, subject={}",
+                LOG_BIZ, mailKey, mail.getSubject());
+        return SAVE_FAILED;
     }
 
     /**
@@ -161,13 +449,7 @@ public class HeartMailServiceImpl implements IHeartMailService {
      * @return 保存结果码
      */
     private int saveMail(HeartMailInfo mail, HeartMailDO existing) {
-        String mailKey = resolveMailKey(mail);
-        if (mailKey == null) {
-            log.info("【{}】重试邮件缺少去重键, 跳过, mailKey={}", LOG_BIZ, existing.getMailKey());
-            deleteTempFiles(mail);
-            return SAVE_SKIPPED;
-        }
-        return doSaveMail(mail, mailKey, existing);
+        return doSaveMail(mail, resolveMailKey(mail), existing);
     }
 
     /**
@@ -250,7 +532,7 @@ public class HeartMailServiceImpl implements IHeartMailService {
                     continue;
                 }
                 String mailKey = resolveMailKey(mail);
-                if (mailKey != null && !mailKey.equals(row.getMailKey())) {
+                if (!mailKey.equals(row.getMailKey())) {
                     HeartMailDO duplicate = heartMailMapper.selectOne(Wrappers.<HeartMailDO>lambdaQuery()
                             .eq(HeartMailDO::getMailKey, mailKey));
                     if (duplicate != null) {
@@ -416,10 +698,10 @@ public class HeartMailServiceImpl implements IHeartMailService {
     }
 
     /**
-     * 解析去重键：优先 Message-ID，缺失时使用 UID
+     * 解析去重键：优先 Message-ID，其次 UID，均缺失时按内容摘要合成
      *
      * @param mail 邮件信息
-     * @return 去重键，Message-ID 与 UID 均缺失时返回 null
+     * @return 去重键，永不为 null
      */
     private String resolveMailKey(HeartMailInfo mail) {
         if (StringUtils.hasText(mail.getMessageId())) {
@@ -428,7 +710,24 @@ public class HeartMailServiceImpl implements IHeartMailService {
         if (mail.getUid() != null) {
             return HeartMailConstants.MAIL_KEY_UID_PREFIX + mail.getUid();
         }
-        return null;
+        String content = mail.getSubject() + "|" + mail.getFrom()
+                + "|" + mail.getReceivedAt();
+        return HeartMailConstants.MAIL_KEY_HASH_PREFIX + sha256Hex(content);
+    }
+
+    /**
+     * 计算 SHA-256 十六进制摘要
+     *
+     * @param text 原文
+     * @return 小写十六进制摘要
+     */
+    private String sha256Hex(String text) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest(text.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            return Integer.toHexString(text.hashCode());
+        }
     }
 
     /**

@@ -1,7 +1,8 @@
 package com.cacch.integration.async.meeting.task;
 
 import com.cacch.integration.async.support.ScheduledTaskGuard;
-import com.cacch.integration.common.dto.wecom.WeComAlertCommand;
+import com.cacch.integration.common.dto.wecom.WebhookAlertCommand;
+import com.cacch.integration.common.enums.wecom.WebhookAlertEnum;
 import com.cacch.integration.manager.meeting.api.IMeetingSyncManager;
 import com.cacch.integration.manager.wecom.api.IWeComWebhookManager;
 import lombok.RequiredArgsConstructor;
@@ -44,14 +45,10 @@ public class MeetingSyncTask {
             } catch (Exception e) {
                 log.info("【MeetingTask】{}异常终止, reason={}", TASK_NAME, e.getMessage());
                 log.error("【MeetingTask】{}失败", TASK_NAME, e);
-                weComWebhookManager.sendAlert(WeComAlertCommand.builder()
-                        .biz(BIZ)
-                        .title("定时同步任务异常")
+                weComWebhookManager.sendAlert(WebhookAlertCommand.builder(WebhookAlertEnum.MEETING_ROW_SYNC)
                         .subject(TASK_NAME)
                         .error(e)
-                        .dedupType("task")
                         .dedupId(TASK_NAME)
-                        .mention(true)
                         .build());
             }
             log.info("【MeetingTask】开始执行{}", REVERSE_SYNC_TASK_NAME);
@@ -60,14 +57,10 @@ public class MeetingSyncTask {
             } catch (Exception e) {
                 log.info("【MeetingTask】{}异常终止, reason={}", REVERSE_SYNC_TASK_NAME, e.getMessage());
                 log.error("【MeetingTask】{}失败", REVERSE_SYNC_TASK_NAME, e);
-                weComWebhookManager.sendAlert(WeComAlertCommand.builder()
-                        .biz(BIZ)
-                        .title("定时同步任务异常")
+                weComWebhookManager.sendAlert(WebhookAlertCommand.builder(WebhookAlertEnum.MEETING_REVERSE_SYNC)
                         .subject(REVERSE_SYNC_TASK_NAME)
                         .error(e)
-                        .dedupType("task")
                         .dedupId(REVERSE_SYNC_TASK_NAME)
-                        .mention(true)
                         .build());
             }
         });
