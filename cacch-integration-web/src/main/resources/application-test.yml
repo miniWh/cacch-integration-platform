@@ -29,9 +29,9 @@ spring:
           # 最小空闲连接数（0 表示不预创建）
           min-idle: 0
 
-  # ---------- Flyway 数据库迁移（test/prod 共用同一库，仅 test 启动时执行） ----------
+  # ---------- Flyway 数据库迁移（test/prod 共用同一库，仅本地 local 启动时执行） ----------
   flyway:
-    enabled: true
+    enabled: false
     # 已有表结构的数据库首次接入 Flyway 时自动 baseline，再执行未运行的脚本
     baseline-on-migrate: true
     # 禁止 clean（共用库，防止误删数据）
