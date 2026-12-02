@@ -124,6 +124,10 @@ public enum WebhookAlertEnum {
      */
     MDM_EMP_PROCESS_PARTIAL("mdm", "人员增量 Process 部分失败", "iHR增量Process落库", "人员主数据处理", true),
     /**
+     * 用友 NC Token 获取失败
+     */
+    NC_TOKEN_FAILED("nc", "用友NC Token获取失败", "NC Token获取", "nc-token", true),
+    /**
      * 手动测试告警（仅联调使用）
      */
     WEBHOOK_MANUAL_TEST("platform", "手动测试告警", "Webhook 连通性测试", "manual", false);
