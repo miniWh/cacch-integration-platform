@@ -2,7 +2,7 @@ package com.cacch.integration.integration.nc.client;
 
 import com.cacch.integration.common.config.nc.NcProperties;
 import com.cacch.integration.common.constant.nc.NcTokenLogConstants;
-import com.cacch.integration.common.constant.nc.NcTokenPathConstants;
+import com.cacch.integration.common.constant.nc.NcPathConstants;
 import com.cacch.integration.integration.nc.client.dto.NcGetTokenReqData;
 import com.cacch.integration.integration.nc.client.dto.NcGetTokenRequest;
 import com.cacch.integration.integration.nc.client.dto.NcGetTokenResponse;
@@ -42,7 +42,7 @@ public class NcTokenClient extends AbstractNcClient {
         request.setReqData(reqData);
 
         return post(NcTokenLogConstants.LOG_BIZ, NcTokenLogConstants.ACTION_GET_TOKEN,
-                NcTokenPathConstants.GET_TOKEN_PATH, request, NcGetTokenResponse.class,
+                NcPathConstants.GET_TOKEN_PATH, request, NcGetTokenResponse.class,
                 "usercode=" + usercode);
     }
 }
