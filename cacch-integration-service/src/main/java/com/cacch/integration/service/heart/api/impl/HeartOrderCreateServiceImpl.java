@@ -250,7 +250,7 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
     }
 
     /**
-     * 按物料编码查询 CRM 产品对象 ID（prd_id）
+     * 按物料编码查询 CRM 产品对象 ID（prd_waiqin365_id）
      *
      * @param po     PO 主表
      * @param pdCode 物料编码
@@ -282,7 +282,7 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
         return products.stream()
                 .filter(product -> pdCode.equals(product.getPrdCode() == null ? null : product.getPrdCode().trim()))
                 .filter(product -> !CrmProductConstants.STATUS_DELETED.equals(product.getStatus()))
-                .map(CrmProductInfo::getPrdId)
+                .map(CrmProductInfo::getPrdWaiqin365Id)
                 .filter(StringUtils::hasText)
                 .findFirst()
                 .orElse(null);
