@@ -30,7 +30,8 @@ public interface IHeartMailService {
      *
      * @param startTime 开始时间，为空时取当天 00:00:00
      * @param endTime   结束时间，为空时取当天 23:59:59
+     * @param roundId   本轮标识，用于失败告警去重
      * @return 执行结果（含拉取、重试、成功、失败、跳过统计与明细）
      */
-    HeartMailPullResult pullAndSaveMails(LocalDateTime startTime, LocalDateTime endTime);
+    HeartMailPullResult pullAndSaveMails(LocalDateTime startTime, LocalDateTime endTime, String roundId);
 }

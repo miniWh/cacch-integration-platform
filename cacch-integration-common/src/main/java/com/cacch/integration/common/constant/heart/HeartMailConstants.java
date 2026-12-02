@@ -71,11 +71,6 @@ public final class HeartMailConstants {
     public static final String PULL_UID_CURSOR_REDIS_KEY = RedisConstants.KEY_PREFIX + "heart:mail:pull:uid";
 
     /**
-     * 邮件解析游标 Key（值：最后处理成功的邮件 id）
-     */
-    public static final String PARSE_CURSOR_REDIS_KEY = RedisConstants.KEY_PREFIX + "heart:mail:parse:cursor";
-
-    /**
      * 拉取锁过期时间（秒），每批完成后续期
      */
     public static final long PULL_LOCK_TTL_SECONDS = 1800L;

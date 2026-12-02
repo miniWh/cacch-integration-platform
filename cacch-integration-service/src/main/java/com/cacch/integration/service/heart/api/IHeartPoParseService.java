@@ -16,7 +16,8 @@ public interface IHeartPoParseService {
      * 解析待处理邮件并落库 PO 记录
      *
      * @param maxPerRound 单批最多解析邮件数，小于等于 0 时取默认值
+     * @param roundId     本轮标识，用于失败告警去重
      * @return 本轮解析结果（新增 PO 数 + 失败明细）
      */
-    HeartPoParseRoundResult parsePendingMails(int maxPerRound);
+    HeartPoParseRoundResult parsePendingMails(int maxPerRound, String roundId);
 }

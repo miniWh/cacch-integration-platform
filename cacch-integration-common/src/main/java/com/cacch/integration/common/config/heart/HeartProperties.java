@@ -104,9 +104,17 @@ public class HeartProperties {
         private String folder = HeartMailConstants.DEFAULT_FOLDER;
 
         /**
-         * 单轮最多处理邮件数
+         * 单批处理邮件数（单轮会持续分批直到时间窗拉完）
          */
-        private Integer maxPerRound = HeartMailConstants.DEFAULT_MAX_PER_ROUND;
+        private Integer batchSize = HeartMailConstants.DEFAULT_MAX_PER_ROUND;
+
+        /**
+         * 单轮最多处理邮件数
+         *
+         * @deprecated 语义已由 {@link #batchSize} 取代，仅保留兼容旧配置
+         */
+        @Deprecated
+        private Integer maxPerRound;
     }
 
     /**

@@ -26,6 +26,11 @@ public final class HeartMailProcessStatusConstants {
     public static final String FAILED = "FAILED";
 
     /**
+     * 解析失败，等待重试（超过最大重试次数后转 {@link #MANUAL_REVIEW}）
+     */
+    public static final String PARSE_FAILED = "PARSE_FAILED";
+
+    /**
      * 重试超次，等待人工处理
      */
     public static final String MANUAL_REVIEW = "MANUAL_REVIEW";

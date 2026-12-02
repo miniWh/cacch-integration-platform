@@ -9,6 +9,7 @@ import com.cacch.integration.common.constant.heart.HeartPoProcessStatusConstants
 import com.cacch.integration.common.dto.heart.HeartPoParseFailure;
 import com.cacch.integration.common.dto.heart.HeartPoParseRoundResult;
 import com.cacch.integration.common.enums.heart.HeartProductSpecEnum;
+import com.cacch.integration.common.event.heart.HeartMailParseFailedEvent;
 import com.cacch.integration.entity.heart.HeartMailDO;
 import com.cacch.integration.entity.heart.HeartPoDO;
 import com.cacch.integration.entity.heart.HeartPoItemDO;
@@ -23,7 +24,7 @@ import com.cacch.integration.mapper.heart.HeartPoMapper;
 import com.cacch.integration.service.heart.api.IHeartPoParseService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
@@ -44,8 +45,8 @@ import java.util.function.Function;
 /**
  * Heart 邮件 PO 解析服务实现
  *
- * <p>消费已入库的 {@code MAIL_RECEIVED} 邮件：下载 PDF 附件 → AI 解析 → 主表/明细表落库。
- * 单封邮件失败仅置 {@code FAILED} 交由既有重试机制处理，不影响同轮其余邮件。</p>
+ * <p>消费已入库的 {@code MAIL_RECEIVED} 与待重试的 {@code PARSE_FAILED} 邮件：下载 PDF 附件 → AI 解析 → 主表/明细表落库。
+ * 单封邮件失败置 {@code PARSE_FAILED} 并累计重试次数，超过最大重试次数转 {@code MANUAL_REVIEW}，不影响同轮其余邮件。</p>
  *
  * @author hongfu_zhou@cacch.com
  */
@@ -78,24 +79,24 @@ public class HeartPoParseServiceImpl implements IHeartPoParseService {
 
     private final TransactionTemplate transactionTemplate;
 
-    private final StringRedisTemplate stringRedisTemplate;
+    private final ApplicationEventPublisher applicationEventPublisher;
 
     @Override
-    public HeartPoParseRoundResult parsePendingMails(int maxPerRound) {
+    public HeartPoParseRoundResult parsePendingMails(int maxPerRound, String roundId) {
         int limit = maxPerRound <= 0 ? HeartPoParseConstants.PARSE_MAX_PER_ROUND : maxPerRound;
-        long cursor = loadParseCursor();
         List<HeartMailDO> mails = heartMailMapper.selectList(Wrappers.<HeartMailDO>lambdaQuery()
-                .eq(HeartMailDO::getProcessStatus, HeartMailProcessStatusConstants.MAIL_RECEIVED)
                 .isNotNull(HeartMailDO::getAttachFiles)
-                .and(wrapper -> wrapper.gt(HeartMailDO::getId, cursor)
-                        .or().gt(HeartMailDO::getRetryCount, 0))
+                .and(wrapper -> wrapper.eq(HeartMailDO::getProcessStatus, HeartMailProcessStatusConstants.MAIL_RECEIVED)
+                        .or(nested -> nested
+                                .eq(HeartMailDO::getProcessStatus, HeartMailProcessStatusConstants.PARSE_FAILED)
+                                .lt(HeartMailDO::getRetryCount, HeartMailConstants.MAX_RETRY)))
                 .orderByAsc(HeartMailDO::getId)
                 .last("LIMIT " + limit));
         if (mails.isEmpty()) {
-            log.info("【{}】无待解析邮件, 跳过, cursor={}", LOG_BIZ, cursor);
+            log.info("【{}】无待解析邮件, 跳过", LOG_BIZ);
             return new HeartPoParseRoundResult(0, 0);
         }
-        log.info("【{}】开始解析邮件, 待解析 {} 封, cursor={}", LOG_BIZ, mails.size(), cursor);
+        log.info("【{}】开始解析邮件, 待解析 {} 封", LOG_BIZ, mails.size());
         int created = 0;
         List<HeartPoParseFailure> failures = new ArrayList<>();
         for (HeartMailDO mail : mails) {
@@ -105,49 +106,19 @@ public class HeartPoParseServiceImpl implements IHeartPoParseService {
                 log.info("【{}】单封邮件解析终止, mailId={}, subject={}, reason={}",
                         LOG_BIZ, mail.getId(), truncate(mail.getSubject(), 200), e.getMessage());
                 log.error("【{}】单封邮件解析失败, 继续下一封, mailId={}", LOG_BIZ, mail.getId(), e);
-                markFailed(mail.getId(), e.getMessage());
-                failures.add(new HeartPoParseFailure(mail.getId(), mail.getMailKey(),
-                        mail.getSubject(), e.getMessage()));
+                markParseFailed(mail, e.getMessage());
+                HeartPoParseFailure failure = new HeartPoParseFailure(mail.getId(), mail.getMailKey(),
+                        mail.getSubject(), e.getMessage());
+                failures.add(failure);
+                applicationEventPublisher.publishEvent(new HeartMailParseFailedEvent(
+                        roundId, failure.mailKey(), failure.subject(), failure.reason()));
             }
-        }
-        long lastId = mails.getLast().getId();
-        if (lastId > cursor) {
-            saveParseCursor(lastId);
         }
         HeartPoParseRoundResult result = new HeartPoParseRoundResult(mails.size(), created);
         failures.forEach(result::addFailure);
-        log.info("【{}】邮件解析落库完成, 待解析 {} 封, 新增 PO {} 条, 失败 {} 封, cursor {} -> {}",
-                LOG_BIZ, mails.size(), created, failures.size(), cursor, lastId);
+        log.info("【{}】邮件解析落库完成, 待解析 {} 封, 新增 PO {} 条, 失败 {} 封",
+                LOG_BIZ, mails.size(), created, failures.size());
         return result;
-    }
-
-    /**
-     * 读取解析游标
-     *
-     * @return 最后处理成功的邮件 id，缺失或格式异常时返回 0
-     */
-    private long loadParseCursor() {
-        String raw = stringRedisTemplate.opsForValue().get(HeartMailConstants.PARSE_CURSOR_REDIS_KEY);
-        if (!StringUtils.hasText(raw)) {
-            return 0L;
-        }
-        try {
-            return Long.parseLong(raw.trim());
-        } catch (NumberFormatException e) {
-            log.warn("【{}】解析游标格式异常, 从头开始, raw={}", LOG_BIZ, raw);
-            return 0L;
-        }
-    }
-
-    /**
-     * 保存解析游标
-     *
-     * @param mailId 本轮最后处理的邮件 id
-     */
-    private void saveParseCursor(long mailId) {
-        stringRedisTemplate.opsForValue().set(
-                HeartMailConstants.PARSE_CURSOR_REDIS_KEY, String.valueOf(mailId));
-        log.info("【{}】解析游标已更新, mailId={}", LOG_BIZ, mailId);
     }
 
     /**
@@ -430,14 +401,28 @@ public class HeartPoParseServiceImpl implements IHeartPoParseService {
     }
 
     /**
-     * 标记邮件解析失败，交由既有重试机制处理
+     * 标记邮件解析失败并累计重试次数，超过最大重试次数转人工复核
      *
-     * @param mailId       邮件主键
+     * @param mail         邮件数据
      * @param errorMessage 异常信息
      */
-    private void markFailed(Long mailId, String errorMessage) {
+    private void markParseFailed(HeartMailDO mail, String errorMessage) {
         String reason = StringUtils.hasText(errorMessage) ? errorMessage : "未知异常";
-        updateMailStatus(mailId, HeartMailProcessStatusConstants.FAILED, reason);
+        int retryCount = (mail.getRetryCount() == null ? 0 : mail.getRetryCount()) + 1;
+        boolean exceeded = retryCount >= HeartMailConstants.MAX_RETRY;
+        String status = exceeded ? HeartMailProcessStatusConstants.MANUAL_REVIEW
+                : HeartMailProcessStatusConstants.PARSE_FAILED;
+        heartMailMapper.update(null, Wrappers.<HeartMailDO>lambdaUpdate()
+                .eq(HeartMailDO::getId, mail.getId())
+                .set(HeartMailDO::getProcessStatus, status)
+                .set(HeartMailDO::getRetryCount, retryCount)
+                .set(HeartMailDO::getFailReason,
+                        truncate(reason, HeartPoParseConstants.REMARK_MAX_LENGTH))
+                .set(HeartMailDO::getUpdatedAt, LocalDateTime.now()));
+        if (exceeded) {
+            log.info("【{}】邮件解析重试超限, 转人工复核, mailId={}, retryCount={}",
+                    LOG_BIZ, mail.getId(), retryCount);
+        }
     }
 
     /**

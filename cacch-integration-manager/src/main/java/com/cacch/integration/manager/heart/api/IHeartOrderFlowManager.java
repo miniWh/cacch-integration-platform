@@ -1,6 +1,8 @@
 package com.cacch.integration.manager.heart.api;
 
+import com.cacch.integration.common.dto.heart.HeartMailPullResult;
 import com.cacch.integration.common.dto.heart.HeartOrderBatchSubmitResult;
+import com.cacch.integration.common.dto.heart.HeartPoParseRoundResult;
 import com.cacch.integration.common.exception.BizException;
 
 import java.time.LocalDateTime;
@@ -24,4 +26,21 @@ public interface IHeartOrderFlowManager {
      * @throws BizException 取号失败（INTEGRATION_ERROR）或回写失败（SYSTEM_ERROR）
      */
     HeartOrderBatchSubmitResult submitOrder(LocalDateTime startTime, LocalDateTime endTime);
+
+    /**
+     * 仅触发邮件拉取入库（不解析、不建单）
+     *
+     * @param startTime 拉取开始时间，可为空
+     * @param endTime   拉取结束时间，可为空
+     * @return 邮件拉取入库结果
+     */
+    HeartMailPullResult triggerMailPull(LocalDateTime startTime, LocalDateTime endTime);
+
+    /**
+     * 仅触发待处理邮件解析（不拉取、不建单）
+     *
+     * @param maxPerRound 单批最多解析邮件数，为空或小于等于 0 时取默认值
+     * @return 邮件解析落库结果
+     */
+    HeartPoParseRoundResult triggerMailParse(Integer maxPerRound);
 }

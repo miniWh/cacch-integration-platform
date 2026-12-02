@@ -6,22 +6,20 @@ import com.cacch.integration.common.constant.heart.HeartOrderLogConstants;
 import com.cacch.integration.common.constant.heart.HeartPoParseConstants;
 import com.cacch.integration.common.constant.heart.HeartPoRuleConstants;
 import com.cacch.integration.common.constant.heart.HeartPoProcessStatusConstants;
-import com.cacch.integration.common.dto.batch.BatchProcessDetail;
-import com.cacch.integration.common.dto.batch.BatchProcessStatus;
-import com.cacch.integration.common.dto.heart.HeartMailPullItem;
 import com.cacch.integration.common.dto.heart.HeartMailPullResult;
 import com.cacch.integration.common.dto.heart.HeartOrderBatchSubmitResult;
 import com.cacch.integration.common.dto.heart.HeartOrderCreateResult;
 import com.cacch.integration.common.dto.heart.HeartOrderItemSubmitResult;
 import com.cacch.integration.common.dto.heart.HeartOrderSubmitResult;
-import com.cacch.integration.common.dto.heart.HeartPoParseFailure;
 import com.cacch.integration.common.dto.heart.HeartPoParseRoundResult;
-import com.cacch.integration.common.dto.wecom.WebhookAlertCommand;
 import com.cacch.integration.common.enums.wecom.WebhookAlertEnum;
+import com.cacch.integration.common.event.heart.HeartPoBlockedEvent;
 import com.cacch.integration.entity.heart.HeartPoDO;
 import com.cacch.integration.mapper.heart.HeartPoMapper;
 import com.cacch.integration.manager.heart.api.IHeartOrderFlowManager;
-import com.cacch.integration.manager.wecom.api.IWeComWebhookManager;
+import com.cacch.integration.manager.heart.flow.HeartFlowContext;
+import com.cacch.integration.manager.heart.flow.HeartFlowExecutor;
+import com.cacch.integration.manager.heart.flow.HeartFlowStage;
 import com.cacch.integration.service.heart.api.IHeartAttachmentService;
 import com.cacch.integration.service.heart.api.IHeartBomVersionService;
 import com.cacch.integration.service.heart.api.IHeartMailService;
@@ -32,12 +30,12 @@ import com.cacch.integration.service.heart.api.IHeartPortService;
 import com.cacch.integration.service.heart.api.IHeartSerialNoService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -66,6 +64,26 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      */
     private static final DateTimeFormatter ROUND_ID_FORMATTER = DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS");
 
+    /**
+     * 阶段：邮件拉取入库
+     */
+    private static final String STAGE_PULL = "mail-pull";
+
+    /**
+     * 阶段：邮件解析落库
+     */
+    private static final String STAGE_PARSE = "mail-parse";
+
+    /**
+     * 阶段：PO 规则校验
+     */
+    private static final String STAGE_VALIDATE = "po-validate";
+
+    /**
+     * 阶段：PO 建单
+     */
+    private static final String STAGE_SUBMIT = "po-submit";
+
     private final HeartPoMapper heartPoMapper;
 
     private final IHeartSerialNoService heartSerialNoService;
@@ -84,22 +102,105 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
 
     private final IHeartPoValidateService heartPoValidateService;
 
-    private final IWeComWebhookManager weComWebhookManager;
+    private final HeartFlowExecutor heartFlowExecutor;
+
+    private final ApplicationEventPublisher applicationEventPublisher;
 
     @Override
     public HeartOrderBatchSubmitResult submitOrder(LocalDateTime startTime, LocalDateTime endTime) {
-        String roundId = LocalDateTime.now().format(ROUND_ID_FORMATTER);
+        HeartFlowContext context = new HeartFlowContext(newRoundId(), startTime, endTime);
         long begin = System.currentTimeMillis();
-        log.info("【{}】收到 ESB Heart 订单提交请求, roundId={}", HeartOrderLogConstants.LOG_BIZ, roundId);
-        pullMails(startTime, endTime, roundId);
-        parseMails(roundId);
-        validatePos();
+        log.info("【{}】收到 ESB Heart 订单提交请求, roundId={}", HeartOrderLogConstants.LOG_BIZ, context.getRoundId());
+        heartFlowExecutor.execute(context, List.of(
+                new HeartFlowStage(STAGE_PULL, WebhookAlertEnum.HEART_MAIL_PULL_TASK, this::pullMails),
+                new HeartFlowStage(STAGE_PARSE, WebhookAlertEnum.HEART_MAIL_PARSE_TASK,
+                        ctx -> parseMails(ctx, HeartPoParseConstants.PARSE_MAX_PER_ROUND)),
+                new HeartFlowStage(STAGE_VALIDATE, null, this::validatePos),
+                new HeartFlowStage(STAGE_SUBMIT, null, this::submitPendingPos)));
+        log.info("【{}】本轮订单提交完成, roundId={}, 成功={} 条, 失败={} 条, 是否还有剩余={}, 耗时={}ms",
+                HeartOrderLogConstants.LOG_BIZ, context.getRoundId(), context.getSuccessCount(),
+                context.getFailedCount(), context.isHasMore(), System.currentTimeMillis() - begin);
+        return buildBatchResult(context.getSubmitItems(), context.getSuccessCount(),
+                context.getFailedCount(), context.isHasMore());
+    }
 
-        List<HeartOrderItemSubmitResult> items = new ArrayList<>();
+    @Override
+    public HeartMailPullResult triggerMailPull(LocalDateTime startTime, LocalDateTime endTime) {
+        HeartFlowContext context = new HeartFlowContext(newRoundId(), startTime, endTime);
+        log.info("【{}】收到 Heart 邮件拉取请求, roundId={}", HeartOrderLogConstants.LOG_BIZ, context.getRoundId());
+        heartFlowExecutor.execute(context, List.of(
+                new HeartFlowStage(STAGE_PULL, WebhookAlertEnum.HEART_MAIL_PULL_TASK, this::pullMails)));
+        return context.getPullResult() == null ? new HeartMailPullResult() : context.getPullResult();
+    }
+
+    @Override
+    public HeartPoParseRoundResult triggerMailParse(Integer maxPerRound) {
+        int limit = maxPerRound == null || maxPerRound <= 0
+                ? HeartPoParseConstants.PARSE_MAX_PER_ROUND : maxPerRound;
+        HeartFlowContext context = new HeartFlowContext(newRoundId(), null, null);
+        log.info("【{}】收到 Heart 邮件解析请求, roundId={}, maxPerRound={}",
+                HeartOrderLogConstants.LOG_BIZ, context.getRoundId(), limit);
+        heartFlowExecutor.execute(context, List.of(
+                new HeartFlowStage(STAGE_PARSE, WebhookAlertEnum.HEART_MAIL_PARSE_TASK,
+                        ctx -> parseMails(ctx, limit))));
+        return context.getParseResult() == null ? new HeartPoParseRoundResult(0, 0) : context.getParseResult();
+    }
+
+    /**
+     * 拉取指定区间邮件并入库（含失败邮件重试）
+     *
+     * <p>开始/结束时间为空时由 Service 基于 Redis 时间游标续拉；
+     * 失败明细由 Service 发布事件，由告警监听器统一发送。</p>
+     *
+     * @param context 流程上下文
+     */
+    private void pullMails(HeartFlowContext context) {
+        HeartMailPullResult result = heartMailService.pullAndSaveMails(
+                context.getStartTime(), context.getEndTime(), context.getRoundId());
+        context.attachPullResult(result);
+        log.info("【{}】邮件拉取入库完成, roundId={}, 拉取 {} 封, 批次数 {}, 重试 {} 封, 成功 {} 封, 跳过 {} 封, 失败 {} 封, 耗时 {}ms",
+                HeartOrderLogConstants.LOG_BIZ, context.getRoundId(), result.getPulled(), result.getBatchCount(),
+                result.getRetried(), result.getSuccessCount(), result.getSkipCount(),
+                result.getFailureCount(), result.getElapsedMs());
+    }
+
+    /**
+     * 解析已入库邮件并落库 PO 记录
+     *
+     * <p>失败明细由 Service 发布事件，由告警监听器统一发送。</p>
+     *
+     * @param context     流程上下文
+     * @param maxPerRound 单批最多解析邮件数
+     */
+    private void parseMails(HeartFlowContext context, int maxPerRound) {
+        HeartPoParseRoundResult result = heartPoParseService.parsePendingMails(maxPerRound, context.getRoundId());
+        context.attachParseResult(result);
+        log.info("【{}】邮件解析落库完成, roundId={}, 待解析 {} 封, 新增 PO {} 条, 失败 {} 封",
+                HeartOrderLogConstants.LOG_BIZ, context.getRoundId(), result.getProcessed(),
+                result.getCreated(), result.getFailures().size());
+    }
+
+    /**
+     * 对待校验 PO 执行规则校验
+     *
+     * <p>校验失败只转人工复核，不阻塞同批其余 PO 的建单流程。</p>
+     *
+     * @param context 流程上下文
+     */
+    private void validatePos(HeartFlowContext context) {
+        int passed = heartPoValidateService.validatePendingPos(HeartPoRuleConstants.VALIDATE_MAX_PER_ROUND);
+        log.info("【{}】PO 规则校验完成, roundId={}, 通过 {} 条",
+                HeartOrderLogConstants.LOG_BIZ, context.getRoundId(), passed);
+    }
+
+    /**
+     * 建单阶段：循环认领并处理待建单 PO
+     *
+     * @param context 流程上下文
+     */
+    private void submitPendingPos(HeartFlowContext context) {
         Set<Long> processedIds = new HashSet<>();
-        int successCount = 0;
-        int failedCount = 0;
-        while (items.size() < HeartOrderConstants.SUBMIT_MAX_PER_ROUND) {
+        while (context.getSubmitItems().size() < HeartOrderConstants.SUBMIT_MAX_PER_ROUND) {
             HeartPoDO pending = selectPendingPo(processedIds);
             if (pending == null) {
                 break;
@@ -113,147 +214,38 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                         HeartOrderLogConstants.LOG_BIZ, poId, pending.getPoNo());
                 continue;
             }
-            HeartOrderItemSubmitResult item = processOne(pending, token);
-            items.add(item);
-            if (HeartOrderConstants.SUBMIT_STATUS_SUCCESS.equals(item.status())) {
-                successCount++;
-            } else {
-                failedCount++;
-            }
+            context.recordSubmitItem(processOne(pending, token));
         }
-        boolean hasMore = items.size() >= HeartOrderConstants.SUBMIT_MAX_PER_ROUND
-                && selectPendingPo(processedIds) != null;
-        sendPoAlerts(roundId, items);
-        log.info("【{}】本轮订单提交完成, roundId={}, 成功={} 条, 失败={} 条, 是否还有剩余={}, 耗时={}ms",
-                HeartOrderLogConstants.LOG_BIZ, roundId, successCount, failedCount, hasMore,
-                System.currentTimeMillis() - begin);
-        return buildBatchResult(items, successCount, failedCount, hasMore);
+        context.markHasMore(context.getSubmitItems().size() >= HeartOrderConstants.SUBMIT_MAX_PER_ROUND
+                && selectPendingPo(processedIds) != null);
+        publishPoBlockedEvents(context);
     }
 
     /**
-     * 拉取指定区间邮件并入库（含失败邮件重试）
+     * 发布 PO 阻断事件，由告警监听器区分人工复核与建单失败
      *
-     * <p>开始/结束时间为空时由 Service 基于 Redis 时间游标续拉；
-     * 拉取或入库失败不阻塞后续已入库 PO 的建单流程，失败与阻断数据逐条发送企微告警。</p>
-     *
-     * @param startTime 开始时间，可为空
-     * @param endTime   结束时间，可为空
-     * @param roundId   本轮标识，用于告警去重
+     * @param context 流程上下文
      */
-    private void pullMails(LocalDateTime startTime, LocalDateTime endTime, String roundId) {
-        long begin = System.currentTimeMillis();
-        try {
-            HeartMailPullResult result = heartMailService.pullAndSaveMails(startTime, endTime);
-            long elapsed = System.currentTimeMillis() - begin;
-            log.info("【{}】邮件拉取入库完成, 拉取 {} 封, 批次数 {}, 重试 {} 封, 成功 {} 封, 跳过 {} 封, 失败 {} 封, 耗时 {}ms",
-                    HeartOrderLogConstants.LOG_BIZ, result.getPulled(), result.getBatchCount(),
-                    result.getRetried(), result.getSuccessCount(), result.getSkipCount(),
-                    result.getFailureCount(), elapsed);
-            alertPullFailures(roundId, result);
-        } catch (Exception e) {
-            log.error("【{}】邮件拉取入库失败, 本轮继续处理已入库 PO", HeartOrderLogConstants.LOG_BIZ, e);
-            weComWebhookManager.sendAlert(WebhookAlertCommand.builder(WebhookAlertEnum.HEART_MAIL_PULL_TASK)
-                    .subject("邮件拉取入库")
-                    .context("roundId=" + roundId)
-                    .detail("本轮邮件拉取入库中断，已入库 PO 继续处理")
-                    .error(e)
-                    .dedupId(roundId + ":pull")
-                    .build());
-        }
-    }
-
-    /**
-     * 逐条发送邮件入库失败告警
-     *
-     * @param roundId 本轮标识
-     * @param result  本轮拉取结果
-     */
-    private void alertPullFailures(String roundId, HeartMailPullResult result) {
-        for (BatchProcessDetail<HeartMailPullItem> detail : result.getDetails()) {
-            if (detail.getStatus() != BatchProcessStatus.FAILURE) {
-                continue;
-            }
-            HeartMailPullItem item = detail.getItem();
-            weComWebhookManager.sendAlert(WebhookAlertCommand.builder(WebhookAlertEnum.HEART_MAIL_SAVE_FAILED)
-                    .subject(item.mailKey())
-                    .context("邮件主题: " + item.subject())
-                    .errorMessage(detail.getReason())
-                    .dedupId(roundId + ":" + item.mailKey())
-                    .build());
-        }
-    }
-
-    /**
-     * 解析已入库邮件并落库 PO 记录
-     *
-     * <p>邮件 PDF 解析失败不阻塞后续已入库 PO 的建单流程，失败邮件逐条发送企微告警。</p>
-     *
-     * @param roundId 本轮标识，用于告警去重
-     */
-    private void parseMails(String roundId) {
-        try {
-            HeartPoParseRoundResult result = heartPoParseService.parsePendingMails(
-                    HeartPoParseConstants.PARSE_MAX_PER_ROUND);
-            log.info("【{}】邮件解析落库完成, 待解析 {} 封, 新增 PO {} 条, 失败 {} 封",
-                    HeartOrderLogConstants.LOG_BIZ, result.getProcessed(), result.getCreated(),
-                    result.getFailures().size());
-            for (HeartPoParseFailure failure : result.getFailures()) {
-                weComWebhookManager.sendAlert(WebhookAlertCommand.builder(WebhookAlertEnum.HEART_MAIL_PARSE_FAILED)
-                        .subject(failure.mailKey())
-                        .context("邮件主题: " + failure.subject())
-                        .errorMessage(failure.reason())
-                        .dedupId(roundId + ":" + failure.mailKey())
-                        .build());
-            }
-        } catch (Exception e) {
-            log.error("【{}】邮件解析落库失败, 本轮继续处理已入库 PO", HeartOrderLogConstants.LOG_BIZ, e);
-            weComWebhookManager.sendAlert(WebhookAlertCommand.builder(WebhookAlertEnum.HEART_MAIL_PARSE_TASK)
-                    .subject("邮件解析")
-                    .context("roundId=" + roundId)
-                    .detail("本轮邮件解析中断，已入库 PO 继续处理")
-                    .error(e)
-                    .dedupId(roundId + ":parse")
-                    .build());
-        }
-    }
-
-    /**
-     * 逐条发送 PO 阻断与建单失败告警
-     *
-     * @param roundId 本轮标识
-     * @param items   本轮 PO 处理结果
-     */
-    private void sendPoAlerts(String roundId, List<HeartOrderItemSubmitResult> items) {
-        for (HeartOrderItemSubmitResult item : items) {
+    private void publishPoBlockedEvents(HeartFlowContext context) {
+        for (HeartOrderItemSubmitResult item : context.getSubmitItems()) {
             if (HeartOrderConstants.SUBMIT_STATUS_SUCCESS.equals(item.status())) {
                 continue;
             }
             HeartPoDO current = heartPoMapper.selectById(item.poId());
             boolean manualReview = current != null
                     && HeartPoProcessStatusConstants.MANUAL_REVIEW.equals(current.getProcessStatus());
-            WebhookAlertEnum alertType = manualReview
-                    ? WebhookAlertEnum.HEART_PO_MANUAL_REVIEW : WebhookAlertEnum.HEART_PO_CREATE_FAILED;
-            weComWebhookManager.sendAlert(WebhookAlertCommand.builder(alertType)
-                    .subject(item.poNo())
-                    .context("CAC PO 号: " + item.cacPoNo() + ", 提交状态: " + item.status())
-                    .errorMessage(item.message())
-                    .dedupId(roundId + ":" + item.poNo())
-                    .build());
+            applicationEventPublisher.publishEvent(new HeartPoBlockedEvent(context.getRoundId(),
+                    item.poNo(), item.cacPoNo(), item.status(), item.message(), manualReview));
         }
     }
 
     /**
-     * 对待校验 PO 执行规则校验
+     * 生成轮次标识
      *
-     * <p>校验失败只转人工复核，不阻塞同批其余 PO 的建单流程。</p>
+     * @return 轮次标识
      */
-    private void validatePos() {
-        try {
-            int passed = heartPoValidateService.validatePendingPos(HeartPoRuleConstants.VALIDATE_MAX_PER_ROUND);
-            log.info("【{}】PO 规则校验完成, 通过 {} 条", HeartOrderLogConstants.LOG_BIZ, passed);
-        } catch (Exception e) {
-            log.error("【{}】PO 规则校验失败, 本轮继续处理已校验 PO", HeartOrderLogConstants.LOG_BIZ, e);
-        }
+    private String newRoundId() {
+        return LocalDateTime.now().format(ROUND_ID_FORMATTER);
     }
 
     /**

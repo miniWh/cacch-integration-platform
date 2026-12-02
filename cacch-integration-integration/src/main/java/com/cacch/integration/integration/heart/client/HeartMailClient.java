@@ -64,7 +64,7 @@ public class HeartMailClient {
      *
      * @param startTime 开始时间（含）
      * @param endTime   结束时间（含）
-     * @return 邮件摘要列表，最多 {@code heart.mail.max-per-round} 封
+     * @return 邮件摘要列表，最多 {@code heart.mail.batch-size} 封
      */
     public List<HeartMailInfo> queryMails(LocalDateTime startTime, LocalDateTime endTime) {
         return fetch(startTime, endTime, false);
@@ -136,9 +136,9 @@ public class HeartMailClient {
      * @return 邮件列表
      */
     private List<HeartMailInfo> fetch(LocalDateTime startTime, LocalDateTime endTime, boolean withContent) {
-        int maxPerRound = heartProperties.getMail().getMaxPerRound() == null
-                ? HeartMailConstants.DEFAULT_MAX_PER_ROUND : heartProperties.getMail().getMaxPerRound();
-        return fetchBatch(startTime, endTime, null, maxPerRound, withContent).mails();
+        int batchSize = heartProperties.getMail().getBatchSize() == null
+                ? HeartMailConstants.DEFAULT_MAX_PER_ROUND : heartProperties.getMail().getBatchSize();
+        return fetchBatch(startTime, endTime, null, batchSize, withContent).mails();
     }
 
     /**

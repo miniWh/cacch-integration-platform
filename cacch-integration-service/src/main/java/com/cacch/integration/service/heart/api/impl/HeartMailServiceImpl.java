@@ -9,6 +9,7 @@ import com.cacch.integration.common.dto.batch.BatchProcessDetail;
 import com.cacch.integration.common.dto.batch.BatchProcessStatus;
 import com.cacch.integration.common.dto.heart.HeartMailPullItem;
 import com.cacch.integration.common.dto.heart.HeartMailPullResult;
+import com.cacch.integration.common.event.heart.HeartMailSaveFailedEvent;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.common.result.ResultCode;
 import com.cacch.integration.entity.heart.HeartMailDO;
@@ -18,10 +19,12 @@ import com.cacch.integration.integration.heart.client.dto.HeartMailAttachmentInf
 import com.cacch.integration.integration.heart.client.dto.HeartMailBatch;
 import com.cacch.integration.integration.heart.client.dto.HeartMailInfo;
 import com.cacch.integration.mapper.heart.HeartMailMapper;
+import com.cacch.integration.service.common.redis.RedisCursorStore;
+import com.cacch.integration.service.common.redis.RedisDistributedLock;
 import com.cacch.integration.service.heart.api.IHeartMailService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -83,7 +86,11 @@ public class HeartMailServiceImpl implements IHeartMailService {
 
     private final HeartProperties heartProperties;
 
-    private final StringRedisTemplate stringRedisTemplate;
+    private final RedisDistributedLock redisDistributedLock;
+
+    private final RedisCursorStore redisCursorStore;
+
+    private final ApplicationEventPublisher applicationEventPublisher;
 
     @Override
     public List<HeartMailInfo> queryMails(LocalDateTime startTime, LocalDateTime endTime) {
@@ -104,10 +111,11 @@ public class HeartMailServiceImpl implements IHeartMailService {
     }
 
     @Override
-    public HeartMailPullResult pullAndSaveMails(LocalDateTime startTime, LocalDateTime endTime) {
+    public HeartMailPullResult pullAndSaveMails(LocalDateTime startTime, LocalDateTime endTime, String roundId) {
         HeartMailPullResult result = new HeartMailPullResult();
         String lockToken = UUID.randomUUID().toString();
-        if (!acquirePullLock(lockToken)) {
+        if (!redisDistributedLock.tryLock(HeartMailConstants.PULL_LOCK_REDIS_KEY, lockToken,
+                Duration.ofSeconds(HeartMailConstants.PULL_LOCK_TTL_SECONDS))) {
             log.info("【{}】{}", LOG_BIZ, HeartMailLogConstants.buildAction(
                     "拉取任务已被其他实例占用, 本轮跳过"));
             return result;
@@ -121,7 +129,8 @@ public class HeartMailServiceImpl implements IHeartMailService {
             log.info("【{}】{}", LOG_BIZ, HeartMailLogConstants.buildAction(
                     "开始拉取并入库邮件, startTime=" + queryStart + ", endTime=" + queryEnd));
             int batchSize = resolveMaxPerBatch();
-            Long sinceUid = loadUidCursor(queryStart);
+            Long sinceUid = redisCursorStore.readWindowUid(
+                    HeartMailConstants.PULL_UID_CURSOR_REDIS_KEY, toEpochMillis(queryStart));
             int batchCount = 0;
             while (true) {
                 HeartMailBatch batch = heartMailClient.fetchMailBatch(queryStart, queryEnd, sinceUid, batchSize);
@@ -137,8 +146,11 @@ public class HeartMailServiceImpl implements IHeartMailService {
                     saveOneMail(result, mail);
                 }
                 long previousUid = sinceUid == null ? 0L : sinceUid;
-                saveUidCursor(queryStart, batch.maxUid());
-                renewPullLock(lockToken);
+                redisCursorStore.writeWindowUid(HeartMailConstants.PULL_UID_CURSOR_REDIS_KEY,
+                        toEpochMillis(queryStart), batch.maxUid(),
+                        Duration.ofSeconds(HeartMailConstants.PULL_UID_CURSOR_TTL_SECONDS));
+                redisDistributedLock.renew(HeartMailConstants.PULL_LOCK_REDIS_KEY, lockToken,
+                        Duration.ofSeconds(HeartMailConstants.PULL_LOCK_TTL_SECONDS));
                 log.info("【{}】{}", LOG_BIZ, HeartMailLogConstants.buildAction(
                         "第 " + batchCount + " 批入库完成, 本批=" + mails.size()
                                 + " 封, maxUid=" + batch.maxUid() + ", 是否还有剩余=" + batch.hasMore()));
@@ -161,6 +173,7 @@ public class HeartMailServiceImpl implements IHeartMailService {
             result.setBatchCount(batchCount);
             result.setElapsedMs(System.currentTimeMillis() - begin);
             logRoundSummary(result);
+            publishSaveFailedEvents(result, roundId);
             return result;
         } finally {
             releasePullLock(lockToken);
@@ -235,44 +248,32 @@ public class HeartMailServiceImpl implements IHeartMailService {
     }
 
     /**
-     * 获取拉取分布式锁
-     *
-     * @param token 实例令牌
-     * @return 是否获取成功
-     */
-    private boolean acquirePullLock(String token) {
-        Boolean acquired = stringRedisTemplate.opsForValue().setIfAbsent(
-                HeartMailConstants.PULL_LOCK_REDIS_KEY, token,
-                Duration.ofSeconds(HeartMailConstants.PULL_LOCK_TTL_SECONDS));
-        return Boolean.TRUE.equals(acquired);
-    }
-
-    /**
-     * 续期拉取锁（仅持有者可续期）
-     *
-     * @param token 实例令牌
-     */
-    private void renewPullLock(String token) {
-        String current = stringRedisTemplate.opsForValue().get(HeartMailConstants.PULL_LOCK_REDIS_KEY);
-        if (token.equals(current)) {
-            stringRedisTemplate.expire(HeartMailConstants.PULL_LOCK_REDIS_KEY,
-                    Duration.ofSeconds(HeartMailConstants.PULL_LOCK_TTL_SECONDS));
-        }
-    }
-
-    /**
      * 释放拉取锁（仅持有者可释放）
      *
      * @param token 实例令牌
      */
     private void releasePullLock(String token) {
         try {
-            String current = stringRedisTemplate.opsForValue().get(HeartMailConstants.PULL_LOCK_REDIS_KEY);
-            if (token.equals(current)) {
-                stringRedisTemplate.delete(HeartMailConstants.PULL_LOCK_REDIS_KEY);
-            }
+            redisDistributedLock.unlock(HeartMailConstants.PULL_LOCK_REDIS_KEY, token);
         } catch (Exception e) {
             log.warn("【{}】释放拉取锁失败, error={}", LOG_BIZ, e.getMessage());
+        }
+    }
+
+    /**
+     * 发布邮件入库失败事件
+     *
+     * @param result  本轮拉取结果
+     * @param roundId 本轮标识
+     */
+    private void publishSaveFailedEvents(HeartMailPullResult result, String roundId) {
+        for (BatchProcessDetail<HeartMailPullItem> detail : result.getDetails()) {
+            if (detail.getStatus() != BatchProcessStatus.FAILURE) {
+                continue;
+            }
+            HeartMailPullItem item = detail.getItem();
+            applicationEventPublisher.publishEvent(new HeartMailSaveFailedEvent(
+                    roundId, item.mailKey(), item.subject(), detail.getReason()));
         }
     }
 
@@ -289,18 +290,13 @@ public class HeartMailServiceImpl implements IHeartMailService {
         if (startTime != null) {
             return startTime;
         }
-        String raw = stringRedisTemplate.opsForValue().get(HeartMailConstants.PULL_CURSOR_REDIS_KEY);
-        if (!StringUtils.hasText(raw)) {
+        Long cursorMillis = redisCursorStore.readTimeCursor(HeartMailConstants.PULL_CURSOR_REDIS_KEY);
+        if (cursorMillis == null) {
             return LocalDate.now().atStartOfDay();
         }
-        try {
-            LocalDateTime cursor = LocalDateTime.ofInstant(
-                    Instant.ofEpochMilli(Long.parseLong(raw.trim())), ZoneId.systemDefault());
-            return cursor.minusMinutes(HeartMailConstants.PULL_OVERLAP_MINUTES);
-        } catch (NumberFormatException e) {
-            log.warn("【{}】时间游标格式异常, 回退当天 00:00, raw={}", LOG_BIZ, raw);
-            return LocalDate.now().atStartOfDay();
-        }
+        LocalDateTime cursor = LocalDateTime.ofInstant(
+                Instant.ofEpochMilli(cursorMillis), ZoneId.systemDefault());
+        return cursor.minusMinutes(HeartMailConstants.PULL_OVERLAP_MINUTES);
     }
 
     /**
@@ -309,60 +305,13 @@ public class HeartMailServiceImpl implements IHeartMailService {
      * @param queryEnd 本轮结束时间
      */
     private void advancePullCursor(LocalDateTime queryEnd) {
-        long endMillis = queryEnd.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
-        String raw = stringRedisTemplate.opsForValue().get(HeartMailConstants.PULL_CURSOR_REDIS_KEY);
-        if (StringUtils.hasText(raw)) {
-            try {
-                if (Long.parseLong(raw.trim()) >= endMillis) {
-                    return;
-                }
-            } catch (NumberFormatException e) {
-                log.warn("【{}】时间游标格式异常, 覆盖为新值, raw={}", LOG_BIZ, raw);
-            }
+        long endMillis = toEpochMillis(queryEnd);
+        Long current = redisCursorStore.readTimeCursor(HeartMailConstants.PULL_CURSOR_REDIS_KEY);
+        if (current != null && current >= endMillis) {
+            return;
         }
-        stringRedisTemplate.opsForValue().set(
-                HeartMailConstants.PULL_CURSOR_REDIS_KEY, String.valueOf(endMillis));
+        redisCursorStore.writeTimeCursor(HeartMailConstants.PULL_CURSOR_REDIS_KEY, endMillis);
         log.info("【{}】时间游标已推进, endTime={}", LOG_BIZ, queryEnd);
-    }
-
-    /**
-     * 读取窗口内 UID 游标
-     *
-     * @param windowStart 本轮窗口起点
-     * @return 已处理的最大 UID；窗口不匹配或格式异常时返回 null
-     */
-    private Long loadUidCursor(LocalDateTime windowStart) {
-        String raw = stringRedisTemplate.opsForValue().get(HeartMailConstants.PULL_UID_CURSOR_REDIS_KEY);
-        if (!StringUtils.hasText(raw)) {
-            return null;
-        }
-        String[] parts = raw.trim().split("\\|");
-        if (parts.length != 2) {
-            return null;
-        }
-        long windowMillis = windowStart.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
-        try {
-            if (Long.parseLong(parts[0]) != windowMillis) {
-                return null;
-            }
-            return Long.parseLong(parts[1]);
-        } catch (NumberFormatException e) {
-            return null;
-        }
-    }
-
-    /**
-     * 保存窗口内 UID 游标
-     *
-     * @param windowStart 本轮窗口起点
-     * @param maxUid      已处理的最大 UID
-     */
-    private void saveUidCursor(LocalDateTime windowStart, long maxUid) {
-        long windowMillis = windowStart.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
-        stringRedisTemplate.opsForValue().set(
-                HeartMailConstants.PULL_UID_CURSOR_REDIS_KEY,
-                windowMillis + "|" + maxUid,
-                Duration.ofSeconds(HeartMailConstants.PULL_UID_CURSOR_TTL_SECONDS));
     }
 
     /**
@@ -371,11 +320,21 @@ public class HeartMailServiceImpl implements IHeartMailService {
      * @return 单批最大封数
      */
     private int resolveMaxPerBatch() {
-        Integer configured = heartProperties.getMail() == null ? null : heartProperties.getMail().getMaxPerRound();
+        Integer configured = heartProperties.getMail() == null ? null : heartProperties.getMail().getBatchSize();
         if (configured == null || configured <= 0) {
             return HeartMailConstants.DEFAULT_MAX_PER_ROUND;
         }
         return configured;
+    }
+
+    /**
+     * 转换为 epoch millis
+     *
+     * @param time 时间
+     * @return epoch millis
+     */
+    private long toEpochMillis(LocalDateTime time) {
+        return time.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
     }
 
     /**
