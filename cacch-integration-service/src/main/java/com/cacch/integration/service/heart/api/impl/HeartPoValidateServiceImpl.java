@@ -171,7 +171,8 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
             if (unitsPerCarton == null || unitsPerCarton.signum() <= 0) {
                 unitsPerCartonMissing = true;
             } else if (cartons != null && cartons.signum() > 0 && liters != null && liters.signum() > 0) {
-                BigDecimal expectedLiters = cartons.multiply(unitsPerCarton);
+                // 升数按整数口径比对，避免单箱量保留两位后产生 0.01 级误判
+                BigDecimal expectedLiters = cartons.multiply(unitsPerCarton).setScale(0, RoundingMode.HALF_UP);
                 if (expectedLiters.subtract(liters).abs().compareTo(HeartPoRuleConstants.LITERS_TOLERANCE) > 0) {
                     reasons.add(line + "箱数×单箱量与升数不一致: 箱数=" + toPlain(cartons)
                             + ", 单箱量=" + toPlain(unitsPerCarton) + "L, 升数=" + toPlain(liters));
@@ -242,8 +243,8 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
                 destinationCountryMissing);
 
         final BigDecimal finalTotalCartons = totalCartons;
-        final BigDecimal finalTotalLiters = totalLiters;
-        final BigDecimal finalTotalAmount = totalAmount;
+        final BigDecimal finalTotalLiters = totalLiters.setScale(0, RoundingMode.HALF_UP);
+        final BigDecimal finalTotalAmount = totalAmount.setScale(2, RoundingMode.HALF_UP);
         final BigDecimal finalPackageFee = packageFee;
         final BigDecimal finalInsuranceFee = insuranceFee;
         final BigDecimal finalTotalCost = totalCost;

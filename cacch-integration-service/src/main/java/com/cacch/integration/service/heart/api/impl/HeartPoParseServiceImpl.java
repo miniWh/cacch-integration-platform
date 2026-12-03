@@ -33,6 +33,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -348,9 +349,9 @@ public class HeartPoParseServiceImpl implements IHeartPoParseService {
         po.setEtd(parseEtd(poInfo.getEtd()));
         po.setTotalCartons(sum(items, item -> item.getCartons() == null
                 ? null : BigDecimal.valueOf(item.getCartons())));
-        po.setTotalLiters(sum(items, HeartPoItemInfo::getQuantity));
-        po.setTotalAmount(poInfo.getTotalAmount() != null
-                ? poInfo.getTotalAmount() : sum(items, HeartPoItemInfo::getAmount));
+        po.setTotalLiters(scale(sum(items, HeartPoItemInfo::getQuantity), 0));
+        po.setTotalAmount(scale(poInfo.getTotalAmount() != null
+                ? poInfo.getTotalAmount() : sum(items, HeartPoItemInfo::getAmount), 2));
         po.setMailId(mail == null ? null : mail.getId());
         po.setAttachmentUrl(attachmentUrl);
         po.setParseConfidence(result.getConfidence());
@@ -401,13 +402,24 @@ public class HeartPoParseServiceImpl implements IHeartPoParseService {
                     LOG_BIZ, row.getPoId(), row.getLineNo(), item.getProductName());
         }
         row.setCartonCount(item.getCartons() == null ? null : BigDecimal.valueOf(item.getCartons()));
-        row.setUnitsPerCarton(item.getUnitsPerCarton());
-        row.setLiters(item.getQuantity());
-        row.setUnitPrice(item.getUnitPrice());
-        row.setAmount(item.getAmount());
+        row.setUnitsPerCarton(scale(item.getUnitsPerCarton(), 2));
+        row.setLiters(scale(item.getQuantity(), 0));
+        row.setUnitPrice(scale(item.getUnitPrice(), 2));
+        row.setAmount(scale(item.getAmount(), 2));
         row.setVolume(item.getVolume());
         row.setRemark(item.getRemark());
         row.setDataSource(HeartPoParseConstants.DATA_SOURCE_AI);
+    }
+
+    /**
+     * 按指定小数位四舍五入，空值保持为空
+     *
+     * @param value 原值
+     * @param scale 小数位数
+     * @return 舍入后的值
+     */
+    private static BigDecimal scale(BigDecimal value, int scale) {
+        return value == null ? null : value.setScale(scale, RoundingMode.HALF_UP);
     }
 
     /**
