@@ -151,10 +151,10 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
             }
             String pdCode = StringUtils.hasText(item.getPdCode()) ? item.getPdCode().trim() : null;
             if (pdCode == null) {
-                String spec = StringUtils.hasText(item.getSpec()) ? item.getSpec().trim() : null;
+                String spec = StringUtils.hasText(item.getProductName()) ? item.getProductName().trim() : null;
                 reasons.add(spec == null
                         ? line + "物料编码为空"
-                        : line + "规格 " + spec + " 未匹配到物料编码, 请人工维护");
+                        : line + "产品规格 " + spec + " 未匹配到物料编码, 请人工维护");
             } else if (!pdCode.matches("\\d{" + HeartPoRuleConstants.PRODUCT_CODE_LENGTH + "}")) {
                 reasons.add(line + "物料编码格式非 " + HeartPoRuleConstants.PRODUCT_CODE_LENGTH
                         + " 位数字: " + pdCode);

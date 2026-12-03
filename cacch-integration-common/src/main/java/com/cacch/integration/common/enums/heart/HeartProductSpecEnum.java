@@ -8,7 +8,7 @@ import java.util.Locale;
 /**
  * Heart 客户产品规格与 CRM 物料编码对照
  *
- * <p>规格取自 AI 解析的明细产品编码字段（如 {@code GA500}），物料编码为勤策商品编码。
+ * <p>规格取自 AI 解析的明细产品名称字段（如 {@code GA500}），物料编码为勤策商品编码。
  * 新增规格时在此追加枚举项；规格未命中时不编造编码，由规则校验转人工维护。</p>
  *
  * @author hongfu_zhou@cacch.com

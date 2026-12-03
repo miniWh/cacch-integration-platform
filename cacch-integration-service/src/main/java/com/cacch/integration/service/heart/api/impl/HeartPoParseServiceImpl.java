@@ -394,11 +394,11 @@ public class HeartPoParseServiceImpl implements IHeartPoParseService {
     private void applyItem(HeartPoItemDO row, HeartPoItemInfo item) {
         row.setProductName(item.getProductName());
         row.setSpec(item.getProductCode());
-        HeartProductSpecEnum specEnum = HeartProductSpecEnum.of(item.getProductCode());
+        HeartProductSpecEnum specEnum = HeartProductSpecEnum.of(item.getProductName());
         row.setPdCode(specEnum == null ? null : specEnum.getPdCode());
-        if (specEnum == null && StringUtils.hasText(item.getProductCode())) {
-            log.info("【{}】规格未匹配到物料编码, poId={}, lineNo={}, spec={}",
-                    LOG_BIZ, row.getPoId(), row.getLineNo(), item.getProductCode());
+        if (specEnum == null && StringUtils.hasText(item.getProductName())) {
+            log.info("【{}】产品规格未匹配到物料编码, poId={}, lineNo={}, spec={}",
+                    LOG_BIZ, row.getPoId(), row.getLineNo(), item.getProductName());
         }
         row.setCartonCount(item.getCartons() == null ? null : BigDecimal.valueOf(item.getCartons()));
         row.setUnitsPerCarton(item.getUnitsPerCarton());

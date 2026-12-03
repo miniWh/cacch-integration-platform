@@ -28,7 +28,7 @@ public class HeartPoItemInfo {
     private String productName;
 
     /**
-     * 产品编码（原文存在时抄录）
+     * 容量与包装规格原文（如 500ml×20、1L×12）
      */
     private String productCode;
 
