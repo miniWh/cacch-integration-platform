@@ -284,6 +284,10 @@ share-drive:
 # ==================== Heart 客户 PO 订单自动化（公共占位） ====================
 # 建单固定参数，联调确认后如需调整可直接改配置；台账取号/客户/附件等配置在 application-{profile}.yml 覆盖
 heart:
+  # 企微智能表格（后续 Heart PO 入库数据同步写入）
+  smart-sheet:
+    doc-id: dc5LjQ-uRmJluktYcBFPKUejW2BTo-0reL7KEMJczlyCRNG-337NGlMThL2RWMqLZWpEGDNbLrcnGhRuMIK6NiXA
+    doc-url: https://doc.weixin.qq.com/smartsheet/s3_ADwAuRS9ADECNFbPiA5wHTySH0QAB_a?scode=AO0A4AetACo80C21iWADwAuRS9ADE
   crm:
     customer-code: S1212000018
     owner-id: "6291185993388435139"

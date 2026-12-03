@@ -26,6 +26,11 @@ public class HeartProperties {
     private Crm crm = new Crm();
 
     /**
+     * 企微智能表格参数（后续 Heart PO 入库数据同步写入）
+     */
+    private SmartSheet smartSheet = new SmartSheet();
+
+    /**
      * 邮箱拉取参数
      */
     private Mail mail = new Mail();
@@ -39,6 +44,25 @@ public class HeartProperties {
      * PO 规则校验参数
      */
     private Rule rule = new Rule();
+
+    /**
+     * 企微智能表格参数
+     *
+     * <p>用于后续将 Heart PO 入库数据同步写入指定在线表格。</p>
+     */
+    @Data
+    public static class SmartSheet {
+
+        /**
+         * 智能文档 ID
+         */
+        private String docId = "";
+
+        /**
+         * 智能文档访问地址（不带反引号）
+         */
+        private String docUrl = "";
+    }
 
     /**
      * Heart 建单 CRM 固定参数
