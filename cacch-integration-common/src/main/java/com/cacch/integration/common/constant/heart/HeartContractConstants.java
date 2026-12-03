@@ -24,9 +24,9 @@ public final class HeartContractConstants {
     public static final String CURRENCY_CNY = "CNY";
 
     /**
-     * 汇率
+     * 汇率（按数值类型传输）
      */
-    public static final String EXCHANGE_RATE_ONE = "1";
+    public static final BigDecimal EXCHANGE_RATE_ONE = BigDecimal.ONE;
 
     /**
      * 千升与 L 的换算系数

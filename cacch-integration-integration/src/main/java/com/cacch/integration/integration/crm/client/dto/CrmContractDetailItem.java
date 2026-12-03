@@ -3,6 +3,8 @@ package com.cacch.integration.integration.crm.client.dto;
 import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -45,13 +47,15 @@ public class CrmContractDetailItem {
     private String unitName;
 
     /**
-     * 商品数量，必须大于 0
+     * 商品数量，必须大于 0；CRM 要求按字符串传输
      */
+    @JsonSerialize(using = ToStringSerializer.class)
     private BigDecimal pdCount;
 
     /**
-     * 实际售价，必须大于等于 0；金额由系统按 实际售价 × 数量 计算
+     * 实际售价，必须大于等于 0；金额由系统按 实际售价 × 数量 计算；CRM 要求按字符串传输
      */
+    @JsonSerialize(using = ToStringSerializer.class)
     private BigDecimal actualPrice;
 
     /**
@@ -77,9 +81,9 @@ public class CrmContractDetailItem {
     private String currencyType;
 
     /**
-     * 明细汇率
+     * 明细汇率，按数值传输
      */
     @JsonProperty("exchange_rate")
     @JsonAlias("exchangeRate")
-    private String exchangeRate;
+    private BigDecimal exchangeRate;
 }

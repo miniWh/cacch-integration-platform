@@ -3,8 +3,11 @@ package com.cacch.integration.integration.crm.client.dto;
 import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import lombok.Data;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
@@ -18,8 +21,9 @@ import java.util.Map;
 public class CrmContractAddRequest {
 
     /**
-     * 是否触发工作流，默认 false
+     * 是否触发工作流，默认 false；CRM 要求按字符串传输
      */
+    @JsonSerialize(using = ToStringSerializer.class)
     private Boolean isTrigger;
 
     /**
@@ -95,11 +99,11 @@ public class CrmContractAddRequest {
     private String currencyType;
 
     /**
-     * 汇率
+     * 汇率，按数值传输
      */
     @JsonProperty("exchange_rate")
     @JsonAlias("exchangeRate")
-    private String exchangeRate;
+    private BigDecimal exchangeRate;
 
     /**
      * 主对象自定义字段，格式 {字段key: 字段值}

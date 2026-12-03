@@ -433,14 +433,14 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
         Map<String, Object> extFields = new LinkedHashMap<>(HeartContractConstants.FIXED_EXT_FIELDS);
         extFields.put(HeartContractConstants.FIELD_ATTACHMENT, buildAttachment(po));
         extFields.put(HeartContractConstants.FIELD_CLIENT_PO, po.getPoNo());
-        extFields.put(HeartContractConstants.FIELD_CUSTOMER_BALANCE, po.getCustomerBalance());
+        extFields.put(HeartContractConstants.FIELD_CUSTOMER_BALANCE, toText(po.getCustomerBalance()));
         extFields.put(HeartContractConstants.FIELD_DISCHARGE_PORT, po.getPortOfDischargeId());
         extFields.put(HeartContractConstants.FIELD_DESTINATION, po.getDestinationId());
         extFields.put(HeartContractConstants.FIELD_CUSTOMS_PORT, po.getPortOfLoadingId());
         BigDecimal grossMargin = po.getGrossMarginRate() == null
                 ? HeartContractConstants.GROSS_MARGIN_PLACEHOLDER : po.getGrossMarginRate();
-        extFields.put(HeartContractConstants.FIELD_GROSS_MARGIN_A, grossMargin);
-        extFields.put(HeartContractConstants.FIELD_GROSS_MARGIN_B, grossMargin);
+        extFields.put(HeartContractConstants.FIELD_GROSS_MARGIN_A, toText(grossMargin));
+        extFields.put(HeartContractConstants.FIELD_GROSS_MARGIN_B, toText(grossMargin));
         extFields.put(HeartContractConstants.FIELD_CAC_PO, po.getCacPoNo());
         return extFields;
     }
@@ -489,9 +489,10 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
         LineMetrics metrics = calculateLine(item);
         Map<String, Object> extFields = new LinkedHashMap<>(HeartContractConstants.FIXED_DETAIL_EXT_FIELDS);
         extFields.put(HeartBomConstants.FIELD_BOM_VERSION, item.getBomVersionId());
-        extFields.put("field_ik73t__c", metrics.actualPrice());
-        extFields.put("field_BVXk8__c", metrics.lineAmount());
-        extFields.put("field_wdqjr__c", item.getCostPrice() == null ? BigDecimal.ZERO : multiplyThousand(item.getCostPrice()));
+        extFields.put("field_ik73t__c", toText(metrics.actualPrice()));
+        extFields.put("field_BVXk8__c", toText(metrics.lineAmount()));
+        extFields.put("field_wdqjr__c", toText(item.getCostPrice() == null
+                ? BigDecimal.ZERO : multiplyThousand(item.getCostPrice())));
 
         CrmContractDetailItem detail = new CrmContractDetailItem();
         detail.setPdCode(item.getPdCode());
@@ -542,15 +543,15 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put(HeartContractConstants.FIELD_SHIPMENT_ETD, po.getEtd().toString());
         row.put("field_VgRQI__c", StringUtils.hasText(item.getProductId()) ? item.getProductId() : item.getPdCode());
-        row.put("field_KCPjb__c", metrics.pdCount());
-        row.put("field_2AZ9H__c", metrics.actualPrice());
-        row.put("field_PDoci__c", metrics.lineAmount());
-        row.put("field_QeiRn__c", metrics.lineAmount());
+        row.put("field_KCPjb__c", toText(metrics.pdCount()));
+        row.put("field_2AZ9H__c", toText(metrics.actualPrice()));
+        row.put("field_PDoci__c", toText(metrics.lineAmount()));
+        row.put("field_QeiRn__c", toText(metrics.lineAmount()));
         row.put("field_2nLx8__c", HeartContractConstants.SHIPMENT_RATE);
         row.put("currency_type", HeartContractConstants.CURRENCY_CNY);
         row.put("exchange_rate", HeartContractConstants.EXCHANGE_RATE_ONE);
-        row.put("field_97r9V__c", metrics.lineAmount()
-                .multiply(HeartContractConstants.SHIPMENT_RATE).setScale(4, RoundingMode.HALF_UP));
+        row.put("field_97r9V__c", toText(metrics.lineAmount()
+                .multiply(HeartContractConstants.SHIPMENT_RATE).setScale(4, RoundingMode.HALF_UP)));
         return row;
     }
 
@@ -564,7 +565,7 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
     private Map<String, Object> buildCustomsRow(HeartPoItemDO item, LineMetrics metrics) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("field_kpfT7__c", item.getProductId());
-        row.put("field_o5i8Y__c", metrics.actualPrice());
+        row.put("field_o5i8Y__c", toText(metrics.actualPrice()));
         row.put("currency_type", HeartContractConstants.CURRENCY_CNY);
         row.put("exchange_rate", HeartContractConstants.EXCHANGE_RATE_ONE);
         return row;
@@ -599,7 +600,7 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
     private Map<String, Object> buildFeeRow(String feeTypeId, BigDecimal amount, String supplierId) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("field_Gbeyu__c", feeTypeId);
-        row.put("field_M0UBt__c", amount);
+        row.put("field_M0UBt__c", toText(amount));
         if (StringUtils.hasText(supplierId)) {
             row.put("field_0fU4o__c", supplierId);
         }
@@ -633,6 +634,16 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
      */
     private BigDecimal multiplyThousand(BigDecimal value) {
         return value.multiply(HeartContractConstants.LITER_PER_KILOLITER).setScale(4, RoundingMode.HALF_UP);
+    }
+
+    /**
+     * 数值转字符串（去除末尾无意义的 0，避免科学计数法）
+     *
+     * @param value 数值
+     * @return 字符串形式的数值
+     */
+    private String toText(BigDecimal value) {
+        return value.stripTrailingZeros().toPlainString();
     }
 
     /**
