@@ -29,9 +29,14 @@ public final class HeartContractConstants {
     public static final String EXCHANGE_RATE_ONE = "1";
 
     /**
-     * 明细单位名称（统一按升）
+     * 千升与 L 的换算系数
      */
-    public static final String UNIT_NAME_LITER = "升";
+    public static final BigDecimal LITER_PER_KILOLITER = new BigDecimal("1000");
+
+    /**
+     * 明细单位名称（统一按千升）
+     */
+    public static final String UNIT_NAME_KILOLITER = "千升";
 
     /**
      * 毛利率缺省值，按数值类型传输
