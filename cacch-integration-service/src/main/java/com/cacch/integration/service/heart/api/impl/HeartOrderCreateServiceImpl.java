@@ -485,12 +485,11 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
         extFields.put(HeartBomConstants.FIELD_BOM_VERSION, item.getBomVersionId());
         extFields.put("field_ik73t__c", metrics.actualPrice());
         extFields.put("field_BVXk8__c", metrics.lineAmount());
-        extFields.put("field_wdqjr__c", item.getCostPrice() == null
-                ? BigDecimal.ZERO : multiplyThousand(item.getCostPrice()));
+        extFields.put("field_wdqjr__c", item.getCostPrice() == null ? BigDecimal.ZERO : item.getCostPrice().setScale(4, RoundingMode.HALF_UP));
 
         CrmContractDetailItem detail = new CrmContractDetailItem();
         detail.setPdCode(item.getPdCode());
-        detail.setUnitName(HeartContractConstants.UNIT_NAME_KILOLITER);
+        detail.setUnitName(HeartContractConstants.UNIT_NAME_LITER);
         detail.setPdCount(metrics.pdCount());
         detail.setActualPrice(metrics.actualPrice());
         detail.setCurrencyType(HeartContractConstants.CURRENCY_CNY);
@@ -614,21 +613,10 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
             throw new BizException(ResultCode.PARAM_MISSING,
                     "明细数量或单价为空, lineNo=" + item.getLineNo());
         }
-        BigDecimal pdCount = item.getLiters()
-                .divide(HeartContractConstants.LITER_PER_KILOLITER, 3, RoundingMode.HALF_UP);
-        BigDecimal actualPrice = multiplyThousand(item.getUnitPrice());
+        BigDecimal pdCount = item.getLiters().setScale(4, RoundingMode.HALF_UP);
+        BigDecimal actualPrice = item.getUnitPrice().setScale(4, RoundingMode.HALF_UP);
         BigDecimal lineAmount = pdCount.multiply(actualPrice).setScale(4, RoundingMode.HALF_UP);
         return new LineMetrics(pdCount, actualPrice, lineAmount);
-    }
-
-    /**
-     * 数值乘以 1000（L→千升口径的单价折算）
-     *
-     * @param value 原值
-     * @return 折算后金额
-     */
-    private BigDecimal multiplyThousand(BigDecimal value) {
-        return value.multiply(HeartContractConstants.LITER_PER_KILOLITER).setScale(4, RoundingMode.HALF_UP);
     }
 
     /**
@@ -947,8 +935,8 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
     /**
      * 单行计算结果
      *
-     * @param pdCount     千升数量
-     * @param actualPrice 千升单价
+     * @param pdCount     数量（升）
+     * @param actualPrice 单价（元/升）
      * @param lineAmount  行金额
      */
     private record LineMetrics(BigDecimal pdCount, BigDecimal actualPrice, BigDecimal lineAmount) {
