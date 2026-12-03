@@ -144,22 +144,6 @@ public final class WeComConstants {
             "https://qyapi.weixin.qq.com/cgi-bin/user/get?access_token=%s&userid=%s";
 
     /**
-     * 文档 — 新建文档/智能表格 API 地址
-     */
-    public static final String DOC_CREATE_URL =
-            "https://qyapi.weixin.qq.com/cgi-bin/wedoc/create_doc?access_token=%s";
-
-    /**
-     * 智能表格文档类型（doc_type=10）
-     */
-    public static final int DOC_TYPE_SMART_SHEET = 10;
-
-    /**
-     * 智能表格记录 key 类型 — 字段 ID
-     */
-    public static final String CELL_VALUE_KEY_TYPE_FIELD_ID = "CELL_VALUE_KEY_TYPE_FIELD_ID";
-
-    /**
      * 智能表格记录 key 类型 — 字段标题（列名称）
      */
     public static final String CELL_VALUE_KEY_TYPE_FIELD_TITLE = "CELL_VALUE_KEY_TYPE_FIELD_TITLE";
@@ -198,26 +182,6 @@ public final class WeComConstants {
      */
     public static final String MEETING_RECORD_GET_FILE_URL =
             "https://qyapi.weixin.qq.com/cgi-bin/meeting/record/get_file?access_token=%s";
-
-    /**
-     * 会议录制 — 转码完成状态
-     */
-    public static final int MEETING_RECORD_STATE_TRANSCODED = 3;
-
-    /**
-     * 会议纪要 TXT 文件类型标识
-     */
-    public static final String MEETING_SUMMARY_FILE_TYPE_TXT = "txt";
-
-    /**
-     * 会议纪要 DOCX 文件类型标识
-     */
-    public static final String MEETING_SUMMARY_FILE_TYPE_DOCX = "docx";
-
-    /**
-     * 会议纪要 PDF 文件类型标识
-     */
-    public static final String MEETING_SUMMARY_FILE_TYPE_PDF = "pdf";
 
     /**
      * 群机器人 Webhook 发送消息 API 地址（key 由配置注入）

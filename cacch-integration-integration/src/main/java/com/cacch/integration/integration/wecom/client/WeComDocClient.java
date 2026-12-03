@@ -1,6 +1,6 @@
 package com.cacch.integration.integration.wecom.client;
 
-import com.cacch.integration.common.constant.wecom.WeComConstants;
+import com.cacch.integration.common.constant.wecom.WeComDocPathConstants;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.common.result.ResultCode;
 import com.cacch.integration.integration.support.RestTemplateHttpClient;
@@ -36,7 +36,7 @@ public class WeComDocClient {
      * 新建文档/智能表格
      */
     public WeComCreateDocResponse createDoc(String accessToken, WeComCreateDocRequest request) {
-        String url = String.format(WeComConstants.DOC_CREATE_URL, accessToken);
+        String url = String.format(WeComDocPathConstants.DOC_CREATE_URL, accessToken);
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.setAccept(Collections.singletonList(MediaType.APPLICATION_JSON));

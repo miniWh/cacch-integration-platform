@@ -1,6 +1,6 @@
 package com.cacch.integration.service.wecom.api.impl;
 
-import com.cacch.integration.common.constant.wecom.WeComConstants;
+import com.cacch.integration.common.constant.wecom.WeComDocConstants;
 import com.cacch.integration.common.event.wecom.WeComSmartSheetCreateFailedEvent;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.common.result.ResultCode;
@@ -32,7 +32,7 @@ public class WeComDocServiceImpl implements IWeComDocService {
     @Override
     public WeComCreateDocResponse createSmartSheetDoc(String accessToken, String docName, List<String> adminUsers) {
         WeComCreateDocRequest request = WeComCreateDocRequest.builder()
-                .docType(WeComConstants.DOC_TYPE_SMART_SHEET)
+                .docType(WeComDocConstants.DOC_TYPE_SMART_SHEET)
                 .docName(docName)
                 .adminUsers(adminUsers)
                 .build();
