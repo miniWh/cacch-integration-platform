@@ -1,6 +1,7 @@
 package com.cacch.integration.service.wecom.api.impl;
 
 import com.cacch.integration.common.constant.wecom.WeComConstants;
+import com.cacch.integration.common.event.wecom.WeComSmartSheetCreateFailedEvent;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.common.result.ResultCode;
 import com.cacch.integration.integration.wecom.client.WeComDocClient;
@@ -10,6 +11,7 @@ import com.cacch.integration.integration.wecom.client.dto.smartsheet.WeComBaseRe
 import com.cacch.integration.service.wecom.api.IWeComDocService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -25,6 +27,7 @@ import java.util.List;
 public class WeComDocServiceImpl implements IWeComDocService {
 
     private final WeComDocClient weComDocClient;
+    private final ApplicationEventPublisher applicationEventPublisher;
 
     @Override
     public WeComCreateDocResponse createSmartSheetDoc(String accessToken, String docName, List<String> adminUsers) {
@@ -33,17 +36,21 @@ public class WeComDocServiceImpl implements IWeComDocService {
                 .docName(docName)
                 .adminUsers(adminUsers)
                 .build();
-        WeComCreateDocResponse response = weComDocClient.createDoc(accessToken, request);
-        assertWeComSuccess(response, "新建智能表格");
-        return response;
+        try {
+            WeComCreateDocResponse response = weComDocClient.createDoc(accessToken, request);
+            assertWeComSuccess(response, "新建智能表格");
+            return response;
+        } catch (BizException e) {
+            log.error("【WeComDoc】新建智能表格失败, docName={}, errCode={}, reason={}",
+                    docName, e.getCode(), e.getMessage(), e);
+            applicationEventPublisher.publishEvent(
+                    new WeComSmartSheetCreateFailedEvent(docName, e.getMessage()));
+            throw e;
+        }
     }
 
     private void assertWeComSuccess(WeComBaseResponse response, String action) {
         if (!response.isSuccess()) {
-            log.info("【WeComDoc】{}终止, errcode={}, reason={}",
-                    action, response.getErrCode(), response.getErrMsg());
-            log.error("【WeComDoc】{}失败, errcode={}, errmsg={}",
-                    action, response.getErrCode(), response.getErrMsg());
             throw new BizException(ResultCode.INTEGRATION_ERROR,
                     String.format("企业微信%s失败, errcode=%d, errmsg=%s",
                             action, response.getErrCode(), response.getErrMsg()));

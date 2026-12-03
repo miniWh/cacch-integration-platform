@@ -132,6 +132,10 @@ public enum WebhookAlertEnum {
      */
     NC_VIEW_QUERY_FAILED("nc", "用友NC视图查询失败", "NC视图查询", "nc-view", true),
     /**
+     * 企微智能表格文档创建失败
+     */
+    WECOM_DOC_CREATE_FAILED("wecom", "企微智能表格创建失败", "智能表格文档创建", "wecom-doc-create", true),
+    /**
      * 手动测试告警（仅联调使用）
      */
     WEBHOOK_MANUAL_TEST("platform", "手动测试告警", "Webhook 连通性测试", "manual", false);

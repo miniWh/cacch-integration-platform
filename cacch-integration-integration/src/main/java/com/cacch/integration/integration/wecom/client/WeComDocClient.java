@@ -1,6 +1,8 @@
 package com.cacch.integration.integration.wecom.client;
 
 import com.cacch.integration.common.constant.wecom.WeComConstants;
+import com.cacch.integration.common.exception.BizException;
+import com.cacch.integration.common.result.ResultCode;
 import com.cacch.integration.integration.support.RestTemplateHttpClient;
 import com.cacch.integration.integration.wecom.client.dto.doc.WeComCreateDocRequest;
 import com.cacch.integration.integration.wecom.client.dto.doc.WeComCreateDocResponse;
@@ -10,6 +12,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClientException;
 
 import java.util.Collections;
 
@@ -37,6 +40,12 @@ public class WeComDocClient {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.setAccept(Collections.singletonList(MediaType.APPLICATION_JSON));
-        return httpClient.doPostOrPut(HttpMethod.POST, url, request, headers, BIZ, "新建文档", WeComCreateDocResponse.class);
+        try {
+            return httpClient.doPostOrPut(HttpMethod.POST, url, request, headers, BIZ, "新建文档",
+                    WeComCreateDocResponse.class);
+        } catch (RestClientException e) {
+            log.error("【WeComDoc】新建文档 HTTP 异常", e);
+            throw new BizException(ResultCode.INTEGRATION_TIMEOUT, "企业微信新建文档超时", e);
+        }
     }
 }
