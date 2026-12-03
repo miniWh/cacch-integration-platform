@@ -49,11 +49,33 @@ public class HeartOrderOpenApiController {
         LocalDateTime startTime = request == null ? null : request.getStartTime();
         LocalDateTime endTime = request == null ? null : request.getEndTime();
         HeartOrderBatchSubmitResult result = heartOrderFlowManager.submitOrder(startTime, endTime);
+        return Result.success(toVO(result));
+    }
+
+    /**
+     * 临时测试：仅解析本地固定样本 PDF 并执行规则校验
+     *
+     * <p>不读取邮箱、不提交 CRM，多次调用按 PO 号覆盖数据且不推进状态。后续数据完善后删除此接口。</p>
+     *
+     * @return 单条批量结果
+     */
+    @PostMapping("/test-parse")
+    public Result<HeartOrderBatchSubmitVO> testParse() {
+        return Result.success(toVO(heartOrderFlowManager.testParse()));
+    }
+
+    /**
+     * 转换批量结果为返回体
+     *
+     * @param result 批量提交结果
+     * @return 批量提交 VO
+     */
+    private HeartOrderBatchSubmitVO toVO(HeartOrderBatchSubmitResult result) {
         List<HeartOrderItemSubmitVO> items = result.items().stream()
                 .map(item -> new HeartOrderItemSubmitVO(item.poId(), item.poNo(), item.status(),
                         item.message(), item.cacPoNo(), item.crmContractNo()))
                 .toList();
-        return Result.success(new HeartOrderBatchSubmitVO(result.status(), result.message(), result.total(),
-                result.successCount(), result.failedCount(), result.hasMore(), items));
+        return new HeartOrderBatchSubmitVO(result.status(), result.message(), result.total(),
+                result.successCount(), result.failedCount(), result.hasMore(), items);
     }
 }

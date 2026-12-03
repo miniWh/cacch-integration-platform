@@ -149,6 +149,27 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         return context.getParseResult() == null ? new HeartPoParseRoundResult(0, 0) : context.getParseResult();
     }
 
+    @Override
+    public HeartOrderBatchSubmitResult testParse() {
+        String roundId = newRoundId();
+        log.info("【{}】收到临时测试解析请求, roundId={}, file={}", HeartOrderLogConstants.LOG_BIZ, roundId,
+                HeartPoParseConstants.TEST_SAMPLE_PATH);
+        Long poId = heartPoParseService.parseLocalPdf(HeartPoParseConstants.TEST_SAMPLE_PATH);
+        List<String> reasons = heartPoValidateService.validateForTest(poId);
+        HeartPoDO po = heartPoMapper.selectById(poId);
+        String poNo = po == null ? null : po.getPoNo();
+        boolean passed = reasons.isEmpty();
+        String status = passed ? HeartOrderConstants.SUBMIT_STATUS_SUCCESS
+                : HeartOrderConstants.SUBMIT_STATUS_FAILED;
+        String message = passed ? "测试解析与校验通过（未推进状态）"
+                : "测试校验不通过: " + String.join(HeartPoParseConstants.WARNING_SEPARATOR, reasons);
+        log.info("【{}】临时测试解析完成, poId={}, poNo={}, 校验通过={}, reason={}",
+                HeartOrderLogConstants.LOG_BIZ, poId, poNo, passed, message);
+        HeartOrderItemSubmitResult item = new HeartOrderItemSubmitResult(poId, poNo, status, message, null, null);
+        return new HeartOrderBatchSubmitResult(status, message, 1, passed ? 1 : 0, passed ? 0 : 1,
+                false, List.of(item));
+    }
+
     /**
      * 拉取指定区间邮件并入库（含失败邮件重试）
      *

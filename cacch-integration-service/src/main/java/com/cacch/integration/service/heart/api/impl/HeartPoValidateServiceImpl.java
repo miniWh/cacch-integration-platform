@@ -1,5 +1,6 @@
 package com.cacch.integration.service.heart.api.impl;
 
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.cacch.integration.common.config.heart.HeartProperties;
 import com.cacch.integration.common.constant.heart.HeartPoParseConstants;
@@ -75,7 +76,7 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
         int passed = 0;
         for (HeartPoDO po : pending) {
             try {
-                if (validateOne(po, roundId)) {
+                if (validateOne(po, roundId, true).isEmpty()) {
                     passed++;
                 }
             } catch (Exception e) {
@@ -91,19 +92,38 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
     }
 
     /**
+     * 校验指定 PO，不推进处理状态（临时测试接口使用）
+     *
+     * @param poId PO 主键
+     * @return 不通过原因列表；校验通过时返回空列表
+     */
+    @Override
+    public List<String> validateForTest(Long poId) {
+        HeartPoDO po = heartPoMapper.selectById(poId);
+        if (po == null) {
+            log.info("【{}】待校验 PO 不存在, poId={}", LOG_BIZ, poId);
+            return List.of("PO 不存在, poId=" + poId);
+        }
+        log.info("【{}】开始测试校验(不推进状态), poId={}, poNo={}", LOG_BIZ, poId, po.getPoNo());
+        return validateOne(po, null, false);
+    }
+
+    /**
      * 校验单个 PO
      *
-     * @param po      PO 主表
-     * @param roundId 轮次标识
-     * @return true 表示校验通过并已推进状态
+     * @param po            PO 主表
+     * @param roundId       轮次标识，测试模式为空
+     * @param advanceStatus 是否推进状态：正式校验为 {@code true}，测试校验为 {@code false}
+     * @return 不通过原因列表；校验通过时返回空列表
      */
-    private boolean validateOne(HeartPoDO po, String roundId) {
+    private List<String> validateOne(HeartPoDO po, String roundId, boolean advanceStatus) {
         List<HeartPoItemDO> items = heartPoItemMapper.selectList(Wrappers.<HeartPoItemDO>lambdaQuery()
                 .eq(HeartPoItemDO::getPoId, po.getId())
                 .orderByAsc(HeartPoItemDO::getLineNo));
         if (items.isEmpty()) {
-            markManualReview(po, List.of("PO 明细为空"), roundId);
-            return false;
+            List<String> reasons = List.of("PO 明细为空");
+            markManualReview(po, reasons, roundId, advanceStatus);
+            return reasons;
         }
 
         List<String> reasons = new ArrayList<>();
@@ -188,8 +208,8 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
         }
 
         if (!reasons.isEmpty()) {
-            markManualReview(po, reasons, roundId);
-            return false;
+            markManualReview(po, reasons, roundId, advanceStatus);
+            return reasons;
         }
 
         // 费用与毛利：包干费、中信保挂首行，保证费用合计口径不变
@@ -254,10 +274,13 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
                 item.setUpdatedAt(now);
                 heartPoItemMapper.updateById(item);
             }
-            return heartPoMapper.update(null, Wrappers.<HeartPoDO>lambdaUpdate()
-                    .eq(HeartPoDO::getId, po.getId())
-                    .eq(HeartPoDO::getProcessStatus, HeartPoProcessStatusConstants.PARSED)
-                    .set(HeartPoDO::getProcessStatus, HeartPoProcessStatusConstants.CUSTOMER_RESOLVED)
+            LambdaUpdateWrapper<HeartPoDO> update = Wrappers.<HeartPoDO>lambdaUpdate()
+                    .eq(HeartPoDO::getId, po.getId());
+            if (advanceStatus) {
+                update.eq(HeartPoDO::getProcessStatus, HeartPoProcessStatusConstants.PARSED)
+                        .set(HeartPoDO::getProcessStatus, HeartPoProcessStatusConstants.CUSTOMER_RESOLVED);
+            }
+            return heartPoMapper.update(null, update
                     .set(HeartPoDO::getPortOfLoading, finalPortOfLoading)
                     .set(HeartPoDO::getPortOfDischarge, finalPortOfDischarge)
                     .set(HeartPoDO::getDestinationName, finalDestinationName)
@@ -274,26 +297,28 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
         if (rows == null || rows == 0) {
             log.info("【{}】PO 校验通过但状态已被并发推进, 跳过回写, poId={}, poNo={}",
                     LOG_BIZ, po.getId(), po.getPoNo());
-            return false;
+            return advanceStatus ? List.of("PO 状态已被并发推进, 本次未回写") : List.of();
         }
         log.info("【{}】PO 规则校验通过, poId={}, poNo={}, 明细={} 行, 总箱数={}, 总升数={}, 总金额={}, "
                         + "包干费={}, 中信保={}, 毛利率={}",
                 LOG_BIZ, po.getId(), po.getPoNo(), items.size(), toPlain(finalTotalCartons), toPlain(finalTotalLiters),
                 toPlain(finalTotalAmount), toPlain(finalPackageFee), toPlain(finalInsuranceFee),
                 finalGrossMarginRate == null ? "未计算(成本价缺失)" : toPlain(finalGrossMarginRate));
-        return true;
+        return List.of();
     }
 
     /**
      * 标记为人工复核
      *
-     * <p>不通过原因同时写入 {@code fail_reason} 与 {@code remark}，备注已包含同一原因时不重复追加。</p>
+     * <p>不通过原因同时写入 {@code fail_reason} 与 {@code remark}，备注已包含同一原因时不重复追加。
+     * 测试模式（{@code advanceStatus=false}）仅回写原因，不改变状态、不发布阻断事件。</p>
      *
-     * @param po      PO 主表
-     * @param reasons 不通过原因
-     * @param roundId 轮次标识
+     * @param po            PO 主表
+     * @param reasons       不通过原因
+     * @param roundId       轮次标识
+     * @param advanceStatus 是否推进状态
      */
-    private void markManualReview(HeartPoDO po, List<String> reasons, String roundId) {
+    private void markManualReview(HeartPoDO po, List<String> reasons, String roundId, boolean advanceStatus) {
         String reason = truncate(String.join(HeartPoParseConstants.WARNING_SEPARATOR, reasons));
         HeartPoDO latest = heartPoMapper.selectById(po.getId());
         String remark = latest == null ? null : latest.getRemark();
@@ -305,17 +330,22 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
         } else {
             mergedRemark = truncate(remark + HeartPoParseConstants.WARNING_SEPARATOR + reason);
         }
-        heartPoMapper.update(null, Wrappers.<HeartPoDO>lambdaUpdate()
-                .eq(HeartPoDO::getId, po.getId())
-                .eq(HeartPoDO::getProcessStatus, HeartPoProcessStatusConstants.PARSED)
-                .set(HeartPoDO::getProcessStatus, HeartPoProcessStatusConstants.MANUAL_REVIEW)
+        LambdaUpdateWrapper<HeartPoDO> update = Wrappers.<HeartPoDO>lambdaUpdate()
+                .eq(HeartPoDO::getId, po.getId());
+        if (advanceStatus) {
+            update.eq(HeartPoDO::getProcessStatus, HeartPoProcessStatusConstants.PARSED)
+                    .set(HeartPoDO::getProcessStatus, HeartPoProcessStatusConstants.MANUAL_REVIEW);
+        }
+        heartPoMapper.update(null, update
                 .set(HeartPoDO::getFailReason, reason)
                 .set(HeartPoDO::getRemark, mergedRemark)
                 .set(HeartPoDO::getUpdatedAt, LocalDateTime.now()));
-        log.info("【{}】PO 规则校验不通过, 转人工复核, poId={}, poNo={}, reason={}",
-                LOG_BIZ, po.getId(), po.getPoNo(), reason);
-        applicationEventPublisher.publishEvent(new HeartPoBlockedEvent(roundId, po.getPoNo(), po.getCacPoNo(),
-                HeartPoProcessStatusConstants.MANUAL_REVIEW, reason, true));
+        log.info("【{}】PO 规则校验不通过, 转人工复核={}, poId={}, poNo={}, reason={}",
+                LOG_BIZ, advanceStatus, po.getId(), po.getPoNo(), reason);
+        if (advanceStatus) {
+            applicationEventPublisher.publishEvent(new HeartPoBlockedEvent(roundId, po.getPoNo(), po.getCacPoNo(),
+                    HeartPoProcessStatusConstants.MANUAL_REVIEW, reason, true));
+        }
     }
 
     /**
