@@ -95,7 +95,7 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
      * <p>CRM 建单为外部 HTTP 调用，无法随本地事务回滚，因此整体流程不加事务，
      * 改为「条件更新认领 → 预写 PROCESSING 记录 → 调用 CRM → 本地短事务收尾」：</p>
      * <ol>
-     *   <li>认领：{@code PORT_RESOLVED → CREATING} 条件更新，成功者才允许调用 CRM，杜绝并发重复建单；</li>
+     *   <li>认领：{@code CREDIT_RESOLVED → CREATING} 条件更新，成功者才允许调用 CRM，杜绝并发重复建单；</li>
      *   <li>预写提交记录（PROCESSING），保证调用前有留痕，异常中断可追溯；</li>
      *   <li>CRM 返回后在本地短事务内同时完成「提交记录终态 + PO 状态推进」，避免半更新。</li>
      * </ol>
@@ -291,13 +291,15 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
     /**
      * 判断 PO 是否可认领建单
      *
-     * <p>待建单状态直接可认领；{@code CREATING} 仅当认领时间已超时才允许重新认领（进程异常中断的兜底）。</p>
+     * <p>信用余额已回写状态直接可认领；{@code CREATING} 仅当认领时间已超时才允许重新认领
+     * （进程异常中断的兜底）。</p>
      *
      * @param po PO 主表
      * @return 是否可认领
      */
     private boolean isClaimable(HeartPoDO po) {
-        if (HeartPoProcessStatusConstants.PORT_RESOLVED.equals(po.getProcessStatus())) {
+        if (HeartPoProcessStatusConstants.CREDIT_RESOLVED.equals(po.getProcessStatus())
+                || HeartPoProcessStatusConstants.PORT_RESOLVED.equals(po.getProcessStatus())) {
             return true;
         }
         return HeartPoProcessStatusConstants.CREATING.equals(po.getProcessStatus()) && isClaimExpired(po);
@@ -401,6 +403,11 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
                         "CRM产品对象ID为空, lineNo=" + item.getLineNo() + ", pdCode=" + item.getPdCode());
             }
         }
+        // 客户信用余额为合同级必填值，建单前必须已由信用余额阶段回写
+        if (po.getCustomerBalance() == null) {
+            throw new BizException(ResultCode.PARAM_MISSING,
+                    "客户信用余额为空, 请先执行信用余额查询, poNo=" + po.getPoNo());
+        }
 
         CrmContractAddRequest request = new CrmContractAddRequest();
         request.setCustomerCode(heartProperties.getCrm().getCustomerCode());
@@ -426,8 +433,7 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
         Map<String, Object> extFields = new LinkedHashMap<>(HeartContractConstants.FIXED_EXT_FIELDS);
         extFields.put(HeartContractConstants.FIELD_ATTACHMENT, buildAttachment(po));
         extFields.put(HeartContractConstants.FIELD_CLIENT_PO, po.getPoNo());
-        extFields.put(HeartContractConstants.FIELD_CUSTOMER_BALANCE,
-                HeartContractConstants.CUSTOMER_BALANCE_PLACEHOLDER);
+        extFields.put(HeartContractConstants.FIELD_CUSTOMER_BALANCE, po.getCustomerBalance());
         extFields.put(HeartContractConstants.FIELD_DISCHARGE_PORT, po.getPortOfDischargeId());
         extFields.put(HeartContractConstants.FIELD_DESTINATION, po.getDestinationId());
         extFields.put(HeartContractConstants.FIELD_CUSTOMS_PORT, po.getPortOfLoadingId());

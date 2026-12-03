@@ -22,6 +22,7 @@ import com.cacch.integration.manager.heart.flow.HeartFlowExecutor;
 import com.cacch.integration.manager.heart.flow.HeartFlowStage;
 import com.cacch.integration.service.heart.api.IHeartAttachmentService;
 import com.cacch.integration.service.heart.api.IHeartBomVersionService;
+import com.cacch.integration.service.heart.api.IHeartCreditService;
 import com.cacch.integration.service.heart.api.IHeartMailService;
 import com.cacch.integration.service.heart.api.IHeartOrderCreateService;
 import com.cacch.integration.service.heart.api.IHeartPoParseService;
@@ -44,7 +45,7 @@ import java.util.UUID;
 /**
  * Heart 客户 PO 订单流程编排实现
  *
- * <p>一次调用按「认领 → 取号 → 附件/港口 → BOM → 建单」串行处理多条待处理 PO，
+ * <p>一次调用按「认领 → 取号 → 附件/港口 → BOM → 信用余额 → 建单」串行处理多条待处理 PO，
  * 单轮最多 {@code SUBMIT_MAX_PER_ROUND} 条，单条失败不影响其余记录。</p>
  *
  * @author hongfu_zhou@cacch.com
@@ -93,6 +94,8 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     private final IHeartAttachmentService heartAttachmentService;
 
     private final IHeartBomVersionService heartBomVersionService;
+
+    private final IHeartCreditService heartCreditService;
 
     private final IHeartOrderCreateService heartOrderCreateService;
 
@@ -252,7 +255,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     /**
      * 查询最早创建的一条待处理 PO
      *
-     * <p>待处理范围：待取号、待港口解析、待建单、建单认领超时；
+     * <p>待处理范围：待取号、待港口解析、待信用余额查询、待建单、建单认领超时；
      * 排除本轮已处理的 PO，以及已被认领且未超时的 PO。</p>
      *
      * @param excludeIds 本轮已处理的 PO 主键集合
@@ -267,9 +270,12 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                         // 已取号、待港口解析（港口解析失败后的重试）
                         .or()
                         .eq(HeartPoDO::getProcessStatus, HeartPoProcessStatusConstants.SERIAL_NUMBERED)
-                        // 港口已解析、待 CRM 建单
+                        // 港口已解析、待客户信用余额查询
                         .or()
                         .eq(HeartPoDO::getProcessStatus, HeartPoProcessStatusConstants.PORT_RESOLVED)
+                        // 信用余额已回写、待 CRM 建单（含进程中断后的重入）
+                        .or()
+                        .eq(HeartPoDO::getProcessStatus, HeartPoProcessStatusConstants.CREDIT_RESOLVED)
                         // 建单认领超时（进程异常中断），允许重新进入建单
                         .or()
                         .nested(w -> w.eq(HeartPoDO::getProcessStatus, HeartPoProcessStatusConstants.CREATING)
@@ -346,6 +352,11 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 return new HeartOrderItemSubmitResult(poId, poNo,
                         HeartOrderConstants.SUBMIT_STATUS_FAILED, bomSkipReason, cacPoNo, null);
             }
+            String creditSkipReason = resolveCredit(poId, poNo);
+            if (creditSkipReason != null) {
+                return new HeartOrderItemSubmitResult(poId, poNo,
+                        HeartOrderConstants.SUBMIT_STATUS_FAILED, creditSkipReason, cacPoNo, null);
+            }
             HeartOrderSubmitResult createResult = createContract(poId, poNo, cacPoNo);
             success = HeartOrderConstants.SUBMIT_STATUS_SUCCESS.equals(createResult.status());
             return new HeartOrderItemSubmitResult(poId, poNo, createResult.status(),
@@ -391,6 +402,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      */
     private boolean needResolvePorts(HeartPoDO po) {
         return !HeartPoProcessStatusConstants.PORT_RESOLVED.equals(po.getProcessStatus())
+                && !HeartPoProcessStatusConstants.CREDIT_RESOLVED.equals(po.getProcessStatus())
                 && !HeartPoProcessStatusConstants.CREATING.equals(po.getProcessStatus());
     }
 
@@ -436,6 +448,27 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             return bomSkipReason;
         }
         log.info("【{}】BOM版本解析完成, poId={}, poNo={}", HeartOrderLogConstants.LOG_BIZ, poId, poNo);
+        return null;
+    }
+
+    /**
+     * 查询并回写客户信用余额
+     *
+     * <p>建单前实时查询 NC，余额查询失败或无数据时抛出异常，
+     * 由 {@link #processOne} 统一记录失败原因并阻断建单。</p>
+     *
+     * @param poId PO 主键
+     * @param poNo PO 单号
+     * @return 跳过原因，回写成功返回 {@code null}
+     */
+    private String resolveCredit(Long poId, String poNo) {
+        String creditSkipReason = heartCreditService.resolveAndSaveCredit(poId);
+        if (creditSkipReason != null) {
+            log.info("【{}】客户信用余额未回写, 跳过建单, poId={}, poNo={}, reason={}",
+                    HeartOrderLogConstants.LOG_BIZ, poId, poNo, creditSkipReason);
+            return creditSkipReason;
+        }
+        log.info("【{}】客户信用余额回写完成, poId={}, poNo={}", HeartOrderLogConstants.LOG_BIZ, poId, poNo);
         return null;
     }
 

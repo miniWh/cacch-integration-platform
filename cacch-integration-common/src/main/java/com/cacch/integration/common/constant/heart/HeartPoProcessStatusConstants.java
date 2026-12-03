@@ -33,6 +33,11 @@ public final class HeartPoProcessStatusConstants {
     public static final String PORT_RESOLVED = "PORT_RESOLVED";
 
     /**
+     * 客户信用余额已回写，可进入建单（建单前最后一个阻断状态）
+     */
+    public static final String CREDIT_RESOLVED = "CREDIT_RESOLVED";
+
+    /**
      * 建单处理中：已认领该 PO，正在调用 CRM（防止并发重复建单）
      */
     public static final String CREATING = "CREATING";

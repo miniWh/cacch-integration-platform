@@ -41,6 +41,11 @@ public class HeartPoDO {
 
     private String customerName;
 
+    /**
+     * 客户信用余额（元，建单前实时查询 NC 视图回写）
+     */
+    private BigDecimal customerBalance;
+
     private String tradeTerm;
 
     private String destinationCountry;
