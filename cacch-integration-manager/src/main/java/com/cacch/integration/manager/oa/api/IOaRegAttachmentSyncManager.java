@@ -2,6 +2,8 @@ package com.cacch.integration.manager.oa.api;
 
 import com.cacch.integration.common.dto.oa.OaRegAttachmentSyncResult;
 
+import java.util.List;
+
 /**
  * 国内登记报告附件同步编排
  *
@@ -25,4 +27,13 @@ public interface IOaRegAttachmentSyncManager {
      * @throws com.cacch.integration.common.exception.BizException 产品名称无对应主表时抛出
      */
     OaRegAttachmentSyncResult syncAttachmentsByProductName(String productName);
+
+    /**
+     * 按国内登记名称（OA field0308）触发附件同步
+     *
+     * @param domesticRegNames 国内登记名称集合，首尾空白忽略；为空或全部为空白时按游标执行一轮全量同步
+     * @return 本轮统计；匹配多个主表时对每个主表各执行一轮并汇总计数
+     * @throws com.cacch.integration.common.exception.BizException 国内登记名称无对应主表时抛出
+     */
+    OaRegAttachmentSyncResult syncAttachmentsByDomesticRegNames(List<String> domesticRegNames);
 }

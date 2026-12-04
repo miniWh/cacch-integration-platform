@@ -26,7 +26,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @ConditionalOnProperty(prefix = "oa.attachment-sync", name = "enabled", havingValue = "true")
 public class OaRegAttachmentSyncTask {
 
-    private static final String BIZ = "oa";
     private static final String TASK_NAME = "国内登记报告附件同步";
 
     private final IOaRegAttachmentSyncManager syncManager;

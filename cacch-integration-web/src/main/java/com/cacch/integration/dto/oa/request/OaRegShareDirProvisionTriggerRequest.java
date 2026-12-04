@@ -13,11 +13,6 @@ import java.util.List;
 public class OaRegShareDirProvisionTriggerRequest {
 
     /**
-     * OA 主表 ID；为空时按游标全量分批
-     */
-    private Long formMainId;
-
-    /**
      * 国内登记名称集合（FIELD0308）；为空时全量同步
      */
     private List<String> domesticRegNames;

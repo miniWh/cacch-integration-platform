@@ -1,12 +1,14 @@
 package com.cacch.integration.controller.oa;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.cacch.integration.common.dto.oa.OaRegAttachmentSyncResult;
 import com.cacch.integration.common.dto.oa.OaRegShareDirProvisionResult;
 import com.cacch.integration.common.result.Result;
 import com.cacch.integration.convert.oa.OaRegShareDirProvisionConverter;
 import com.cacch.integration.dto.oa.request.OaRegShareDirProvisionTriggerRequest;
 import com.cacch.integration.dto.oa.vo.OaRegShareDirProvisionRecordVO;
 import com.cacch.integration.entity.oa.OaRegShareDirProvisionDO;
+import com.cacch.integration.manager.oa.api.IOaRegAttachmentSyncManager;
 import com.cacch.integration.manager.oa.api.IOaRegShareDirectoryProvisionManager;
 import com.cacch.integration.service.oa.api.IOaRegShareDirProvisionService;
 import lombok.RequiredArgsConstructor;
@@ -38,24 +40,36 @@ public class OaRegShareDirectoryProvisionController {
     private static final String BIZ = "OaShareDirProvision";
 
     private final IOaRegShareDirectoryProvisionManager provisionManager;
+    private final IOaRegAttachmentSyncManager attachmentSyncManager;
     private final IOaRegShareDirProvisionService provisionService;
     private final OaRegShareDirProvisionConverter provisionConverter;
 
     /**
      * 手动触发目录治理
      *
-     * @param request 触发请求；formMainId 为空表示按游标全量分批，
-     *                domesticRegNames 为空表示全量同步
+     * @param request 触发请求；domesticRegNames 为空表示全量同步
      * @return 本轮治理统计
      */
     @PostMapping("/trigger")
     public Result<OaRegShareDirProvisionResult> trigger(
             @RequestBody(required = false) OaRegShareDirProvisionTriggerRequest request) {
-        Long formMainId = request == null ? null : request.getFormMainId();
         List<String> domesticRegNames = request == null ? null : request.getDomesticRegNames();
-        log.info("【{}】手动触发目录治理, formMainId={}, domesticRegNames={}",
-                BIZ, formMainId, domesticRegNames);
-        return Result.success(provisionManager.provisionDirectories(formMainId, domesticRegNames));
+        log.info("【{}】手动触发目录治理, domesticRegNames={}", BIZ, domesticRegNames);
+        return Result.success(provisionManager.provisionDirectories(null, domesticRegNames));
+    }
+
+    /**
+     * 手动触发附件治理同步
+     *
+     * @param request 触发请求；domesticRegNames 为空表示全量同步（按主表游标执行一批）
+     * @return 本轮同步统计
+     */
+    @PostMapping("/attachment-sync/trigger")
+    public Result<OaRegAttachmentSyncResult> triggerAttachmentSync(
+            @RequestBody(required = false) OaRegShareDirProvisionTriggerRequest request) {
+        List<String> domesticRegNames = request == null ? null : request.getDomesticRegNames();
+        log.info("【{}】手动触发附件治理同步, domesticRegNames={}", BIZ, domesticRegNames);
+        return Result.success(attachmentSyncManager.syncAttachmentsByDomesticRegNames(domesticRegNames));
     }
 
     /**

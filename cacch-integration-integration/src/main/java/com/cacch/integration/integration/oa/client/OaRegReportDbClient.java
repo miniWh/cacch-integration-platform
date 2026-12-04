@@ -42,6 +42,11 @@ public class OaRegReportDbClient {
 
     private static final String BIZ = "国内登记报告";
 
+    /**
+     * 按国内登记名称查询主表 ID 时的分页大小（仅用于循环拉全量，不对外暴露）
+     */
+    private static final int FORM_MAIN_ID_PAGE_SIZE = 500;
+
     private final ObjectProvider<JdbcTemplate> oaJdbcTemplateProvider;
     private final OaRegReportProperties regReportProperties;
 
@@ -88,6 +93,49 @@ public class OaRegReportDbClient {
         }
         DbProduct product = OaDbDialectSupport.detect(jdbc);
         return listFormMainIds(jdbc, product, limit, ownerNameFilter, afterFormMainIdExclusive, domesticRegNames);
+    }
+
+    /**
+     * 按国内登记名称（FIELD0308）查询全部主表 ID
+     *
+     * <p>名称精确匹配（首尾空白忽略），用于按名称触发附件同步。</p>
+     *
+     * @param domesticRegNames 国内登记名称集合；空或全空白时返回空列表
+     * @return 主表 ID 列表（升序、去重）；OA 数据源未配置时返回空列表
+     */
+    public List<String> listFormMainIdsByDomesticRegNames(List<String> domesticRegNames) {
+        List<String> names = domesticRegNames == null ? Collections.emptyList()
+                : domesticRegNames.stream()
+                .filter(StringUtils::hasText)
+                .map(String::trim)
+                .distinct()
+                .toList();
+        if (names.isEmpty()) {
+            return Collections.emptyList();
+        }
+        JdbcTemplate jdbc = oaJdbcTemplateProvider.getIfAvailable();
+        if (jdbc == null) {
+            log.info("【{}】按国内登记名称查主表终止, reason=OA数据源未配置", BIZ);
+            return Collections.emptyList();
+        }
+        DbProduct product = OaDbDialectSupport.detect(jdbc);
+        List<String> all = new ArrayList<>();
+        String cursor = "0";
+        while (true) {
+            List<String> batch = listFormMainIds(
+                    jdbc, product, FORM_MAIN_ID_PAGE_SIZE, null, cursor, names);
+            if (batch.isEmpty()) {
+                break;
+            }
+            all.addAll(batch);
+            if (batch.size() < FORM_MAIN_ID_PAGE_SIZE) {
+                break;
+            }
+            cursor = batch.getLast();
+        }
+        List<String> ids = all.stream().filter(StringUtils::hasText).distinct().toList();
+        log.info("【{}】按国内登记名称查主表完成, domesticRegNames={}, formMainIdCount={}", BIZ, names, ids.size());
+        return ids;
     }
 
     /**

@@ -88,6 +88,33 @@ public class OaRegAttachmentSyncManagerImpl implements IOaRegAttachmentSyncManag
     }
 
     @Override
+    public OaRegAttachmentSyncResult syncAttachmentsByDomesticRegNames(List<String> domesticRegNames) {
+        List<String> names = domesticRegNames == null ? List.of()
+                : domesticRegNames.stream()
+                .filter(StringUtils::hasText)
+                .map(String::trim)
+                .distinct()
+                .toList();
+        if (names.isEmpty()) {
+            log.info("【{}】按国内登记名称触发同步, domesticRegNames=未指定(全量游标批次)", BIZ);
+            return syncAttachments(null);
+        }
+        List<String> formMainIds = oaRegReportDbClient.listFormMainIdsByDomesticRegNames(names);
+        if (formMainIds.isEmpty()) {
+            log.info("【{}】按国内登记名称触发同步终止, reason=未匹配主表, domesticRegNames={}", BIZ, names);
+            throw new BizException(ResultCode.PARAM_INVALID,
+                    "未找到国内登记名称对应的主表，请核对 OA field0308: " + String.join("、", names));
+        }
+        log.info("【{}】按国内登记名称触发同步, domesticRegNames={}, formMainIds={}, 将逐个项目同步",
+                BIZ, names, formMainIds);
+        OaRegAttachmentSyncResult aggregated = emptyResult();
+        for (String formMainId : formMainIds) {
+            aggregated = mergeResults(aggregated, syncAttachments(parseFormMainId(formMainId)));
+        }
+        return aggregated;
+    }
+
+    @Override
     public OaRegAttachmentSyncResult syncAttachments(Long formMainId) {
         int batchSize = Math.max(1, syncProperties.getBatchSize());
         int formBatchSize = Math.max(1, syncProperties.getFormBatchSize());
