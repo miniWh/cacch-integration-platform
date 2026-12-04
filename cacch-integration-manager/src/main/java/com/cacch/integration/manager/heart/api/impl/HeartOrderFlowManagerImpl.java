@@ -1,6 +1,7 @@
 package com.cacch.integration.manager.heart.api.impl;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.cacch.integration.common.config.heart.HeartProperties;
 import com.cacch.integration.common.constant.heart.HeartOrderConstants;
 import com.cacch.integration.common.constant.heart.HeartOrderLogConstants;
 import com.cacch.integration.common.constant.heart.HeartPoParseConstants;
@@ -12,11 +13,21 @@ import com.cacch.integration.common.dto.heart.HeartOrderCreateResult;
 import com.cacch.integration.common.dto.heart.HeartOrderItemSubmitResult;
 import com.cacch.integration.common.dto.heart.HeartOrderSubmitResult;
 import com.cacch.integration.common.dto.heart.HeartPoParseRoundResult;
+import com.cacch.integration.common.dto.wecom.WebhookAlertCommand;
 import com.cacch.integration.common.enums.wecom.WebhookAlertEnum;
 import com.cacch.integration.common.event.heart.HeartPoBlockedEvent;
+import com.cacch.integration.common.exception.BizException;
+import com.cacch.integration.common.result.ResultCode;
 import com.cacch.integration.entity.heart.HeartPoDO;
+import com.cacch.integration.integration.wecom.client.dto.smartsheet.WeComFieldInfo;
+import com.cacch.integration.integration.wecom.client.dto.smartsheet.WeComGetFieldsResponse;
+import com.cacch.integration.integration.wecom.client.dto.smartsheet.WeComGetRecordsResponse;
+import com.cacch.integration.integration.wecom.client.dto.smartsheet.WeComGetSheetResponse;
+import com.cacch.integration.integration.wecom.client.dto.smartsheet.WeComSheetInfo;
 import com.cacch.integration.mapper.heart.HeartPoMapper;
 import com.cacch.integration.manager.heart.api.IHeartOrderFlowManager;
+import com.cacch.integration.manager.wecom.api.IWeComSmartSheetManager;
+import com.cacch.integration.manager.wecom.api.IWeComWebhookManager;
 import com.cacch.integration.manager.heart.flow.HeartFlowContext;
 import com.cacch.integration.manager.heart.flow.HeartFlowExecutor;
 import com.cacch.integration.manager.heart.flow.HeartFlowStage;
@@ -109,11 +120,17 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
 
     private final ApplicationEventPublisher applicationEventPublisher;
 
+    private final HeartProperties heartProperties;
+
+    private final IWeComSmartSheetManager weComSmartSheetManager;
+
+    private final IWeComWebhookManager weComWebhookManager;
+
     @Override
     public HeartOrderBatchSubmitResult submitOrder(LocalDateTime startTime, LocalDateTime endTime) {
-        // TODO 新逻辑待启用：原流程编排整体注释保留备查，启用后替换以下返回
-        log.info("【{}】submitOrder 已停用, 返回空批次结果, startTime={}, endTime={}",
-                HeartOrderLogConstants.LOG_BIZ, startTime, endTime);
+        // TODO 新逻辑待启用：原流程编排整体注释保留备查，启用后替换以下读取与返回
+        readPendingOrderSheet();
+        log.info("【{}】submitOrder 待建订单表格读取完成, 返回空批次结果, startTime={}, endTime={}", HeartOrderLogConstants.LOG_BIZ, startTime, endTime);
         return buildBatchResult(List.of(), 0, 0, false);
         /*
         HeartFlowContext context = new HeartFlowContext(newRoundId(), startTime, endTime);
@@ -131,6 +148,90 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         return buildBatchResult(context.getSubmitItems(), context.getSuccessCount(),
                 context.getFailedCount(), context.isHasMore());
         */
+    }
+
+    /**
+     * 读取「待建订单」子表信息
+     *
+     * <p>读取顺序：子表列表 → 按标题精确定位子表 → 字段列 → 记录总数；
+     * 任一环节失败均发送企微告警并抛出业务异常，阻塞后续流程。</p>
+     *
+     * @throws BizException 智能表格未配置或读取失败
+     */
+    private void readPendingOrderSheet() {
+        String docId = heartProperties.getSmartSheet() == null ? null : heartProperties.getSmartSheet().getDocId();
+        if (!StringUtils.hasText(docId)) {
+            throw sheetReadFailure(null, "未配置 heart.smart-sheet.doc-id", null);
+        }
+        try {
+            WeComGetSheetResponse sheetResponse = weComSmartSheetManager.getSheets(docId, null, true);
+            List<WeComSheetInfo> sheetList = sheetResponse == null || sheetResponse.getSheetList() == null
+                    ? List.of() : sheetResponse.getSheetList();
+            log.info("【{}】智能表格子表列表读取完成, docId={}, 子表数={}", HeartOrderLogConstants.LOG_BIZ, docId, sheetList.size());
+            for (WeComSheetInfo sheet : sheetList) {
+                log.info("【{}】子表信息, sheetId={}, title={}, type={}, visible={}",
+                        HeartOrderLogConstants.LOG_BIZ, sheet.getSheetId(), sheet.getTitle(),
+                        sheet.getType(), sheet.getVisible());
+            }
+            WeComSheetInfo targetSheet = sheetList.stream()
+                    .filter(sheet -> sheet.getTitle() != null
+                            && HeartOrderConstants.SMART_SHEET_TITLE_PENDING_ORDER.equals(sheet.getTitle().trim()))
+                    .findFirst()
+                    .orElse(null);
+            if (targetSheet == null) {
+                throw new BizException(ResultCode.INTEGRATION_ERROR,
+                        "未找到标题为「" + HeartOrderConstants.SMART_SHEET_TITLE_PENDING_ORDER + "」的子表");
+            }
+            log.info("【{}】命中待建订单子表, docId={}, sheetId={}, type={}",
+                    HeartOrderLogConstants.LOG_BIZ, docId, targetSheet.getSheetId(), targetSheet.getType());
+
+            WeComGetFieldsResponse fieldsResponse = weComSmartSheetManager.getFields(docId,
+                    targetSheet.getSheetId(), 0, HeartOrderConstants.SMART_SHEET_PAGE_SIZE);
+            List<WeComFieldInfo> fields = fieldsResponse == null || fieldsResponse.getFields() == null
+                    ? List.of() : fieldsResponse.getFields();
+            log.info("【{}】待建订单子表字段读取完成, sheetId={}, 字段数={}",
+                    HeartOrderLogConstants.LOG_BIZ, targetSheet.getSheetId(), fields.size());
+            for (WeComFieldInfo field : fields) {
+                log.info("【{}】字段信息, fieldId={}, fieldTitle={}, fieldType={}",
+                        HeartOrderLogConstants.LOG_BIZ, field.getFieldId(), field.getFieldTitle(), field.getFieldType());
+            }
+
+            WeComGetRecordsResponse recordsResponse = weComSmartSheetManager.getRecords(docId,
+                    targetSheet.getSheetId(), 0, HeartOrderConstants.SMART_SHEET_PAGE_SIZE);
+            int total = recordsResponse == null || recordsResponse.getTotal() == null
+                    ? 0 : recordsResponse.getTotal();
+            log.info("【{}】待建订单子表记录读取完成, sheetId={}, 记录总数={}",
+                    HeartOrderLogConstants.LOG_BIZ, targetSheet.getSheetId(), total);
+        } catch (BizException e) {
+            throw sheetReadFailure(docId, e.getMessage(), e);
+        } catch (Exception e) {
+            throw sheetReadFailure(docId, "读取待建订单表格异常: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * 记录读取失败日志、发送企微告警并构造业务异常
+     *
+     * @param docId  智能表格 docId
+     * @param reason 失败原因
+     * @param cause  原始异常，可为空
+     * @return 待抛出的业务异常
+     */
+    private BizException sheetReadFailure(String docId, String reason, Throwable cause) {
+        log.error("【{}】读取待建订单表格失败, docId={}, reason={}",
+                HeartOrderLogConstants.LOG_BIZ, docId, reason, cause);
+        String dedupId = StringUtils.hasText(docId) ? docId : "unset";
+        try {
+            weComWebhookManager.sendAlert(WebhookAlertCommand.builder(WebhookAlertEnum.HEART_PO_SHEET_READ_FAILED)
+                    .context("docId=" + docId)
+                    .errorMessage(reason)
+                    .dedupId(dedupId)
+                    .build());
+        } catch (Exception e) {
+            log.error("【{}】待建订单表格读取失败告警发送异常, dedupId={}",
+                    HeartOrderLogConstants.LOG_BIZ, dedupId, e);
+        }
+        return new BizException(ResultCode.INTEGRATION_ERROR, reason, cause);
     }
 
     @Override

@@ -54,4 +54,14 @@ public final class HeartOrderConstants {
      * 建单认领超时时间（分钟）：CREATING 状态超过该时长视为进程异常中断，允许重新认领
      */
     public static final int CREATE_CLAIM_TIMEOUT_MINUTES = 10;
+
+    /**
+     * 智能表格子表标题：待建订单
+     */
+    public static final String SMART_SHEET_TITLE_PENDING_ORDER = "待建订单";
+
+    /**
+     * 智能表格字段/记录单页查询条数
+     */
+    public static final int SMART_SHEET_PAGE_SIZE = 100;
 }
