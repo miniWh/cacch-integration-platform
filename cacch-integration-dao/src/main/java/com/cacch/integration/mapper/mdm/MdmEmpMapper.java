@@ -20,11 +20,13 @@ public interface MdmEmpMapper extends BaseMapper<MdmEmpDO> {
     /**
      * 按人员编号查询本人及其各级部门（本人所在部门 → 根节点）
      *
-     * <p>取数规则：当前有效任职（valid_to 为空）→ 部门编码去重 → 递归向上；
-     * 部门负责人姓名/编号经 mdm_emp_src_ref 取人员主档，缺失时回退 ods_ihr_emp。</p>
+     * <p>取数规则：最近一条任职（当前有效优先，无当前任职时回退最近历史任职）
+     * → org_code 经 ods_ihr_dept 反查部门编码 → 部门编码去重 → 递归向上；
+     * 部门主档缺失时用任职行 org_name 兜底；部门负责人姓名/编号经 mdm_emp_src_ref
+     * 取人员主档，缺失时回退 ods_ihr_emp。</p>
      *
      * @param empNo 人员编号（非空）
-     * @return 每级一行的部门层级结果，按 level_no 升序；人员不存在或无当前任职时返回空列表
+     * @return 每级一行的部门层级结果，按 level_no 升序；人员不存在或任职记录为空时返回空列表
      */
     @Select("""
             WITH RECURSIVE
@@ -35,13 +37,23 @@ public interface MdmEmpMapper extends BaseMapper<MdmEmpDO> {
                   AND e.emp_no = #{empNo}
             ),
             cur_assign AS (
-                -- 当前有效任职：取最新一条，避免调岗历史产生多行
-                SELECT a.emp_id, a.org_code
+                -- 最近一条任职：当前有效任职优先，无当前任职时回退最近历史任职；
+                -- org_code 为 iHR 部门 ID 时经 ods_ihr_dept 反查部门编码
+                SELECT COALESCE(od.department_code, a.org_code) AS org_code,
+                       a.org_name
                 FROM mdm_emp_org_assign a
+                LEFT JOIN LATERAL (
+                    SELECT x.department_code
+                    FROM ods_ihr_dept x
+                    WHERE x.ihr_dept_id = a.org_code
+                      AND x.is_deleted = 0
+                      AND x.department_code IS NOT NULL
+                      AND x.department_code <> ''
+                    LIMIT 1
+                ) od ON TRUE
                 WHERE a.is_deleted = 0
-                  AND a.valid_to IS NULL
                   AND a.emp_id IN (SELECT id FROM emp)
-                ORDER BY a.valid_from DESC NULLS LAST, a.id DESC
+                ORDER BY (a.valid_to IS NULL) DESC, a.valid_from DESC NULLS LAST, a.id DESC
                 LIMIT 1
             ),
             dept_uniq AS (
@@ -55,15 +67,15 @@ public interface MdmEmpMapper extends BaseMapper<MdmEmpDO> {
                 ORDER BY dept_code, updated_at DESC, id DESC
             ),
             dept_tree AS (
-                -- 锚点：本人当前部门
-                SELECT d.dept_code,
-                       d.dept_name,
+                -- 锚点：本人最近任职部门；部门主档缺失时用任职行编码/名称兜底
+                SELECT COALESCE(d.dept_code, ca.org_code)               AS dept_code,
+                       COALESCE(d.dept_name, ca.org_name, ca.org_code)  AS dept_name,
                        d.parent_dept_code,
                        d.principal_staff_id,
                        1 AS level_no,
-                       ARRAY[d.dept_code::text] AS path_codes
-                FROM dept_uniq d
-                JOIN cur_assign ca ON ca.org_code = d.dept_code
+                       ARRAY[COALESCE(d.dept_code, ca.org_code)::text]  AS path_codes
+                FROM cur_assign ca
+                LEFT JOIN dept_uniq d ON d.dept_code = ca.org_code
             
                 UNION ALL
             
