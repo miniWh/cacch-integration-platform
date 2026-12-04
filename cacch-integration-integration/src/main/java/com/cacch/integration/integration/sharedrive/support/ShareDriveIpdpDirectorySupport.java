@@ -1,6 +1,5 @@
 package com.cacch.integration.integration.sharedrive.support;
 
-import com.cacch.integration.integration.sharedrive.support.ShareDrivePathNormalizer;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
@@ -12,10 +11,11 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 共享盘 L2 目录解析：{@code IPDP名称（项目编号）}，括号中英文均可
+ * 共享盘 L1 目录解析与项目编号支持：{@code 国内登记名称（项目编号）}，括号中英文均可
  *
- * <p>格式：{@code {IPDP名称，可含括号}（{field0164 项目编号}）}，项目编号取<strong>最后一对</strong>括号；
- * 扫描 L2 时即按 field0164 与 OA 预加载索引匹配，再进入 L3 读文件。</p>
+ * <p>格式：{@code {field0308 国内登记名称，可含括号}（{field0164 项目编号}）}，项目编号取<strong>最后一对</strong>括号；
+ * 国内登记名称为空时允许磁盘目录形如 {@code （项目编号）}。扫描 L1 时即按 field0164 与 OA 预加载索引匹配，
+ * 再进入 L2 读文件。</p>
  *
  * @author hongfu_zhou@cacch.com
  */
@@ -27,25 +27,25 @@ public final class ShareDriveIpdpDirectorySupport {
     }
 
     /**
-     * L2 目录解析结果
+     * L1 目录解析结果
      *
-     * @param directoryName 磁盘 L2 目录原名
-     * @param ipdpName      IPDP 名称段（最后一对括号前的原文，可含配方括号如 {@code (6+15)}）
-     * @param ipdpProjectNo 项目编号（L2 最后一对括号内，对应 OA field0164）
+     * @param directoryName    磁盘 L1 目录原名
+     * @param registrationName 国内登记名称段（最后一对括号前的原文，可为空）
+     * @param projectNo        项目编号（L1 最后一对括号内，对应 OA field0164）
      */
-    public record ParsedIpdpDirectory(String directoryName, String ipdpName, String ipdpProjectNo) {
+    public record ParsedRegistrationDirectory(String directoryName, String registrationName, String projectNo) {
     }
 
     private record ParenGroup(int start, int end, String content) {
     }
 
     /**
-     * 从 L2 目录名解析 IPDP 名称与括号内项目编号段（取最后一对括号）
+     * 从 L1 目录名解析国内登记名称与括号内项目编号（取最后一对括号）
      *
-     * @param directoryName 共享盘 L2 目录名
-     * @return 解析结果；格式不符合时返回 null
+     * @param directoryName 共享盘 L1 目录名
+     * @return 解析结果；无括号或项目编号为空时返回 null
      */
-    public static ParsedIpdpDirectory parse(String directoryName) {
+    public static ParsedRegistrationDirectory parseRegistrationDirectory(String directoryName) {
         if (!StringUtils.hasText(directoryName)) {
             return null;
         }
@@ -55,23 +55,20 @@ public final class ShareDriveIpdpDirectorySupport {
             return null;
         }
         ParenGroup last = groups.get(groups.size() - 1);
-        String ipdpProjectNo = last.content().trim();
-        if (!StringUtils.hasText(ipdpProjectNo)) {
+        String projectNo = last.content().trim();
+        if (!StringUtils.hasText(projectNo)) {
             return null;
         }
-        String ipdpName = trimmed.substring(0, last.start()).trim();
-        if (!StringUtils.hasText(ipdpName)) {
-            return null;
-        }
-        return new ParsedIpdpDirectory(trimmed, ipdpName, ipdpProjectNo);
+        String registrationName = trimmed.substring(0, last.start()).trim();
+        return new ParsedRegistrationDirectory(trimmed, registrationName, projectNo);
     }
 
     /**
-     * 判断磁盘 L2 项目编号是否在 OA field0164 允许集合内
+     * 判断磁盘 L1 项目编号是否在 OA field0164 允许集合内
      *
      * @param allowedNormalizedProjectNos OA field0164 规范化集合；空表示不过滤
-     * @param diskProjectNo               L2 最后一对括号内文本
-     * @return true 表示允许扫描该 L2
+     * @param diskProjectNo               L1 最后一对括号内文本
+     * @return true 表示允许扫描该 L1
      */
     public static boolean matchesAllowedProjectNo(Set<String> allowedNormalizedProjectNos, String diskProjectNo) {
         if (allowedNormalizedProjectNos == null || allowedNormalizedProjectNos.isEmpty()) {
@@ -84,26 +81,42 @@ public final class ShareDriveIpdpDirectorySupport {
     }
 
     /**
-     * 按磁盘负责人目录名解析 OA 预加载的项目编号集合
+     * 按磁盘 L1 国内登记名称解析 OA 预加载的项目编号集合
      *
-     * @param ownerIndex    负责人 → field0164 集合（key 为 OA 登记负责人姓名）
-     * @param diskOwnerName 共享盘 L1 目录名
-     * @return 允许的项目编号集合；无匹配负责人时返回空集合
+     * @param registrationIndex    国内登记名称（归一化）→ field0164 集合
+     * @param diskRegistrationName 共享盘 L1 解析出的国内登记名称（可为空）
+     * @return 允许的项目编号集合；无匹配时返回空集合
      */
-    public static Set<String> resolveAllowedProjectNos(Map<String, Set<String>> ownerIndex, String diskOwnerName) {
-        if (ownerIndex == null || ownerIndex.isEmpty() || !StringUtils.hasText(diskOwnerName)) {
+    public static Set<String> resolveAllowedProjectNos(Map<String, Set<String>> registrationIndex,
+                                                       String diskRegistrationName) {
+        if (registrationIndex == null || registrationIndex.isEmpty()) {
             return Set.of();
         }
-        Set<String> exact = ownerIndex.get(diskOwnerName.trim());
+        String normalized = normalizeRegistrationName(diskRegistrationName);
+        Set<String> exact = registrationIndex.get(normalized);
         if (exact != null) {
             return exact;
         }
-        for (Map.Entry<String, Set<String>> entry : ownerIndex.entrySet()) {
-            if (ShareDrivePathNormalizer.matchesDirectoryNameLoosely(diskOwnerName, entry.getKey())) {
+        if (!StringUtils.hasText(normalized)) {
+            return Set.of();
+        }
+        for (Map.Entry<String, Set<String>> entry : registrationIndex.entrySet()) {
+            if (StringUtils.hasText(entry.getKey())
+                    && ShareDrivePathNormalizer.matchesDirectoryNameLoosely(normalized, entry.getKey())) {
                 return entry.getValue();
             }
         }
         return Set.of();
+    }
+
+    /**
+     * 国内登记名称归一化（与目录治理写入 L1 的口径一致）
+     *
+     * @param registrationName OA field0308 或磁盘解析出的国内登记名称
+     * @return 归一化后的名称；空输入返回空串
+     */
+    public static String normalizeRegistrationName(String registrationName) {
+        return ShareDrivePathNormalizer.normalize(registrationName);
     }
 
     /**
@@ -120,21 +133,10 @@ public final class ShareDriveIpdpDirectorySupport {
     }
 
     /**
-     * 按 OA 字段拼接 L2 目录名（默认中文括号；项目编号取自 field0164 原文）
-     *
-     * @param ipdpName      IPDP 名称 field0160
-     * @param ipdpProjectNo 项目编号 field0164
-     * @return L2 目录段
-     */
-    public static String formatDirectoryName(String ipdpName, String ipdpProjectNo) {
-        return normalizeIpdpNameForMatch(ipdpName) + "（" + trim(ipdpProjectNo) + "）";
-    }
-
-    /**
-     * 比对 OA field0164 与共享盘 L2 括号内编号（trim + 忽略大小写，不限制格式）
+     * 比对 OA field0164 与共享盘 L1 括号内编号（trim + 忽略大小写，不限制格式）
      *
      * @param oaProjectNo   OA field0164
-     * @param diskProjectNo 共享盘 L2 括号内文本
+     * @param diskProjectNo 共享盘 L1 括号内文本
      * @return true 表示一致
      */
     public static boolean matchesProjectNo(String oaProjectNo, String diskProjectNo) {
@@ -164,9 +166,5 @@ public final class ShareDriveIpdpDirectorySupport {
             groups.add(new ParenGroup(matcher.start(), matcher.end(), matcher.group(1)));
         }
         return groups;
-    }
-
-    private static String trim(String value) {
-        return value != null ? value.trim() : "";
     }
 }

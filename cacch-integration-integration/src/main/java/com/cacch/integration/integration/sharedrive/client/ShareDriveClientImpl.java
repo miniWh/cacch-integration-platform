@@ -120,8 +120,8 @@ public class ShareDriveClientImpl implements IShareDriveClient {
         }
         String root = shareDriveProperties.getRootPath().trim();
         int processed = shouldUseSmb(root) ? scanViaSmb(request, processor) : scanViaNio(request, processor);
-        log.info("【{}】共享盘扫描完成, ownerFilter={}, ipdpFilter={}, finalSuffix={}, processed={}",
-                BIZ, request.ownerNameFilter(), request.ipdpNameFilter(),
+        log.info("【{}】共享盘扫描完成, registrationFilter={}, finalSuffix={}, processed={}",
+                BIZ, request.registrationDirectoryFilter(),
                 shareDriveProperties.getFinalVersionSuffix(), processed);
         return processed;
     }
@@ -463,7 +463,7 @@ public class ShareDriveClientImpl implements IShareDriveClient {
         int[] processed = {0};
         try {
             withDiskShare(root, share -> {
-                walkOwnerLevel(share, request, processor, processed);
+                walkRegistrationLevel(share, request, processor, processed);
                 return null;
             });
         } catch (Exception e) {
@@ -473,86 +473,75 @@ public class ShareDriveClientImpl implements IShareDriveClient {
         return processed[0];
     }
 
-    private void walkOwnerLevel(DiskShare share,
-                                ShareDriveScanRequest request,
-                                Consumer<ShareDriveScannedItem> processor,
-                                int[] processed) {
-        for (String ownerDir : listChildDirectories(share, "")) {
+    private void walkRegistrationLevel(DiskShare share,
+                                       ShareDriveScanRequest request,
+                                       Consumer<ShareDriveScannedItem> processor,
+                                       int[] processed) {
+        for (String registrationDir : listChildDirectories(share, "")) {
             if (processed[0] >= request.maxItems()) {
                 return;
             }
-            if (StringUtils.hasText(request.ownerNameFilter())
-                    && !ShareDrivePathNormalizer.matchesDirectoryNameLoosely(ownerDir, request.ownerNameFilter())) {
+            if (shouldScanRegistrationDirectory(registrationDir, request)) {
                 continue;
             }
-            walkIpdpLevel(share, ownerDir, request, processor, processed);
+            walkItemLevel(share, registrationDir, request, processor, processed);
         }
     }
 
-    private void walkIpdpLevel(DiskShare share,
-                               String ownerDir,
-                               ShareDriveScanRequest request,
-                               Consumer<ShareDriveScannedItem> processor,
-                               int[] processed) {
-        for (String ipdpDir : listChildDirectories(share, ownerDir)) {
-            if (processed[0] >= request.maxItems()) {
-                return;
-            }
-            if (shouldScanIpdpDirectory(ownerDir, ipdpDir, request)) {
-                continue;
-            }
-            String ipdpPath = ownerDir + "\\" + ipdpDir;
-            walkItemLevel(share, ownerDir, ipdpDir, ipdpPath, request, processor, processed);
-        }
-    }
-
-    private boolean shouldScanIpdpDirectory(String ownerDir, String ipdpDir, ShareDriveScanRequest request) {
-        ShareDriveIpdpDirectorySupport.ParsedIpdpDirectory parsed = ShareDriveIpdpDirectorySupport.parse(ipdpDir);
+    /**
+     * 判断 L1 目录是否满足扫描条件（国内登记名称（项目编号））
+     *
+     * @param registrationDir 磁盘 L1 目录名
+     * @param request         扫描条件
+     * @return true 表示跳过该 L1
+     */
+    private boolean shouldScanRegistrationDirectory(String registrationDir, ShareDriveScanRequest request) {
+        ShareDriveIpdpDirectorySupport.ParsedRegistrationDirectory parsed =
+                ShareDriveIpdpDirectorySupport.parseRegistrationDirectory(registrationDir);
         if (parsed == null) {
-            log.info("【{}】跳过L2, reason=未解析IPDP名称与项目编号, owner={}, ipdpDir={}", BIZ, ownerDir, ipdpDir);
+            log.info("【{}】跳过L1, reason=未解析国内登记名称与项目编号, registrationDir={}", BIZ, registrationDir);
             return true;
         }
-        if (StringUtils.hasText(request.ipdpNameFilter())
-                && !matchesIpdpFilter(ipdpDir, request.ipdpNameFilter())) {
+        if (StringUtils.hasText(request.registrationDirectoryFilter())
+                && !ShareDrivePathNormalizer.matchesDirectoryNameLoosely(
+                        registrationDir, request.registrationDirectoryFilter())) {
             return true;
         }
-        if (request.ownerAllowedProjectNos().isEmpty()) {
+        if (request.registrationAllowedProjectNos().isEmpty()) {
             return false;
         }
         Set<String> allowed = ShareDriveIpdpDirectorySupport.resolveAllowedProjectNos(
-                request.ownerAllowedProjectNos(), ownerDir);
+                request.registrationAllowedProjectNos(), parsed.registrationName());
         if (allowed.isEmpty()) {
-            log.info("【{}】跳过L2, reason=负责人不在OA批次, owner={}, ipdpDir={}, projectNo={}",
-                    BIZ, ownerDir, ipdpDir, parsed.ipdpProjectNo());
+            log.info("【{}】跳过L1, reason=国内登记名称不在OA批次, registrationDir={}, projectNo={}",
+                    BIZ, registrationDir, parsed.projectNo());
             return true;
         }
-        if (!ShareDriveIpdpDirectorySupport.matchesAllowedProjectNo(allowed, parsed.ipdpProjectNo())) {
-            log.info("【{}】跳过L2, reason=项目编号与OA field0164不匹配, owner={}, ipdpDir={}, diskProjectNo={}, allowed={}",
-                    BIZ, ownerDir, ipdpDir, parsed.ipdpProjectNo(), allowed);
+        if (!ShareDriveIpdpDirectorySupport.matchesAllowedProjectNo(allowed, parsed.projectNo())) {
+            log.info("【{}】跳过L1, reason=项目编号与OA field0164不匹配, registrationDir={}, diskProjectNo={}, allowed={}",
+                    BIZ, registrationDir, parsed.projectNo(), allowed);
             return true;
         }
-        log.info("【{}】L2项目编号匹配通过, owner={}, ipdpDir={}, projectNo={}",
-                BIZ, ownerDir, ipdpDir, parsed.ipdpProjectNo());
+        log.info("【{}】L1项目编号匹配通过, registrationDir={}, projectNo={}",
+                BIZ, registrationDir, parsed.projectNo());
         return false;
     }
 
     private void walkItemLevel(DiskShare share,
-                               String ownerDir,
-                               String ipdpDir,
-                               String ipdpPath,
+                               String registrationDir,
                                ShareDriveScanRequest request,
                                Consumer<ShareDriveScannedItem> processor,
                                int[] processed) {
-        for (String itemDir : listChildDirectories(share, ipdpPath)) {
+        for (String itemDir : listChildDirectories(share, registrationDir)) {
             if (processed[0] >= request.maxItems()) {
                 return;
             }
-            String itemRelative = ipdpPath + "\\" + itemDir;
+            String itemRelative = registrationDir + "\\" + itemDir;
             CandidateFile latest = pickLatestFinalVersionInSmbDirectory(share, itemRelative);
             if (latest == null) {
                 continue;
             }
-            Optional<ShareDriveScannedItem> scannedOpt = toScannedItem(ownerDir, ipdpDir, itemDir, toShareDriveFile(latest));
+            Optional<ShareDriveScannedItem> scannedOpt = toScannedItem(registrationDir, itemDir, toShareDriveFile(latest));
             if (scannedOpt.isEmpty()) {
                 continue;
             }
@@ -564,37 +553,24 @@ public class ShareDriveClientImpl implements IShareDriveClient {
         }
     }
 
-    private Optional<ShareDriveScannedItem> toScannedItem(String ownerDir,
-                                                          String ipdpDir,
+    private Optional<ShareDriveScannedItem> toScannedItem(String registrationDir,
                                                           String itemDir,
                                                           ShareDriveFile file) {
-        ShareDriveIpdpDirectorySupport.ParsedIpdpDirectory parsed = ShareDriveIpdpDirectorySupport.parse(ipdpDir);
+        ShareDriveIpdpDirectorySupport.ParsedRegistrationDirectory parsed =
+                ShareDriveIpdpDirectorySupport.parseRegistrationDirectory(registrationDir);
         if (parsed == null) {
-            log.info("【{}】跳过目录, reason=L2未解析IPDP名称与项目编号段, ipdpDir={}", BIZ, ipdpDir);
+            log.info("【{}】跳过目录, reason=L1未解析国内登记名称与项目编号, registrationDir={}", BIZ, registrationDir);
             return Optional.empty();
         }
-        String directoryPath = OaRegReportPathSupport.buildItemDirectory(
-                shareDriveProperties.getRootPath(), ownerDir, ipdpDir, itemDir);
+        String directoryPath = OaRegReportPathSupport.buildDirectoryPath(
+                shareDriveProperties.getRootPath(), registrationDir, itemDir);
         return Optional.of(new ShareDriveScannedItem(
-                ownerDir,
-                ipdpDir,
-                parsed.ipdpName(),
-                parsed.ipdpProjectNo(),
+                registrationDir,
+                parsed.registrationName(),
+                parsed.projectNo(),
                 itemDir,
                 directoryPath,
                 file));
-    }
-
-    private boolean matchesIpdpFilter(String ipdpDir, String filter) {
-        if (!StringUtils.hasText(filter)) {
-            return true;
-        }
-        if (ShareDrivePathNormalizer.matchesDirectoryNameLoosely(ipdpDir, filter)) {
-            return true;
-        }
-        ShareDriveIpdpDirectorySupport.ParsedIpdpDirectory parsed = ShareDriveIpdpDirectorySupport.parse(ipdpDir);
-        return parsed != null
-                && ShareDrivePathNormalizer.matchesDirectoryNameLoosely(parsed.ipdpName(), filter);
     }
 
     private int scanViaNio(ShareDriveScanRequest request, Consumer<ShareDriveScannedItem> processor) {
@@ -604,17 +580,16 @@ public class ShareDriveClientImpl implements IShareDriveClient {
             return 0;
         }
         int[] processed = {0};
-        try (Stream<Path> owners = Files.list(rootPath)) {
-            owners.filter(Files::isDirectory).forEach(ownerPath -> {
+        try (Stream<Path> registrations = Files.list(rootPath)) {
+            registrations.filter(Files::isDirectory).forEach(registrationPath -> {
                 if (processed[0] >= request.maxItems()) {
                     return;
                 }
-                String ownerDir = ownerPath.getFileName().toString();
-                if (StringUtils.hasText(request.ownerNameFilter())
-                        && !ShareDrivePathNormalizer.matchesDirectoryNameLoosely(ownerDir, request.ownerNameFilter())) {
+                String registrationDir = registrationPath.getFileName().toString();
+                if (shouldScanRegistrationDirectory(registrationDir, request)) {
                     return;
                 }
-                scanNioIpdpLevel(ownerPath, ownerDir, request, processor, processed);
+                scanNioItemLevel(registrationPath, registrationDir, request, processor, processed);
             });
         } catch (IOException e) {
             log.info("【{}】NIO 扫描失败, reason={}", BIZ, e.getMessage());
@@ -622,34 +597,12 @@ public class ShareDriveClientImpl implements IShareDriveClient {
         return processed[0];
     }
 
-    private void scanNioIpdpLevel(Path ownerPath,
-                                  String ownerDir,
+    private void scanNioItemLevel(Path registrationPath,
+                                  String registrationDir,
                                   ShareDriveScanRequest request,
                                   Consumer<ShareDriveScannedItem> processor,
                                   int[] processed) {
-        try (Stream<Path> ipdps = Files.list(ownerPath)) {
-            ipdps.filter(Files::isDirectory).forEach(ipdpPath -> {
-                if (processed[0] >= request.maxItems()) {
-                    return;
-                }
-                String ipdpDir = ipdpPath.getFileName().toString();
-                if (shouldScanIpdpDirectory(ownerDir, ipdpDir, request)) {
-                    return;
-                }
-                scanNioItemLevel(ipdpPath, ownerDir, ipdpDir, request, processor, processed);
-            });
-        } catch (IOException e) {
-            log.info("【{}】NIO 列举 IPDP 失败, owner={}, reason={}", BIZ, ownerDir, e.getMessage());
-        }
-    }
-
-    private void scanNioItemLevel(Path ipdpPath,
-                                  String ownerDir,
-                                  String ipdpDir,
-                                  ShareDriveScanRequest request,
-                                  Consumer<ShareDriveScannedItem> processor,
-                                  int[] processed) {
-        try (Stream<Path> items = Files.list(ipdpPath)) {
+        try (Stream<Path> items = Files.list(registrationPath)) {
             items.filter(Files::isDirectory).forEach(itemPath -> {
                 if (processed[0] >= request.maxItems()) {
                     return;
@@ -660,7 +613,7 @@ public class ShareDriveClientImpl implements IShareDriveClient {
                 }
                 String itemDir = itemPath.getFileName().toString();
                 Optional<ShareDriveScannedItem> scannedOpt = toScannedItem(
-                        ownerDir, ipdpDir, itemDir, toShareDriveFile(latest));
+                        registrationDir, itemDir, toShareDriveFile(latest));
                 if (scannedOpt.isEmpty()) {
                     return;
                 }
@@ -671,7 +624,7 @@ public class ShareDriveClientImpl implements IShareDriveClient {
                 processed[0]++;
             });
         } catch (IOException e) {
-            log.info("【{}】NIO 列举资料项目失败, ipdp={}, reason={}", BIZ, ipdpDir, e.getMessage());
+            log.info("【{}】NIO 列举资料项目失败, registration={}, reason={}", BIZ, registrationDir, e.getMessage());
         }
     }
 

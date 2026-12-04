@@ -14,8 +14,8 @@ import java.util.Set;
 /**
  * 共享盘目录与 OA 资料列表行匹配
  *
- * <p>项目编号以 OA {@code field0164} 为准；路径匹配按负责人 + IPDP 名称 + 资料项目，
- * 多条候选时再按 field0164 与 L2 括号内文本消歧。</p>
+ * <p>新两级目录布局下，按 OA {@code field0308 国内登记名称} + {@code field0164 项目编号} + 资料项目匹配；
+ * 多条候选时再按主表游标批次消歧。</p>
  *
  * @author hongfu_zhou@cacch.com
  */
@@ -25,9 +25,9 @@ public final class OaRegReportItemMatcher {
     }
 
     /**
-     * 按共享盘三级目录名反查 OA 资料行
+     * 按共享盘两级目录名反查 OA 资料行
      *
-     * @param candidates 候选 OA 资料行（须已按负责人/主表预过滤）
+     * @param candidates 候选 OA 资料行（须已按主表批次预过滤）
      * @param scanned    共享盘扫描结果
      * @param formMainId 可选主表 ID；非空时仅匹配该主表
      * @return 匹配的 OA 行；无匹配时返回 null
@@ -39,12 +39,12 @@ public final class OaRegReportItemMatcher {
     }
 
     /**
-     * 按共享盘三级目录名反查 OA 资料行（支持主表游标批次消歧）
+     * 按共享盘两级目录名反查 OA 资料行（支持主表游标批次消歧）
      *
-     * @param candidates       候选 OA 资料行
-     * @param scanned          共享盘扫描结果
-     * @param formMainId       可选主表 ID；非空时仅匹配该主表
-     * @param hintFormMainIds  主表游标批次 ID，用于多条命中时的消歧
+     * @param candidates      候选 OA 资料行
+     * @param scanned         共享盘扫描结果
+     * @param formMainId      可选主表 ID；非空时仅匹配该主表
+     * @param hintFormMainIds 主表游标批次 ID，用于多条命中时的消歧
      * @return 匹配的 OA 行；无匹配或无法消歧时返回 null
      */
     public static OaRegReportItemRow match(List<OaRegReportItemRow> candidates,
@@ -109,7 +109,7 @@ public final class OaRegReportItemMatcher {
 
         List<OaRegReportItemRow> pool = !byProjectNo.isEmpty() ? byProjectNo : matchedRows;
 
-        List<OaRegReportItemRow> exact = filterExactIpdpAndItem(pool, scanned);
+        List<OaRegReportItemRow> exact = filterExactRegistrationAndItem(pool, scanned);
         if (exact.size() == 1) {
             return exact.getFirst();
         }
@@ -139,22 +139,24 @@ public final class OaRegReportItemMatcher {
 
     private static List<OaRegReportItemRow> filterByOaProjectNo(List<OaRegReportItemRow> rows,
                                                                 ShareDriveScannedItem scanned) {
-        if (!StringUtils.hasText(scanned.ipdpProjectNo())) {
+        if (!StringUtils.hasText(scanned.projectNo())) {
             return List.of();
         }
         return rows.stream()
                 .filter(row -> ShareDriveIpdpDirectorySupport.matchesProjectNo(
-                        row.ipdpProjectNo(), scanned.ipdpProjectNo()))
+                        row.ipdpProjectNo(), scanned.projectNo()))
                 .toList();
     }
 
-    private static List<OaRegReportItemRow> filterExactIpdpAndItem(List<OaRegReportItemRow> rows,
-                                                                   ShareDriveScannedItem scanned) {
+    private static List<OaRegReportItemRow> filterExactRegistrationAndItem(List<OaRegReportItemRow> rows,
+                                                                           ShareDriveScannedItem scanned) {
+        String diskRegistrationName = ShareDriveIpdpDirectorySupport.normalizeRegistrationName(
+                scanned.registrationName());
         return rows.stream()
                 .filter(row -> ShareDrivePathNormalizer.matchesDirectoryName(
-                        ShareDriveIpdpDirectorySupport.normalizeIpdpNameForMatch(row.ipdpName()),
-                        scanned.ipdpName())
-                        && matchesL3Directory(row, scanned.itemName()))
+                        ShareDriveIpdpDirectorySupport.normalizeRegistrationName(row.domesticRegName()),
+                        diskRegistrationName))
+                .filter(row -> matchesL2Directory(row, scanned.itemName()))
                 .toList();
     }
 
@@ -175,26 +177,31 @@ public final class OaRegReportItemMatcher {
         if (StringUtils.hasText(formMainId) && !OaIdSupport.equalsId(formMainId, row.formMainId())) {
             return false;
         }
-        return matchesOwner(row.ownerName(), scanned.ownerName())
-                && ShareDrivePathNormalizer.matchesIpdpNameLoosely(row.ipdpName(), scanned.ipdpName())
-                && matchesL3Directory(row, scanned.itemName());
+        return matchesRegistrationName(row.domesticRegName(), scanned.registrationName())
+                && ShareDriveIpdpDirectorySupport.matchesProjectNo(row.ipdpProjectNo(), scanned.projectNo())
+                && matchesL2Directory(row, scanned.itemName());
     }
 
     /**
-     * 匹配 L3 目录名：优先 {@code {field0212}、{field0214}}，兼容历史无序号前缀目录
+     * 匹配 L1 国内登记名称：OA field0308 为空时不限制
      */
-    private static boolean matchesL3Directory(OaRegReportItemRow row, String diskItemName) {
+    private static boolean matchesRegistrationName(String oaRegistrationName, String diskRegistrationName) {
+        if (!StringUtils.hasText(oaRegistrationName)) {
+            return true;
+        }
+        return ShareDrivePathNormalizer.matchesDirectoryNameLoosely(
+                ShareDriveIpdpDirectorySupport.normalizeRegistrationName(oaRegistrationName),
+                ShareDriveIpdpDirectorySupport.normalizeRegistrationName(diskRegistrationName));
+    }
+
+    /**
+     * 匹配 L2 目录名：优先 {@code {field0212}、{field0214}}，兼容历史无序号前缀目录
+     */
+    private static boolean matchesL2Directory(OaRegReportItemRow row, String diskItemName) {
         String expected = OaRegReportPathSupport.formatL3DirectoryName(row.itemSeq(), row.itemName());
         if (ShareDrivePathNormalizer.matchesDirectoryNameLoosely(expected, diskItemName)) {
             return true;
         }
         return ShareDrivePathNormalizer.matchesDirectoryNameLoosely(row.itemName(), diskItemName);
-    }
-
-    private static boolean matchesOwner(String oaOwner, String diskOwner) {
-        if (!StringUtils.hasText(oaOwner) || !StringUtils.hasText(diskOwner)) {
-            return false;
-        }
-        return ShareDrivePathNormalizer.matchesDirectoryNameLoosely(oaOwner, diskOwner);
     }
 }

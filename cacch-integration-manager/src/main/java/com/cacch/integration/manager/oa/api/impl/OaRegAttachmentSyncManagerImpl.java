@@ -2,7 +2,6 @@ package com.cacch.integration.manager.oa.api.impl;
 
 import com.cacch.integration.common.config.oa.OaRegAttachmentSyncProperties;
 import com.cacch.integration.common.constant.oa.OaRegReportConstants;
-import com.cacch.integration.common.constant.sharedrive.ShareDriveConstants;
 import com.cacch.integration.common.dto.oa.OaRegAttachmentSyncResult;
 import com.cacch.integration.common.dto.wecom.WebhookAlertCommand;
 import com.cacch.integration.common.enums.wecom.WebhookAlertEnum;
@@ -106,27 +105,25 @@ public class OaRegAttachmentSyncManagerImpl implements IOaRegAttachmentSyncManag
         }
 
         List<String> cursorBatchFormMainIds = resolveCursorBatchFormMainIds(formMainId, formBatchSize, ownerFilter);
-        String ipdpFilter = resolveIpdpFilter(formMainId);
-        Map<String, Set<String>> ownerAllowedProjectNos = buildOwnerAllowedProjectNos(cursorBatchFormMainIds);
+        List<OaRegReportItemRow> batchRows = loadBatchRows(cursorBatchFormMainIds);
+        String registrationDirFilter = resolveRegistrationDirectoryFilter(formMainId, batchRows);
+        Map<String, Set<String>> registrationAllowedProjectNos = buildRegistrationAllowedProjectNos(batchRows);
         ShareDriveScanRequest scanRequest = new ShareDriveScanRequest(
-                ownerFilter, ipdpFilter, batchSize, ownerAllowedProjectNos);
-
-        Map<String, List<OaRegReportItemRow>> ownerRowsCache = new HashMap<>();
-        Map<String, Set<String>> ownerIpdpCollisionCache = new HashMap<>();
+                registrationDirFilter, batchSize, registrationAllowedProjectNos);
 
         AtomicInteger success = new AtomicInteger();
         AtomicInteger retry = new AtomicInteger();
         AtomicInteger failed = new AtomicInteger();
         AtomicInteger skipped = new AtomicInteger();
 
-        log.info("【{}】开始附件同步(游标+负责人反查), formMainId={}, cursorBatchForms={}, ownerProjectIndex={}, maxRetry={}, batchSize={}",
-                BIZ, formMainId, cursorBatchFormMainIds.size(), ownerAllowedProjectNos.size(), maxRetry, batchSize);
+        log.info("【{}】开始附件同步(游标+国内登记名称反查), formMainId={}, cursorBatchForms={}, registrationProjectIndex={}, maxRetry={}, batchSize={}",
+                BIZ, formMainId, cursorBatchFormMainIds.size(), registrationAllowedProjectNos.size(), maxRetry, batchSize);
 
         int scanned = shareDriveClient.scanAndProcessItemDirectories(scanRequest, scannedItem -> {
             ShareDriveFile latestFile = scannedItem.latestFile();
-            log.info("【{}】识别到含最终版本文件, directoryPath={}, owner={}, ipdp={}, projectNo={}, item={}, file={}, size={}, createdAt={}",
-                    BIZ, scannedItem.directoryPath(), scannedItem.ownerName(), scannedItem.ipdpName(),
-                    scannedItem.ipdpProjectNo(), scannedItem.itemName(), latestFile != null ? latestFile.fileName() : null,
+            log.info("【{}】识别到含最终版本文件, directoryPath={}, registrationDir={}, registrationName={}, projectNo={}, item={}, file={}, size={}, createdAt={}",
+                    BIZ, scannedItem.directoryPath(), scannedItem.registrationDirectoryName(), scannedItem.registrationName(),
+                    scannedItem.projectNo(), scannedItem.itemName(), latestFile != null ? latestFile.fileName() : null,
                     latestFile != null ? latestFile.fileSize() : null,
                     latestFile != null ? latestFile.createdAt() : null);
             try {
@@ -134,9 +131,8 @@ public class OaRegAttachmentSyncManagerImpl implements IOaRegAttachmentSyncManag
                         scannedItem,
                         formMainId,
                         cursorBatchFormMainIds,
-                        maxRetry,
-                        ownerRowsCache,
-                        ownerIpdpCollisionCache);
+                        batchRows,
+                        maxRetry);
                 if (OaRegAttachmentSyncStatusEnum.SUCCESS.getCode().equals(outcome)) {
                     success.incrementAndGet();
                 } else if (OaRegAttachmentSyncStatusEnum.FAILED.getCode().equals(outcome)) {
@@ -154,8 +150,8 @@ public class OaRegAttachmentSyncManagerImpl implements IOaRegAttachmentSyncManag
         });
 
         if (scanned == 0) {
-            log.info("【{}】共享盘未发现含文件的资料目录, formMainId={}, ownerFilter={}, ipdpFilter={}",
-                    BIZ, formMainId, ownerFilter, ipdpFilter);
+            log.info("【{}】共享盘未发现含文件的资料目录, formMainId={}, ownerFilter={}, registrationFilter={}",
+                    BIZ, formMainId, ownerFilter, registrationDirFilter);
         }
 
         OaRegAttachmentSyncResult result = OaRegAttachmentSyncResult.builder()
@@ -199,19 +195,19 @@ public class OaRegAttachmentSyncManagerImpl implements IOaRegAttachmentSyncManag
     private String syncScannedItem(ShareDriveScannedItem scanned,
                                    Long formMainId,
                                    List<String> cursorBatchFormMainIds,
-                                   int maxRetry,
-                                   Map<String, List<OaRegReportItemRow>> ownerRowsCache,
-                                   Map<String, Set<String>> ownerIpdpCollisionCache) {
+                                   List<OaRegReportItemRow> batchRows,
+                                   int maxRetry) {
         ShareDriveFile file = scanned.latestFile();
         if (file == null || !StringUtils.hasText(file.fileName()) || file.fileSize() <= 0) {
             log.info("【{}】跳过同步, reason=扫描结果无有效文件元数据, path={}", BIZ, scanned.directoryPath());
             return OaRegAttachmentSyncStatusEnum.SKIPPED.getCode();
         }
 
-        OaRegReportItemRow row = resolveOaRow(scanned, formMainId, cursorBatchFormMainIds, ownerRowsCache);
+        OaRegReportItemRow row = resolveOaRow(scanned, formMainId, cursorBatchFormMainIds, batchRows);
         if (row == null) {
-            log.info("【{}】跳过同步, reason=OA未匹配资料行, owner={}, ipdp={}, projectNo={}, item={}",
-                    BIZ, scanned.ownerName(), scanned.ipdpName(), scanned.ipdpProjectNo(), scanned.itemName());
+            log.info("【{}】跳过同步, reason=OA未匹配资料行, registrationDir={}, registrationName={}, projectNo={}, item={}",
+                    BIZ, scanned.registrationDirectoryName(), scanned.registrationName(),
+                    scanned.projectNo(), scanned.itemName());
             OaRegAttachmentSyncDO record = baseRecordFromScan(scanned);
             syncService.markSkipped(record, OaRegReportConstants.SKIP_OA_NOT_FOUND);
             return OaRegAttachmentSyncStatusEnum.SKIPPED.getCode();
@@ -227,18 +223,6 @@ public class OaRegAttachmentSyncManagerImpl implements IOaRegAttachmentSyncManag
                     BIZ, row.subRowId(), row.itemName());
             OaRegAttachmentSyncDO record = baseRecord(row, scanned.directoryPath());
             syncService.markSkipped(record, OaRegReportConstants.SKIP_NOT_REQUIRED);
-            return OaRegAttachmentSyncStatusEnum.SKIPPED.getCode();
-        }
-
-        Set<String> ipdpPathCollisionKeys = ownerIpdpCollisionCache.computeIfAbsent(
-                scanned.ownerName(),
-                owner -> detectIpdpPathCollisions(loadOwnerRows(owner, formMainId, cursorBatchFormMainIds, ownerRowsCache)));
-        String ipdpKey = OaRegReportPathSupport.buildNormalizedIpdpKey(
-                row.ownerName(), row.ipdpName(), row.ipdpProjectNo());
-        if (ipdpPathCollisionKeys.contains(ipdpKey)) {
-            log.info("【{}】跳过同步, reason=IPDP路径冲突, subRowId={}, ipdp={}", BIZ, row.subRowId(), row.ipdpName());
-            OaRegAttachmentSyncDO record = baseRecord(row, scanned.directoryPath());
-            syncService.markSkipped(record, ShareDriveConstants.SKIP_PATH_COLLISION + ":" + row.ipdpName());
             return OaRegAttachmentSyncStatusEnum.SKIPPED.getCode();
         }
 
@@ -322,27 +306,26 @@ public class OaRegAttachmentSyncManagerImpl implements IOaRegAttachmentSyncManag
     private OaRegReportItemRow resolveOaRow(ShareDriveScannedItem scanned,
                                             Long formMainId,
                                             List<String> cursorBatchFormMainIds,
-                                            Map<String, List<OaRegReportItemRow>> ownerRowsCache) {
-        List<OaRegReportItemRow> ownerRows = loadOwnerRows(
-                scanned.ownerName(), formMainId, cursorBatchFormMainIds, ownerRowsCache);
+                                            List<OaRegReportItemRow> batchRows) {
         String formMainIdFilter = formMainId != null && formMainId > 0 ? String.valueOf(formMainId) : null;
         OaRegReportItemRow row = OaRegReportItemMatcher.match(
-                ownerRows, scanned, formMainIdFilter, cursorBatchFormMainIds);
-        if (row == null && !ownerRows.isEmpty()) {
-            List<String> itemMatchedSamples = ownerRows.stream()
+                batchRows, scanned, formMainIdFilter, cursorBatchFormMainIds);
+        if (row == null && !batchRows.isEmpty()) {
+            List<String> itemMatchedSamples = batchRows.stream()
                     .filter(r -> ShareDrivePathNormalizer.matchesDirectoryNameLoosely(
                             r.itemName(), scanned.itemName()))
                     .limit(5)
                     .map(r -> "formMainId=" + r.formMainId()
-                            + ", owner=" + r.ownerName()
-                            + ", ipdp=" + r.ipdpName()
+                            + ", registration=" + r.domesticRegName()
+                            + ", projectNo=" + r.ipdpProjectNo()
                             + ", item=" + r.itemName())
                     .toList();
-            log.info("【{}】负责人资料行已加载但未匹配路径, diskOwner={}, diskIpdp={}, diskProjectNo={}, diskItem={}, "
-                            + "candidateCount={}, itemMatchedSamples={}, ambiguous={}",
-                    BIZ, scanned.ownerName(), scanned.ipdpName(), scanned.ipdpProjectNo(), scanned.itemName(), ownerRows.size(),
+            log.info("【{}】OA资料行已加载但未匹配路径, diskRegistrationDir={}, diskRegistrationName={}, "
+                            + "diskProjectNo={}, diskItem={}, candidateCount={}, itemMatchedSamples={}, ambiguous={}",
+                    BIZ, scanned.registrationDirectoryName(), scanned.registrationName(),
+                    scanned.projectNo(), scanned.itemName(), batchRows.size(),
                     itemMatchedSamples,
-                    OaRegReportItemMatcher.hasAmbiguousMatch(ownerRows, scanned, formMainIdFilter));
+                    OaRegReportItemMatcher.hasAmbiguousMatch(batchRows, scanned, formMainIdFilter));
         }
         if (row != null) {
             return row;
@@ -350,83 +333,46 @@ public class OaRegAttachmentSyncManagerImpl implements IOaRegAttachmentSyncManag
         return oaRegReportDbClient.findItemRowByDirectory(scanned, formMainId, cursorBatchFormMainIds);
     }
 
-    private List<OaRegReportItemRow> loadOwnerRows(String diskOwnerName,
-                                                   Long formMainId,
-                                                   List<String> cursorBatchFormMainIds,
-                                                   Map<String, List<OaRegReportItemRow>> ownerRowsCache) {
-        if (!StringUtils.hasText(diskOwnerName)) {
+    private List<OaRegReportItemRow> loadBatchRows(List<String> formMainIds) {
+        if (formMainIds == null || formMainIds.isEmpty()) {
+            log.info("【{}】OA资料行批次为空, reason=主表批次为空", BIZ);
             return List.of();
         }
-        String cacheKey = diskOwnerName.trim();
-        List<OaRegReportItemRow> cached = ownerRowsCache.get(cacheKey);
-        if (cached != null) {
-            return cached;
-        }
-        String formMainIdFilter = formMainId != null && formMainId > 0 ? String.valueOf(formMainId) : null;
-        List<OaRegReportItemRow> rows = oaRegReportDbClient.listItemRowsByOwnerName(cacheKey, formMainIdFilter);
-        if (rows.isEmpty() && formMainIdFilter == null && !cursorBatchFormMainIds.isEmpty()) {
-            rows = oaRegReportDbClient.listItemRowsByFormMainIds(cursorBatchFormMainIds).stream()
-                    .filter(row -> ShareDrivePathNormalizer.matchesDirectoryNameLoosely(cacheKey, row.ownerName()))
-                    .toList();
-            if (!rows.isEmpty()) {
-                log.info("【{}】负责人精确反查无结果，游标批次宽松匹配命中, diskOwner={}, rowCount={}",
-                        BIZ, cacheKey, rows.size());
-            }
-        }
-        ownerRowsCache.put(cacheKey, rows);
-        log.info("【{}】负责人资料行已加载, diskOwner={}, rowCount={}", BIZ, cacheKey, rows.size());
+        List<OaRegReportItemRow> rows = oaRegReportDbClient.listItemRowsByFormMainIds(formMainIds);
+        log.info("【{}】OA资料行批次已加载, formCount={}, rowCount={}", BIZ, formMainIds.size(), rows.size());
         return rows;
     }
 
-    private Map<String, Set<String>> buildOwnerAllowedProjectNos(List<String> formMainIds) {
-        if (formMainIds == null || formMainIds.isEmpty()) {
-            log.info("【{}】扫描未加载OA项目编号索引, reason=主表批次为空", BIZ);
+    private Map<String, Set<String>> buildRegistrationAllowedProjectNos(List<OaRegReportItemRow> rows) {
+        if (rows == null || rows.isEmpty()) {
+            log.info("【{}】扫描未加载OA项目编号索引, reason=资料行批次为空", BIZ);
             return Map.of();
         }
-        List<OaRegReportItemRow> rows = oaRegReportDbClient.listItemRowsByFormMainIds(formMainIds);
         Map<String, Set<String>> index = new HashMap<>();
         for (OaRegReportItemRow row : rows) {
-            if (!StringUtils.hasText(row.ownerName()) || !StringUtils.hasText(row.ipdpProjectNo())) {
+            if (!StringUtils.hasText(row.ipdpProjectNo())) {
                 continue;
             }
+            String registrationKey = ShareDriveIpdpDirectorySupport.normalizeRegistrationName(row.domesticRegName());
             String normalizedProjectNo = ShareDriveIpdpDirectorySupport.normalizeProjectNo(row.ipdpProjectNo());
-            index.computeIfAbsent(row.ownerName().trim(), key -> new HashSet<>()).add(normalizedProjectNo);
+            index.computeIfAbsent(registrationKey, key -> new HashSet<>()).add(normalizedProjectNo);
         }
-        log.info("【{}】扫描OA项目编号索引已加载, formCount={}, ownerCount={}, index={}",
-                BIZ, formMainIds.size(), index.size(), index);
+        log.info("【{}】扫描OA项目编号索引已加载, rowCount={}, registrationCount={}, index={}",
+                BIZ, rows.size(), index.size(), index);
         return index;
     }
 
-    private String resolveIpdpFilter(Long formMainId) {
-        if (formMainId == null || formMainId <= 0) {
+    private String resolveRegistrationDirectoryFilter(Long formMainId, List<OaRegReportItemRow> batchRows) {
+        if (formMainId == null || formMainId <= 0 || batchRows == null || batchRows.isEmpty()) {
             return null;
         }
-        return oaRegReportDbClient.listItemRowsByFormMainIds(List.of(String.valueOf(formMainId))).stream()
-                .filter(row -> StringUtils.hasText(row.ipdpName()) && StringUtils.hasText(row.ipdpProjectNo()))
-                .map(row -> ShareDriveIpdpDirectorySupport.formatDirectoryName(row.ipdpName(), row.ipdpProjectNo()))
+        return batchRows.stream()
+                .filter(row -> StringUtils.hasText(row.ipdpProjectNo()))
+                .map(row -> OaRegReportPathSupport.formatRegistrationDirectoryName(
+                        ShareDriveIpdpDirectorySupport.normalizeRegistrationName(row.domesticRegName()),
+                        row.ipdpProjectNo()))
                 .findFirst()
                 .orElse(null);
-    }
-
-    private Set<String> detectIpdpPathCollisions(List<OaRegReportItemRow> rows) {
-        Map<String, String> normalizedToOaIpdp = new HashMap<>();
-        Set<String> collisions = new HashSet<>();
-        for (OaRegReportItemRow row : rows) {
-            if (!StringUtils.hasText(row.ownerName()) || !StringUtils.hasText(row.ipdpName())
-                    || !StringUtils.hasText(row.ipdpProjectNo())) {
-                continue;
-            }
-            String key = OaRegReportPathSupport.buildNormalizedIpdpKey(
-                    row.ownerName(), row.ipdpName(), row.ipdpProjectNo());
-            if (!StringUtils.hasText(key) || key.equals("|")) {
-                continue;
-            }
-            String previous = normalizedToOaIpdp.put(key, row.ipdpName());
-            if (previous != null && !previous.equals(row.ipdpName())) {
-                collisions.add(key);
-            }
-        }
-        return collisions;
     }
 
     private OaRegAttachmentSyncDO resolveExistingSyncRecord(OaRegReportItemRow row) {
@@ -465,9 +411,9 @@ public class OaRegAttachmentSyncManagerImpl implements IOaRegAttachmentSyncManag
 
     private OaRegAttachmentSyncDO baseRecordFromScan(ShareDriveScannedItem scanned) {
         OaRegAttachmentSyncDO record = new OaRegAttachmentSyncDO();
-        record.setOwnerName(scanned.ownerName());
-        record.setIpdpName(scanned.ipdpName());
-        record.setIpdpProjectNo(scanned.ipdpProjectNo());
+        record.setOwnerName("");
+        record.setIpdpName(scanned.registrationName());
+        record.setIpdpProjectNo(scanned.projectNo());
         record.setItemName(scanned.itemName());
         record.setSharePath(scanned.directoryPath());
         record.setRetryCount(0);

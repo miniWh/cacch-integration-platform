@@ -5,30 +5,24 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 共享盘三级目录扫描条件
+ * 共享盘两级目录扫描条件
  *
- * @param ownerNameFilter         登记负责人过滤；空表示扫描全部负责人目录
- * @param ipdpNameFilter          IPDP L2 目录过滤；空表示不按名称过滤
- * @param maxItems                最多返回含有效文件的资料项目目录数
- * @param ownerAllowedProjectNos  负责人 → OA field0164 项目编号集合；扫描 L2 时按编号匹配，空表示不过滤
+ * @param registrationDirectoryFilter   单主表触发时仅扫描指定的 L1 目录（国内登记名称（项目编号））；空表示扫描全部
+ * @param maxItems                      最多返回含有效文件的资料项目目录数
+ * @param registrationAllowedProjectNos 国内登记名称（归一化）→ OA field0164 集合；空表示不过滤
  * @author hongfu_zhou@cacch.com
  */
 public record ShareDriveScanRequest(
-        String ownerNameFilter,
-        String ipdpNameFilter,
+        String registrationDirectoryFilter,
         int maxItems,
-        Map<String, Set<String>> ownerAllowedProjectNos
+        Map<String, Set<String>> registrationAllowedProjectNos
 ) {
 
-    public ShareDriveScanRequest(String ownerNameFilter, String ipdpNameFilter, int maxItems) {
-        this(ownerNameFilter, ipdpNameFilter, maxItems, Map.of());
-    }
-
     public ShareDriveScanRequest {
-        if (ownerAllowedProjectNos == null || ownerAllowedProjectNos.isEmpty()) {
-            ownerAllowedProjectNos = Map.of();
+        if (registrationAllowedProjectNos == null || registrationAllowedProjectNos.isEmpty()) {
+            registrationAllowedProjectNos = Map.of();
         } else {
-            ownerAllowedProjectNos = ownerAllowedProjectNos.entrySet().stream()
+            registrationAllowedProjectNos = registrationAllowedProjectNos.entrySet().stream()
                     .collect(Collectors.toUnmodifiableMap(
                             Map.Entry::getKey,
                             entry -> Set.copyOf(entry.getValue())));

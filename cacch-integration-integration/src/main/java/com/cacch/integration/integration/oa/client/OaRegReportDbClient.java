@@ -52,75 +52,6 @@ public class OaRegReportDbClient {
     }
 
     /**
-     * 拉取资料列表行（主表 JOIN 子表，登记负责人由 org_member 解析为姓名）
-     *
-     * <p>未指定 {@code formMainId} 时按<strong>项目（主表）</strong>分批：先取最多 {@code formBatchSize} 个主表，
-     * 再拉取这些主表下的全部资料子表行，避免单项目资料行占满 {@code subRowBatchSize} 导致其他项目被截断。</p>
-     *
-     * @param formMainId      可选主表 ID 过滤；null 表示按项目批次扫描
-     * @param formBatchSize   单轮最多扫描主表（项目）数；{@code formMainId} 有值时忽略
-     * @param subRowBatchSize 单表扫描时子表行上限；按项目批次扫描时不截断子表行
-     * @param ownerNameFilter 可选登记负责人姓名过滤（测试联调用）；空表示不过滤
-     * @return 资料行列表；OA 数据源未配置时返回空列表
-     */
-    public List<OaRegReportItemRow> listRegReportItems(Long formMainId,
-                                                       int formBatchSize,
-                                                       int subRowBatchSize,
-                                                       String ownerNameFilter) {
-        if (formBatchSize <= 0 && (formMainId == null || formMainId <= 0)) {
-            log.info("【{}】查询终止, reason=formBatchSize无效, formBatchSize={}", BIZ, formBatchSize);
-            return Collections.emptyList();
-        }
-        JdbcTemplate jdbc = oaJdbcTemplateProvider.getIfAvailable();
-        if (jdbc == null) {
-            log.info("【{}】查询终止, reason=OA数据源未配置(oa.datasource.url)", BIZ);
-            return Collections.emptyList();
-        }
-
-        DbProduct product = OaDbDialectSupport.detect(jdbc);
-        if (formMainId != null && formMainId > 0) {
-            int rowLimit = Math.max(1, subRowBatchSize);
-            return queryItemRows(jdbc, product, List.of(String.valueOf(formMainId)), rowLimit, ownerNameFilter, true);
-        }
-
-        List<String> formMainIds = listFormMainIds(jdbc, product, formBatchSize, ownerNameFilter);
-        if (formMainIds.isEmpty()) {
-            log.info("【{}】未匹配到含资料子表的主表, ownerFilter={}", BIZ, ownerNameFilter);
-            return Collections.emptyList();
-        }
-        log.info("【{}】本批次主表数={}, formMainIds={}", BIZ, formMainIds.size(), formMainIds);
-        return queryItemRows(jdbc, product, formMainIds, 0, ownerNameFilter, false);
-    }
-
-    /**
-     * 拉取 OA 资料行供共享盘反查匹配（不做子表行数截断）
-     *
-     * @param formMainId      可选主表 ID；null 表示按负责人过滤拉取多主表
-     * @param formBatchSize   formMainId 为空时最多拉取的主表数
-     * @param ownerNameFilter 可选登记负责人姓名过滤
-     * @return 资料行列表
-     */
-    public List<OaRegReportItemRow> listRegReportItemsForLookup(Long formMainId,
-                                                                int formBatchSize,
-                                                                String ownerNameFilter) {
-        JdbcTemplate jdbc = oaJdbcTemplateProvider.getIfAvailable();
-        if (jdbc == null) {
-            log.info("【{}】反查终止, reason=OA数据源未配置(oa.datasource.url)", BIZ);
-            return Collections.emptyList();
-        }
-        DbProduct product = OaDbDialectSupport.detect(jdbc);
-        if (formMainId != null && formMainId > 0) {
-            return queryItemRows(jdbc, product, List.of(String.valueOf(formMainId)), 0, ownerNameFilter, false);
-        }
-        int batch = formBatchSize > 0 ? formBatchSize : 20;
-        List<String> formMainIds = listFormMainIds(jdbc, product, batch, ownerNameFilter);
-        if (formMainIds.isEmpty()) {
-            return Collections.emptyList();
-        }
-        return queryItemRows(jdbc, product, formMainIds, 0, null, false);
-    }
-
-    /**
      * 按游标分页拉取下一批 OA 主表 ID（{@code id > afterFormMainId}，升序）
      *
      * @param afterFormMainIdExclusive 上一批最大主表 ID；0 表示从最小 ID 开始
@@ -157,25 +88,6 @@ public class OaRegReportDbClient {
         }
         DbProduct product = OaDbDialectSupport.detect(jdbc);
         return listFormMainIds(jdbc, product, limit, ownerNameFilter, afterFormMainIdExclusive, domesticRegNames);
-    }
-
-    /**
-     * 按登记负责人姓名拉取资料子表行（OA org_member.name 精确匹配）
-     *
-     * @param ownerName  登记负责人姓名（共享盘 L1 目录名）
-     * @param formMainId 可选主表 ID；非空时仅查该主表
-     * @return 资料行列表
-     */
-    public List<OaRegReportItemRow> listItemRowsByOwnerName(String ownerName, String formMainId) {
-        if (!StringUtils.hasText(ownerName)) {
-            return Collections.emptyList();
-        }
-        JdbcTemplate jdbc = oaJdbcTemplateProvider.getIfAvailable();
-        if (jdbc == null) {
-            return Collections.emptyList();
-        }
-        DbProduct product = OaDbDialectSupport.detect(jdbc);
-        return queryItemRowsByOwner(jdbc, product, ownerName.trim(), formMainId);
     }
 
     /**
@@ -251,11 +163,11 @@ public class OaRegReportDbClient {
     }
 
     /**
-     * 按共享盘三级目录反查 OA 资料行（负责人动态加载 + 路径匹配）
+     * 按共享盘两级目录反查 OA 资料行（国内登记名称 + 项目编号 + 资料项目）
      *
      * @param scanned         共享盘扫描结果
      * @param formMainId      可选主表 ID 过滤
-     * @param hintFormMainIds 主表游标批次 ID，用于负责人精确名未命中时的补充反查
+     * @param hintFormMainIds 主表游标批次 ID，用于补充反查与多条命中消歧
      * @return 匹配的资料行；无匹配或歧义时返回 null
      */
     public OaRegReportItemRow findItemRowByDirectory(ShareDriveScannedItem scanned,
@@ -268,32 +180,25 @@ public class OaRegReportDbClient {
             List<OaRegReportItemRow> rows = listItemRowsByFormMainIds(List.of(String.valueOf(formMainId)));
             return OaRegReportItemMatcher.match(rows, scanned, String.valueOf(formMainId));
         }
-        List<OaRegReportItemRow> ownerRows = listItemRowsByOwnerName(scanned.ownerName(), null);
-        OaRegReportItemRow matched = OaRegReportItemMatcher.match(ownerRows, scanned, null, hintFormMainIds);
-        if (matched != null) {
-            return matched;
-        }
         if (hintFormMainIds != null && !hintFormMainIds.isEmpty()) {
             List<OaRegReportItemRow> hintRows = listItemRowsByFormMainIds(hintFormMainIds);
-            matched = OaRegReportItemMatcher.match(hintRows, scanned, null, hintFormMainIds);
+            OaRegReportItemRow matched = OaRegReportItemMatcher.match(hintRows, scanned, null, hintFormMainIds);
             if (matched != null) {
                 return matched;
             }
         }
-        List<OaRegReportItemRow> ipdpItemRows = listItemRowsByIpdpProjectAndItem(
-                scanned.ipdpName(), scanned.ipdpProjectNo(), scanned.itemName());
-        matched = OaRegReportItemMatcher.match(ipdpItemRows, scanned,
-                formMainId != null && formMainId > 0 ? String.valueOf(formMainId) : null,
-                hintFormMainIds);
+        List<OaRegReportItemRow> registrationRows = listItemRowsByRegistrationAndItem(
+                scanned.registrationName(), scanned.projectNo(), scanned.itemName());
+        OaRegReportItemRow matched = OaRegReportItemMatcher.match(registrationRows, scanned, null, hintFormMainIds);
         if (matched != null) {
             return matched;
         }
-        if (!ipdpItemRows.isEmpty()) {
-            log.info("【{}】IPDP+项目编号+资料项目已命中但未能消歧, diskOwner={}, ipdp={}, projectNo={}, item={}, rowCount={}, owners={}",
-                    BIZ, scanned.ownerName(), scanned.ipdpName(), scanned.ipdpProjectNo(), scanned.itemName(),
-                    ipdpItemRows.size(),
-                    ipdpItemRows.stream()
-                            .map(OaRegReportItemRow::ownerName)
+        if (!registrationRows.isEmpty()) {
+            log.info("【{}】国内登记名称+项目编号+资料项目已命中但未能消歧, registrationName={}, projectNo={}, item={}, rowCount={}, formMainIds={}",
+                    BIZ, scanned.registrationName(), scanned.projectNo(), scanned.itemName(),
+                    registrationRows.size(),
+                    registrationRows.stream()
+                            .map(OaRegReportItemRow::formMainId)
                             .filter(StringUtils::hasText)
                             .distinct()
                             .limit(10)
@@ -303,17 +208,19 @@ public class OaRegReportDbClient {
     }
 
     /**
-     * 按 IPDP 名称 + 项目编号 + 资料项目拉取候选行（负责人由后续路径匹配过滤）
+     * 按国内登记名称（field0308）+ 项目编号（field0164）+ 资料项目拉取候选行
      *
-     * @param ipdpName      IPDP 名称（共享盘 L2 解析出的 field0160）
-     * @param ipdpProjectNo IPDP 项目编号（共享盘 L2 解析出的 field0164）
-     * @param itemName      资料项目名称（共享盘 L3 目录名）
+     * <p>OA 国内登记名称为空时不做名称限制，仅按项目编号与资料项目过滤。</p>
+     *
+     * @param registrationName 国内登记名称（共享盘 L1 解析出的 field0308，可为空）
+     * @param projectNo        项目编号（共享盘 L1 解析出的 field0164）
+     * @param itemName         资料项目名称（共享盘 L2 目录名）
      * @return 候选资料行，无数据时返回空列表
      */
-    public List<OaRegReportItemRow> listItemRowsByIpdpProjectAndItem(String ipdpName,
-                                                                     String ipdpProjectNo,
-                                                                     String itemName) {
-        if (!StringUtils.hasText(ipdpName) || !StringUtils.hasText(ipdpProjectNo) || !StringUtils.hasText(itemName)) {
+    public List<OaRegReportItemRow> listItemRowsByRegistrationAndItem(String registrationName,
+                                                                      String projectNo,
+                                                                      String itemName) {
+        if (!StringUtils.hasText(projectNo) || !StringUtils.hasText(itemName)) {
             return Collections.emptyList();
         }
         JdbcTemplate jdbc = oaJdbcTemplateProvider.getIfAvailable();
@@ -327,20 +234,24 @@ public class OaRegReportDbClient {
             rows = queryItemRowsByItemNameContains(jdbc, product, itemName.trim());
         }
         List<OaRegReportItemRow> matched = rows.stream()
-                .filter(row -> ShareDrivePathNormalizer.matchesIpdpNameLoosely(row.ipdpName(), ipdpName))
-                .filter(row -> ShareDriveIpdpDirectorySupport.matchesProjectNo(row.ipdpProjectNo(), ipdpProjectNo))
+                .filter(row -> ShareDriveIpdpDirectorySupport.matchesProjectNo(row.ipdpProjectNo(), projectNo))
+                .filter(row -> matchesRegistrationName(row.domesticRegName(), registrationName))
                 .toList();
-        if (matched.isEmpty()) {
-            matched = rows.stream()
-                    .filter(row -> ShareDrivePathNormalizer.matchesIpdpNameLoosely(row.ipdpName(), ipdpName))
-                    .toList();
-            log.info("【{}】按 field0164 未命中，降级为 IPDP+资料项目反查, ipdp={}, diskProjectNo={}, item={}, matchedCount={}",
-                    BIZ, ipdpName, ipdpProjectNo, itemName, matched.size());
-        } else {
-            log.info("【{}】按 IPDP+field0164+资料项目反查, ipdp={}, projectNo={}, item={}, sqlRowCount={}, matchedCount={}",
-                    BIZ, ipdpName, ipdpProjectNo, itemName, rows.size(), matched.size());
-        }
+        log.info("【{}】按国内登记名称+field0164+资料项目反查, registrationName={}, projectNo={}, item={}, sqlRowCount={}, matchedCount={}",
+                BIZ, registrationName, projectNo, itemName, rows.size(), matched.size());
         return matched;
+    }
+
+    /**
+     * 匹配国内登记名称：OA field0308 为空时不限制
+     */
+    private static boolean matchesRegistrationName(String oaRegistrationName, String diskRegistrationName) {
+        if (!StringUtils.hasText(oaRegistrationName)) {
+            return true;
+        }
+        return ShareDrivePathNormalizer.matchesDirectoryNameLoosely(
+                ShareDriveIpdpDirectorySupport.normalizeRegistrationName(oaRegistrationName),
+                ShareDriveIpdpDirectorySupport.normalizeRegistrationName(diskRegistrationName));
     }
 
     private List<OaRegReportItemRow> queryItemRowsByItemName(JdbcTemplate jdbc,
@@ -403,21 +314,6 @@ public class OaRegReportDbClient {
     private List<String> listFormMainIds(JdbcTemplate jdbc,
                                          DbProduct product,
                                          int formBatchSize,
-                                         String ownerNameFilter) {
-        return listFormMainIds(jdbc, product, formBatchSize, ownerNameFilter, null);
-    }
-
-    private List<String> listFormMainIds(JdbcTemplate jdbc,
-                                         DbProduct product,
-                                         int formBatchSize,
-                                         String ownerNameFilter,
-                                         String afterFormMainIdExclusive) {
-        return listFormMainIds(jdbc, product, formBatchSize, ownerNameFilter, afterFormMainIdExclusive, null);
-    }
-
-    private List<String> listFormMainIds(JdbcTemplate jdbc,
-                                         DbProduct product,
-                                         int formBatchSize,
                                          String ownerNameFilter,
                                          String afterFormMainIdExclusive,
                                          List<String> domesticRegNames) {
@@ -465,7 +361,6 @@ public class OaRegReportDbClient {
             sql += hasWhere ? " AND " : " WHERE ";
             sql += domesticColumn + " IN (" + placeholders + ")";
             args.addAll(normalizedRegNames);
-            hasWhere = true;
         }
         sql += " ORDER BY m.id";
 
@@ -476,73 +371,6 @@ public class OaRegReportDbClient {
                 (rs, rowNum) -> OaJdbcResultSetSupport.readIdAsString(rs, "form_main_id"),
                 args.toArray());
         return ids.stream().filter(StringUtils::hasText).distinct().toList();
-    }
-
-    private List<OaRegReportItemRow> queryItemRowsByOwner(JdbcTemplate jdbc,
-                                                          DbProduct product,
-                                                          String ownerName,
-                                                          String formMainId) {
-        String mainTable = regReportProperties.getFormMainTable();
-        String subTable = regReportProperties.getFormSubTable();
-        String fieldOwner = regReportProperties.getFieldOwner();
-        String fieldIpdp = regReportProperties.getFieldIpdpName();
-        String fieldIpdpProjectNo = regReportProperties.getFieldIpdpProjectNo();
-        String fieldItem = regReportProperties.getFieldItemName();
-        String fieldAttachment = regReportProperties.getAttachmentField();
-        String subFk = regReportProperties.getSubTableFk();
-        String orgMemberTable = regReportProperties.getOrgMemberTable();
-        String ownerJoin = OaDbDialectSupport.buildOwnerMemberJoin(orgMemberTable, "m", fieldOwner, product);
-        String ownerNameSelect = OaDbDialectSupport.selectOwnerNameColumn("m", fieldOwner, product);
-        String ownerFilterClause = OaDbDialectSupport.ownerNameEqualsClause("m", fieldOwner, product);
-        String fieldItemRequired = regReportProperties.getFieldItemRequired();
-        String fieldItemSeq = regReportProperties.getFieldItemSeq();
-        String itemRowSelect = buildItemRowSelectClause(
-                product, ownerNameSelect, fieldIpdp, fieldIpdpProjectNo,
-                regReportProperties.getFieldDomesticRegName(), fieldItem, fieldItemSeq, fieldAttachment, fieldItemRequired);
-
-        String sql = """
-                SELECT %s
-                FROM %s m
-                %s
-                INNER JOIN %s s ON s.%s = m.id
-                WHERE %s
-                """.formatted(itemRowSelect, mainTable, ownerJoin, subTable, subFk, ownerFilterClause);
-
-        List<Object> args = new ArrayList<>();
-        args.add(ownerName);
-        args.add(ownerName);
-        if (StringUtils.hasText(formMainId)) {
-            sql += " AND m.id = ?";
-            args.add(new BigDecimal(formMainId.trim()));
-        }
-        sql += " ORDER BY m.id, s.id";
-
-        ReadOnlyOaJdbcTemplate.assertSelectOnly(sql);
-        log.info("【{}】按负责人反查资料子表, ownerName={}, formMainId={}", BIZ, ownerName, formMainId);
-        try {
-            List<OaRegReportItemRow> rows = jdbc.query(sql, new ItemRowMapper(), args.toArray());
-            if (rows.isEmpty()) {
-                log.info("【{}】按负责人反查无结果, ownerName={}, hint=请核对 field0223 存 id/姓名及 org_member.name 是否与共享盘目录一致",
-                        BIZ, ownerName);
-            } else {
-                List<String> formMainIds = rows.stream()
-                        .map(OaRegReportItemRow::formMainId)
-                        .filter(StringUtils::hasText)
-                        .distinct()
-                        .toList();
-                log.info("【{}】按负责人反查命中, ownerName={}, rowCount={}, formMainIds={}, sample={}",
-                        BIZ, ownerName, rows.size(), formMainIds, summarizeRow(rows.getFirst()));
-                if (formMainIds.isEmpty()) {
-                    log.info("【{}】按负责人反查 formMainId 均为空, ownerName={}, hint=请检查 JDBC 列别名或 m.id 类型",
-                            BIZ, ownerName);
-                }
-            }
-            return rows;
-        } catch (Exception e) {
-            log.info("【{}】按负责人反查失败, ownerName={}, reason={}", BIZ, ownerName, e.getMessage());
-            log.error("【{}】按负责人反查异常, ownerName={}", BIZ, ownerName, e);
-            throw e;
-        }
     }
 
     private List<OaRegReportItemRow> queryItemRows(JdbcTemplate jdbc,
@@ -646,18 +474,6 @@ public class OaRegReportDbClient {
                 OaDbDialectSupport.selectTextColumn("s", fieldItem, "item_name", product),
                 OaDbDialectSupport.selectTextColumn("s", fieldAttachment, "current_attachment_ref", product),
                 OaDbDialectSupport.selectTextColumn("s", fieldItemRequired, "item_required", product));
-    }
-
-    private static String summarizeRow(OaRegReportItemRow row) {
-        if (row == null) {
-            return "null";
-        }
-        return "formMainId=" + row.formMainId()
-                + ", subRowId=" + row.subRowId()
-                + ", ipdp=" + row.ipdpName()
-                + ", projectNo=" + row.ipdpProjectNo()
-                + ", seq=" + row.itemSeq()
-                + ", item=" + row.itemName();
     }
 
     private static final class ItemRowMapper implements RowMapper<OaRegReportItemRow> {

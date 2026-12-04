@@ -2,7 +2,6 @@ package com.cacch.integration.integration.oa.support;
 
 import com.cacch.integration.common.constant.oa.OaRegReportConstants;
 import com.cacch.integration.integration.sharedrive.support.ShareDriveIpdpDirectorySupport;
-import com.cacch.integration.integration.sharedrive.support.ShareDrivePathNormalizer;
 import org.springframework.util.StringUtils;
 
 /**
@@ -66,42 +65,8 @@ public final class OaRegReportPathSupport {
                 + trimSegment(itemDirName);
     }
 
-    /**
-     * 拼接资料项目三级目录路径（L3 段已格式化）
-     *
-     * @param rootPath          共享盘根路径
-     * @param ownerName         登记负责人（OA 原文）
-     * @param ipdpDirectoryName IPDP 目录段（磁盘 L2 原名，含项目编号括号）
-     * @param l3DirectoryName   L3 目录段（含序号前缀）
-     * @return UNC 目录路径
-     */
-    public static String buildItemDirectory(String rootPath,
-                                            String ownerName,
-                                            String ipdpDirectoryName,
-                                            String l3DirectoryName) {
-        String normalizedRoot = normalizeRoot(rootPath);
-        return normalizedRoot
-                + trimSegment(ownerName) + "\\"
-                + trimSegment(ipdpDirectoryName) + "\\"
-                + trimSegment(l3DirectoryName);
-    }
-
     private static String trimSegment(String segment) {
         return segment != null ? segment.trim() : "";
-    }
-
-    /**
-     * 构建路径匹配键（负责人 + 归一化 IPDP 名称 + 项目编号），用于检测删字符后撞名
-     *
-     * @param ownerName     登记负责人 OA 原文
-     * @param ipdpName      IPDP 名称 OA 原文
-     * @param ipdpProjectNo IPDP 项目编号 OA 原文
-     * @return 匹配键
-     */
-    public static String buildNormalizedIpdpKey(String ownerName, String ipdpName, String ipdpProjectNo) {
-        return ShareDrivePathNormalizer.normalize(ownerName)
-                + "|" + ShareDrivePathNormalizer.normalize(ipdpName)
-                + "|" + ShareDriveIpdpDirectorySupport.normalizeProjectNo(ipdpProjectNo);
     }
 
     private static String normalizeRoot(String rootPath) {
