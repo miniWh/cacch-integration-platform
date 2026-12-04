@@ -43,15 +43,17 @@ public interface IOaRegShareDirProvisionService {
     /**
      * 管理端分页查询治理记录（条件均可选，多条件 AND）
      *
-     * @param runId     执行轮次标识，可空
-     * @param ownerName 登记负责人，可空；非空时模糊匹配
-     * @param action    治理动作，可空；非空时精确匹配
-     * @param page      页码，从 1 开始
-     * @param size      每页条数
+     * @param runId           执行轮次标识，可空
+     * @param ownerName       登记负责人，可空；非空时模糊匹配
+     * @param domesticRegName 国内登记名称，可空；非空时模糊匹配
+     * @param action          治理动作，可空；非空时精确匹配
+     * @param page            页码，从 1 开始
+     * @param size            每页条数
      * @return 分页结果，按 provisionedAt、id 倒序
      */
     IPage<OaRegShareDirProvisionDO> pageQuery(String runId,
                                               String ownerName,
+                                              String domesticRegName,
                                               String action,
                                               long page,
                                               long size);

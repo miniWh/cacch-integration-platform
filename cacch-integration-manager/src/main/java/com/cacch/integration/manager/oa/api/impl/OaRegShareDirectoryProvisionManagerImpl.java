@@ -86,9 +86,10 @@ public class OaRegShareDirectoryProvisionManagerImpl implements IOaRegShareDirec
     }
 
     @Override
-    public OaRegShareDirProvisionResult provisionDirectories(Long formMainId) {
+    public OaRegShareDirProvisionResult provisionDirectories(Long formMainId, List<String> domesticRegNames) {
         String runId = generateRunId();
-        log.info("【{}】目录治理开始, runId={}, formMainId={}", BIZ, runId, formMainId);
+        log.info("【{}】目录治理开始, runId={}, formMainId={}, domesticRegNames={}",
+                BIZ, runId, formMainId, domesticRegNames);
 
         if (!shareDriveClient.isAvailable()) {
             log.info("【{}】共享盘不可用, 本轮治理终止, runId={}", BIZ, runId);
@@ -97,7 +98,7 @@ public class OaRegShareDirectoryProvisionManagerImpl implements IOaRegShareDirec
         }
 
         String rootPath = shareDriveProperties.getRootPath().trim();
-        List<String> formMainIds = resolveCursorBatchFormMainIds(formMainId);
+        List<String> formMainIds = resolveCursorBatchFormMainIds(formMainId, domesticRegNames);
         if (formMainIds.isEmpty()) {
             log.info("【{}】主表批次为空, 本轮无处理, runId={}", BIZ, runId);
             return emptyResult();
@@ -111,13 +112,12 @@ public class OaRegShareDirectoryProvisionManagerImpl implements IOaRegShareDirec
             return emptyResult();
         }
 
-        Set<String> ownerAllowlist = provisionProperties.getOwnerAllowlist();
         Set<String> ignoreSystemFiles = provisionProperties.getIgnoreSystemFiles();
 
         List<OaRegShareDirProvisionDO> failedRecords = new ArrayList<>();
         Map<String, List<NormalizedRow>> pathGroups = new LinkedHashMap<>();
 
-        normalizeAndGroup(itemRows, rootPath, ownerAllowlist, runId, failedRecords, pathGroups);
+        normalizeAndGroup(itemRows, rootPath, runId, failedRecords, pathGroups);
 
         List<OaRegShareDirProvisionDO> groupRecords = new ArrayList<>();
         int created = 0, deleted = 0, skippedExists = 0, skippedNotEmpty = 0,
@@ -189,64 +189,49 @@ public class OaRegShareDirectoryProvisionManagerImpl implements IOaRegShareDirec
     // ── 归一化与分组 ──
 
     /**
-     * 遍历 OA 资料行，归一化路径段与 itemRequired，按 sharePath 分组；
-     * 负责人/产品名称为空的行仅记录日志直接跳过（不落库、不计失败）；
-     * 其余归一化失败的行生成 FAILED 记录
+     * 遍历 OA 资料行，按「国内登记名称（项目编号）」生成 L1、资料项目生成 L2，
+     * 归一化后按 sharePath 分组；项目编号或资料序号为空的行生成 FAILED 记录。
      */
     private void normalizeAndGroup(List<OaRegReportItemRow> itemRows,
                                    String rootPath,
-                                   Set<String> ownerAllowlist,
                                    String runId,
                                    List<OaRegShareDirProvisionDO> failedRecords,
                                    Map<String, List<NormalizedRow>> pathGroups) {
         LocalDateTime now = LocalDateTime.now();
         for (OaRegReportItemRow row : itemRows) {
-            if (!StringUtils.hasText(row.ownerName())) {
-                log.info("【{}】跳过行, reason=登记负责人为空, formMainId={}, subRowId={}, item={}",
-                        BIZ, row.formMainId(), row.subRowId(), row.itemName());
-                continue;
-            }
-            if (looksLikeMemberId(row.ownerName())) {
-                log.info("【{}】跳过行, reason=登记负责人未解析为姓名, formMainId={}, subRowId={}, owner={}, item={}",
-                        BIZ, row.formMainId(), row.subRowId(), row.ownerName(), row.itemName());
-                failedRecords.add(buildFailedRecord(row, "登记负责人未解析为姓名", runId, now));
-                continue;
-            }
-            if (!ownerAllowlist.isEmpty() && !ownerAllowlist.contains(row.ownerName().trim())) {
-                log.info("【{}】跳过行, reason=不在白名单, owner={}", BIZ, row.ownerName());
-                continue;
-            }
-            if (!StringUtils.hasText(row.ipdpName())) {
-                log.info("【{}】跳过行, reason=产品名称为空, formMainId={}, subRowId={}, owner={}, item={}",
-                        BIZ, row.formMainId(), row.subRowId(), row.ownerName(), row.itemName());
-                continue;
-            }
-
-            String normalizedOwner = ShareDrivePathNormalizer.normalize(row.ownerName());
-            String normalizedIpdpName = ShareDrivePathNormalizer.normalize(row.ipdpName());
             String normalizedProjectNo = ShareDriveIpdpDirectorySupport.normalizeProjectNo(row.ipdpProjectNo());
+            if (!StringUtils.hasText(normalizedProjectNo)) {
+                log.info("【{}】归一化失败, reason=项目编号 field0164 为空, formMainId={}, subRowId={}, item={}",
+                        BIZ, row.formMainId(), row.subRowId(), row.itemName());
+                failedRecords.add(buildFailedRecord(row, "项目编号 field0164 为空", runId, now));
+                continue;
+            }
             if (!StringUtils.hasText(row.itemSeq()) || !StringUtils.hasText(row.itemSeq().trim())) {
-                log.info("【{}】归一化失败, reason=资料序号 field0212 为空, formMainId={}, subRowId={}, owner={}, item={}",
-                        BIZ, row.formMainId(), row.subRowId(), row.ownerName(), row.itemName());
+                log.info("【{}】归一化失败, reason=资料序号 field0212 为空, formMainId={}, subRowId={}, item={}",
+                        BIZ, row.formMainId(), row.subRowId(), row.itemName());
                 failedRecords.add(buildFailedRecord(row, "资料序号 field0212 为空", runId, now));
                 continue;
             }
-            String l3DirName = OaRegReportPathSupport.formatL3DirectoryName(row.itemSeq(), row.itemName());
-            String normalizedL3 = ShareDrivePathNormalizer.normalize(l3DirName);
 
-            if (!StringUtils.hasText(normalizedOwner) || !StringUtils.hasText(normalizedIpdpName)
-                    || !StringUtils.hasText(normalizedProjectNo) || !StringUtils.hasText(normalizedL3)) {
-                log.info("【{}】归一化失败, reason=路径段为空, formMainId={}, subRowId={}, owner={}, ipdp={}, projectNo={}, itemSeq={}, item={}",
-                        BIZ, row.formMainId(), row.subRowId(), row.ownerName(), row.ipdpName(),
+            String normalizedRegName = row.domesticRegName() == null
+                    ? "" : ShareDrivePathNormalizer.normalize(row.domesticRegName());
+            String l1DirName = OaRegReportPathSupport.formatRegistrationDirectoryName(
+                    normalizedRegName, normalizedProjectNo);
+            String normalizedL1 = ShareDrivePathNormalizer.normalize(l1DirName);
+
+            String l2DirName = OaRegReportPathSupport.formatL3DirectoryName(row.itemSeq(), row.itemName());
+            String normalizedL2 = ShareDrivePathNormalizer.normalize(l2DirName);
+
+            if (!StringUtils.hasText(normalizedL1) || !StringUtils.hasText(normalizedL2)) {
+                log.info("【{}】归一化失败, reason=路径段为空, formMainId={}, subRowId={}, domesticRegName={}, projectNo={}, itemSeq={}, item={}",
+                        BIZ, row.formMainId(), row.subRowId(), row.domesticRegName(),
                         row.ipdpProjectNo(), row.itemSeq(), row.itemName());
                 failedRecords.add(buildFailedRecord(row, "路径段归一化后为空", runId, now));
                 continue;
             }
 
-            String l2DirName = ShareDriveIpdpDirectorySupport.formatDirectoryName(
-                    normalizedIpdpName, normalizedProjectNo);
-            String sharePath = OaRegReportPathSupport.buildItemDirectory(
-                    rootPath, normalizedOwner, l2DirName, normalizedL3);
+            String sharePath = OaRegReportPathSupport.buildDirectoryPath(
+                    rootPath, normalizedL1, normalizedL2);
 
             boolean normalizedRequired = OaRegItemRequiredSupport.isRequired(row.itemRequired());
             pathGroups.computeIfAbsent(sharePath, k -> new ArrayList<>())
@@ -325,6 +310,7 @@ public class OaRegShareDirectoryProvisionManagerImpl implements IOaRegShareDirec
         record.setOwnerName(row.ownerName());
         record.setIpdpName(row.ipdpName());
         record.setIpdpProjectNo(row.ipdpProjectNo());
+        record.setDomesticRegName(row.domesticRegName());
         record.setItemName(row.itemName());
         record.setItemRowId(row.subRowId());
         record.setItemRequired(row.itemRequired());
@@ -350,6 +336,7 @@ public class OaRegShareDirectoryProvisionManagerImpl implements IOaRegShareDirec
         record.setOwnerName(row.ownerName());
         record.setIpdpName(row.ipdpName());
         record.setIpdpProjectNo(row.ipdpProjectNo());
+        record.setDomesticRegName(row.domesticRegName());
         record.setItemName(row.itemName());
         record.setItemRowId(row.subRowId());
         record.setItemRequired(row.itemRequired());
@@ -363,18 +350,18 @@ public class OaRegShareDirectoryProvisionManagerImpl implements IOaRegShareDirec
 
     // ── 游标管理 ──
 
-    private List<String> resolveCursorBatchFormMainIds(Long formMainId) {
+    private List<String> resolveCursorBatchFormMainIds(Long formMainId, List<String> domesticRegNames) {
         if (formMainId != null && formMainId > 0) {
             return List.of(String.valueOf(formMainId));
         }
         String cursor = getLastProvisionCursor();
         List<String> batch = oaRegReportDbClient.listFormMainIdsAfterCursor(
-                cursor, provisionProperties.getFormBatchSize(), null);
+                cursor, provisionProperties.getFormBatchSize(), null, domesticRegNames);
         if (batch.isEmpty() && StringUtils.hasText(cursor) && !"0".equals(cursor)) {
             log.info("【{}】游标已至末尾, 从头开始新一轮, previousCursor={}", BIZ, cursor);
             resetProvisionCursor();
             batch = oaRegReportDbClient.listFormMainIdsAfterCursor(
-                    "0", provisionProperties.getFormBatchSize(), null);
+                    "0", provisionProperties.getFormBatchSize(), null, domesticRegNames);
         }
         if (!batch.isEmpty()) {
             String newCursor = batch.getLast();
@@ -490,10 +477,6 @@ public class OaRegShareDirectoryProvisionManagerImpl implements IOaRegShareDirec
     }
 
     // ── 工具 ──
-
-    private static boolean looksLikeMemberId(String ownerName) {
-        return StringUtils.hasText(ownerName) && ownerName.trim().matches("-?\\d+");
-    }
 
     private static String generateRunId() {
         return LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"))

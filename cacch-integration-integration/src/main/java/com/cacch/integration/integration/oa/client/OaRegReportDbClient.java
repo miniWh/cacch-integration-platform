@@ -11,6 +11,7 @@ import com.cacch.integration.integration.sharedrive.client.dto.ShareDriveScanned
 import com.cacch.integration.integration.sharedrive.support.ShareDriveIpdpDirectorySupport;
 import com.cacch.integration.integration.sharedrive.support.ShareDrivePathNormalizer;
 import lombok.extern.slf4j.Slf4j;
+import org.jspecify.annotations.NonNull;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -25,7 +26,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -57,16 +57,16 @@ public class OaRegReportDbClient {
      * <p>未指定 {@code formMainId} 时按<strong>项目（主表）</strong>分批：先取最多 {@code formBatchSize} 个主表，
      * 再拉取这些主表下的全部资料子表行，避免单项目资料行占满 {@code subRowBatchSize} 导致其他项目被截断。</p>
      *
-     * @param formMainId       可选主表 ID 过滤；null 表示按项目批次扫描
-     * @param formBatchSize    单轮最多扫描主表（项目）数；{@code formMainId} 有值时忽略
-     * @param subRowBatchSize  单表扫描时子表行上限；按项目批次扫描时不截断子表行
-     * @param ownerNameFilter  可选登记负责人姓名过滤（测试联调用）；空表示不过滤
+     * @param formMainId      可选主表 ID 过滤；null 表示按项目批次扫描
+     * @param formBatchSize   单轮最多扫描主表（项目）数；{@code formMainId} 有值时忽略
+     * @param subRowBatchSize 单表扫描时子表行上限；按项目批次扫描时不截断子表行
+     * @param ownerNameFilter 可选登记负责人姓名过滤（测试联调用）；空表示不过滤
      * @return 资料行列表；OA 数据源未配置时返回空列表
      */
     public List<OaRegReportItemRow> listRegReportItems(Long formMainId,
-                                                        int formBatchSize,
-                                                        int subRowBatchSize,
-                                                        String ownerNameFilter) {
+                                                       int formBatchSize,
+                                                       int subRowBatchSize,
+                                                       String ownerNameFilter) {
         if (formBatchSize <= 0 && (formMainId == null || formMainId <= 0)) {
             log.info("【{}】查询终止, reason=formBatchSize无效, formBatchSize={}", BIZ, formBatchSize);
             return Collections.emptyList();
@@ -129,8 +129,24 @@ public class OaRegReportDbClient {
      * @return 主表 ID 列表，无数据时返回空列表
      */
     public List<String> listFormMainIdsAfterCursor(String afterFormMainIdExclusive,
-                                                 int limit,
-                                                 String ownerNameFilter) {
+                                                   int limit,
+                                                   String ownerNameFilter) {
+        return listFormMainIdsAfterCursor(afterFormMainIdExclusive, limit, ownerNameFilter, null);
+    }
+
+    /**
+     * 按游标分页拉取下一批 OA 主表 ID，并支持按国内登记名称（FIELD0308）过滤
+     *
+     * @param afterFormMainIdExclusive 上一批最大主表 ID；0 表示从最小 ID 开始
+     * @param limit                    本批最多主表数
+     * @param ownerNameFilter          可选登记负责人精确过滤（测试联调）
+     * @param domesticRegNames         可选国内登记名称集合；空表示不过滤（全量）
+     * @return 主表 ID 列表，无数据时返回空列表
+     */
+    public List<String> listFormMainIdsAfterCursor(String afterFormMainIdExclusive,
+                                                   int limit,
+                                                   String ownerNameFilter,
+                                                   List<String> domesticRegNames) {
         if (limit <= 0) {
             return Collections.emptyList();
         }
@@ -140,7 +156,7 @@ public class OaRegReportDbClient {
             return Collections.emptyList();
         }
         DbProduct product = OaDbDialectSupport.detect(jdbc);
-        return listFormMainIds(jdbc, product, limit, ownerNameFilter, afterFormMainIdExclusive);
+        return listFormMainIds(jdbc, product, limit, ownerNameFilter, afterFormMainIdExclusive, domesticRegNames);
     }
 
     /**
@@ -237,9 +253,9 @@ public class OaRegReportDbClient {
     /**
      * 按共享盘三级目录反查 OA 资料行（负责人动态加载 + 路径匹配）
      *
-     * @param scanned           共享盘扫描结果
-     * @param formMainId        可选主表 ID 过滤
-     * @param hintFormMainIds   主表游标批次 ID，用于负责人精确名未命中时的补充反查
+     * @param scanned         共享盘扫描结果
+     * @param formMainId      可选主表 ID 过滤
+     * @param hintFormMainIds 主表游标批次 ID，用于负责人精确名未命中时的补充反查
      * @return 匹配的资料行；无匹配或歧义时返回 null
      */
     public OaRegReportItemRow findItemRowByDirectory(ShareDriveScannedItem scanned,
@@ -362,7 +378,8 @@ public class OaRegReportDbClient {
         String ownerJoin = OaDbDialectSupport.buildOwnerMemberJoin(orgMemberTable, "m", fieldOwner, product);
         String ownerNameSelect = OaDbDialectSupport.selectOwnerNameColumn("m", fieldOwner, product);
         String itemRowSelect = buildItemRowSelectClause(
-                product, ownerNameSelect, fieldIpdp, fieldIpdpProjectNo, fieldItem, fieldItemSeq, fieldAttachment, fieldItemRequired);
+                product, ownerNameSelect, fieldIpdp, fieldIpdpProjectNo,
+                regReportProperties.getFieldDomesticRegName(), fieldItem, fieldItemSeq, fieldAttachment, fieldItemRequired);
         String itemText = OaDbDialectSupport.castColumnAsText("s." + fieldItem, product);
         String itemPredicate = itemPredicateTemplate.formatted(itemText);
 
@@ -384,17 +401,26 @@ public class OaRegReportDbClient {
     }
 
     private List<String> listFormMainIds(JdbcTemplate jdbc,
-                                       DbProduct product,
-                                       int formBatchSize,
-                                       String ownerNameFilter) {
+                                         DbProduct product,
+                                         int formBatchSize,
+                                         String ownerNameFilter) {
         return listFormMainIds(jdbc, product, formBatchSize, ownerNameFilter, null);
     }
 
     private List<String> listFormMainIds(JdbcTemplate jdbc,
-                                       DbProduct product,
-                                       int formBatchSize,
-                                       String ownerNameFilter,
-                                       String afterFormMainIdExclusive) {
+                                         DbProduct product,
+                                         int formBatchSize,
+                                         String ownerNameFilter,
+                                         String afterFormMainIdExclusive) {
+        return listFormMainIds(jdbc, product, formBatchSize, ownerNameFilter, afterFormMainIdExclusive, null);
+    }
+
+    private List<String> listFormMainIds(JdbcTemplate jdbc,
+                                         DbProduct product,
+                                         int formBatchSize,
+                                         String ownerNameFilter,
+                                         String afterFormMainIdExclusive,
+                                         List<String> domesticRegNames) {
         String mainTable = regReportProperties.getFormMainTable();
         String subTable = regReportProperties.getFormSubTable();
         String fieldOwner = regReportProperties.getFieldOwner();
@@ -424,6 +450,21 @@ public class OaRegReportDbClient {
             String trimmed = ownerNameFilter.trim();
             args.add(trimmed);
             args.add(trimmed);
+            hasWhere = true;
+        }
+        List<String> normalizedRegNames = domesticRegNames == null ? Collections.emptyList()
+                : domesticRegNames.stream()
+                .filter(StringUtils::hasText)
+                .map(String::trim)
+                .distinct()
+                .toList();
+        if (!normalizedRegNames.isEmpty()) {
+            String domesticColumn = OaDbDialectSupport.castColumnAsText(
+                    "m." + regReportProperties.getFieldDomesticRegName(), product);
+            String placeholders = normalizedRegNames.stream().map(name -> "?").collect(Collectors.joining(", "));
+            sql += hasWhere ? " AND " : " WHERE ";
+            sql += domesticColumn + " IN (" + placeholders + ")";
+            args.addAll(normalizedRegNames);
             hasWhere = true;
         }
         sql += " ORDER BY m.id";
@@ -456,7 +497,8 @@ public class OaRegReportDbClient {
         String fieldItemRequired = regReportProperties.getFieldItemRequired();
         String fieldItemSeq = regReportProperties.getFieldItemSeq();
         String itemRowSelect = buildItemRowSelectClause(
-                product, ownerNameSelect, fieldIpdp, fieldIpdpProjectNo, fieldItem, fieldItemSeq, fieldAttachment, fieldItemRequired);
+                product, ownerNameSelect, fieldIpdp, fieldIpdpProjectNo,
+                regReportProperties.getFieldDomesticRegName(), fieldItem, fieldItemSeq, fieldAttachment, fieldItemRequired);
 
         String sql = """
                 SELECT %s
@@ -528,7 +570,8 @@ public class OaRegReportDbClient {
         String fieldItemRequired = regReportProperties.getFieldItemRequired();
         String fieldItemSeq = regReportProperties.getFieldItemSeq();
         String itemRowSelect = buildItemRowSelectClause(
-                product, ownerNameSelect, fieldIpdp, fieldIpdpProjectNo, fieldItem, fieldItemSeq, fieldAttachment, fieldItemRequired);
+                product, ownerNameSelect, fieldIpdp, fieldIpdpProjectNo,
+                regReportProperties.getFieldDomesticRegName(), fieldItem, fieldItemSeq, fieldAttachment, fieldItemRequired);
 
         String inPlaceholders = formMainIds.stream().map(id -> "?").collect(Collectors.joining(", "));
 
@@ -587,6 +630,7 @@ public class OaRegReportDbClient {
                                                    String ownerNameSelect,
                                                    String fieldIpdp,
                                                    String fieldIpdpProjectNo,
+                                                   String fieldDomesticRegName,
                                                    String fieldItem,
                                                    String fieldItemSeq,
                                                    String fieldAttachment,
@@ -596,6 +640,7 @@ public class OaRegReportDbClient {
                 ownerNameSelect,
                 OaDbDialectSupport.selectTextColumn("m", fieldIpdp, "ipdp_name", product),
                 OaDbDialectSupport.selectTextColumn("m", fieldIpdpProjectNo, "ipdp_project_no", product),
+                OaDbDialectSupport.selectTextColumn("m", fieldDomesticRegName, "domestic_reg_name", product),
                 OaDbDialectSupport.selectSubRowIdColumn("s", product),
                 OaDbDialectSupport.selectTextColumn("s", fieldItemSeq, "item_seq", product),
                 OaDbDialectSupport.selectTextColumn("s", fieldItem, "item_name", product),
@@ -618,11 +663,12 @@ public class OaRegReportDbClient {
     private static final class ItemRowMapper implements RowMapper<OaRegReportItemRow> {
 
         @Override
-        public OaRegReportItemRow mapRow(ResultSet rs, int rowNum) throws SQLException {
+        public OaRegReportItemRow mapRow(@NonNull ResultSet rs, int rowNum) throws SQLException {
             String formMainId = OaJdbcResultSetSupport.readIdAsString(rs, "form_main_id");
             String ownerName = OaJdbcResultSetSupport.readString(rs, "owner_name");
             String ipdpName = OaJdbcResultSetSupport.readString(rs, "ipdp_name");
             String ipdpProjectNo = OaJdbcResultSetSupport.readString(rs, "ipdp_project_no");
+            String domesticRegName = OaJdbcResultSetSupport.readString(rs, "domestic_reg_name");
             String subRowId = OaJdbcResultSetSupport.readIdAsString(rs, "sub_row_id");
             String itemSeq = OaJdbcResultSetSupport.readString(rs, "item_seq");
             String itemName = OaJdbcResultSetSupport.readString(rs, "item_name");
@@ -633,6 +679,7 @@ public class OaRegReportDbClient {
                     ownerName,
                     ipdpName,
                     ipdpProjectNo,
+                    domesticRegName,
                     subRowId,
                     itemSeq,
                     itemName,

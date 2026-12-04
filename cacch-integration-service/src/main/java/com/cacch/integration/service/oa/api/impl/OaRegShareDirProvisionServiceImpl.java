@@ -33,7 +33,7 @@ public class OaRegShareDirProvisionServiceImpl implements IOaRegShareDirProvisio
     private final OaRegShareDirProvisionMapper provisionMapper;
 
     @Override
-    @Transactional(propagation = Propagation.REQUIRED, readOnly = false, timeout = 60, rollbackFor = Exception.class)
+    @Transactional(propagation = Propagation.REQUIRED, timeout = 60, rollbackFor = Exception.class)
     public int batchInsert(List<OaRegShareDirProvisionDO> records) {
         if (records == null || records.isEmpty()) {
             log.info("【{}】批量写入终止, reason=记录列表为空", BIZ);
@@ -48,7 +48,7 @@ public class OaRegShareDirProvisionServiceImpl implements IOaRegShareDirProvisio
             count++;
         }
         log.info("【{}】批量写入治理记录完成, runId={}, count={}", BIZ,
-                records.get(0).getRunId(), count);
+                records.getFirst().getRunId(), count);
         return count;
     }
 
@@ -80,6 +80,7 @@ public class OaRegShareDirProvisionServiceImpl implements IOaRegShareDirProvisio
     @Transactional(propagation = Propagation.SUPPORTS, readOnly = true, timeout = 15, rollbackFor = Exception.class)
     public IPage<OaRegShareDirProvisionDO> pageQuery(String runId,
                                                      String ownerName,
+                                                     String domesticRegName,
                                                      String action,
                                                      long page,
                                                      long size) {
@@ -93,6 +94,9 @@ public class OaRegShareDirProvisionServiceImpl implements IOaRegShareDirProvisio
         }
         if (StringUtils.hasText(ownerName)) {
             wrapper.like(OaRegShareDirProvisionDO::getOwnerName, ownerName.trim());
+        }
+        if (StringUtils.hasText(domesticRegName)) {
+            wrapper.like(OaRegShareDirProvisionDO::getDomesticRegName, domesticRegName.trim());
         }
         if (StringUtils.hasText(action)) {
             wrapper.eq(OaRegShareDirProvisionDO::getAction, action.trim());

@@ -35,6 +35,38 @@ public final class OaRegReportPathSupport {
     }
 
     /**
+     * 格式化 L1 目录名：{@code {国内登记名称}（{field0164项目编号}）}
+     *
+     * <p>国内登记名称（field0308）为空时保留括号，生成 {@code （项目编号）}。</p>
+     *
+     * @param registrationName 国内登记名称（OA field0308 归一化后）
+     * @param projectNo        项目编号（OA field0164）
+     * @return L1 目录段，如 {@code 某某登记名称（IPDP-202605-107）}
+     */
+    public static String formatRegistrationDirectoryName(String registrationName, String projectNo) {
+        String name = trimSegment(registrationName);
+        String normalizedProjectNo = ShareDriveIpdpDirectorySupport.normalizeProjectNo(projectNo);
+        return name + "（" + normalizedProjectNo + "）";
+    }
+
+    /**
+     * 拼接国内登记名称目录路径（L1 已含项目编号，L2 为资料项目目录）
+     *
+     * @param rootPath            共享盘根路径
+     * @param registrationDirName L1 目录段（国内登记名称（项目编号））
+     * @param itemDirName         L2 目录段（含序号前缀）
+     * @return UNC 目录路径
+     */
+    public static String buildDirectoryPath(String rootPath,
+                                            String registrationDirName,
+                                            String itemDirName) {
+        String normalizedRoot = normalizeRoot(rootPath);
+        return normalizedRoot
+                + trimSegment(registrationDirName) + "\\"
+                + trimSegment(itemDirName);
+    }
+
+    /**
      * 拼接资料项目三级目录路径（L3 段已格式化）
      *
      * @param rootPath          共享盘根路径

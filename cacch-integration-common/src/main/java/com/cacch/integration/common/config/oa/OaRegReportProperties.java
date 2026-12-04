@@ -60,6 +60,11 @@ public class OaRegReportProperties {
     private final String fieldIpdpProjectNo;
 
     /**
+     * 国内登记名称字段名（共享盘 L1 括号外，对应 FIELD0308）
+     */
+    private final String fieldDomesticRegName;
+
+    /**
      * 资料项目字段名
      */
     private final String fieldItemName;
@@ -93,6 +98,7 @@ public class OaRegReportProperties {
                                  String fieldOwner,
                                  String fieldIpdpName,
                                  String fieldIpdpProjectNo,
+                                 String fieldDomesticRegName,
                                  String fieldItemName,
                                  String fieldItemSeq,
                                  String fieldItemRequired,
@@ -107,6 +113,7 @@ public class OaRegReportProperties {
         this.fieldOwner = blankToDefault(fieldOwner, "field0223");
         this.fieldIpdpName = blankToDefault(fieldIpdpName, "field0160");
         this.fieldIpdpProjectNo = blankToDefault(fieldIpdpProjectNo, "field0164");
+        this.fieldDomesticRegName = blankToDefault(fieldDomesticRegName, "FIELD0308");
         this.fieldItemName = blankToDefault(fieldItemName, "field0214");
         this.fieldItemSeq = blankToDefault(fieldItemSeq, "field0212");
         this.fieldItemRequired = blankToDefault(fieldItemRequired, "field0216");

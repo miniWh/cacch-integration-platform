@@ -50,6 +50,11 @@ public class OaRegShareDirProvisionDO {
     private String ipdpProjectNo;
 
     /**
+     * 国内登记名称 field0308（共享盘 L1 括号外）
+     */
+    private String domesticRegName;
+
+    /**
      * 资料项目名称 field0214
      */
     private String itemName;
@@ -65,7 +70,7 @@ public class OaRegShareDirProvisionDO {
     private String itemRequired;
 
     /**
-     * L3 完整路径（归一化后）
+     * L2 完整路径（归一化后：国内登记名称（项目编号）\序号、资料项目）
      */
     private String sharePath;
 

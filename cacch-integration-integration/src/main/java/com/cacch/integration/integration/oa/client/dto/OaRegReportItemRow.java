@@ -10,6 +10,7 @@ public record OaRegReportItemRow(
         String ownerName,
         String ipdpName,
         String ipdpProjectNo,
+        String domesticRegName,
         String subRowId,
         String itemSeq,
         String itemName,

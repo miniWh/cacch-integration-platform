@@ -18,8 +18,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * 共享盘目录治理定时任务（REQ-OA-002）
  *
- * <p>定时读取 OA 资料列表（含「需要 / 不需要」），按 L3 路径分组后探测共享盘，
- * 自动创建缺失目录、安全删除空 L3。建议 cron 早于附件同步任务。
+ * <p>定时读取 OA 资料列表（含「需要 / 不需要」），按「国内登记名称（项目编号） / 资料项目」
+ * 路径分组后探测共享盘，自动创建缺失目录、安全删除空资料项目目录。建议 cron 早于附件同步任务。
  *
  * @author hongfu_zhou@cacch.com
  */
@@ -29,7 +29,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @ConditionalOnProperty(prefix = "oa.share-dir-provision", name = "enabled", havingValue = "true")
 public class OaRegShareDirectoryProvisionTask {
 
-    private static final String BIZ = "oa";
     private static final String TASK_NAME = "共享盘目录治理";
 
     private final IOaRegShareDirectoryProvisionManager provisionManager;
@@ -49,7 +48,7 @@ public class OaRegShareDirectoryProvisionTask {
                     ShareDirProvisionConstants.LOG_BIZ, TASK_NAME,
                     provisionProperties.isEnabled(), provisionProperties.getFormBatchSize());
             try {
-                provisionManager.provisionDirectories(null);
+                provisionManager.provisionDirectories(null, null);
             } catch (Exception e) {
                 log.info("【{}】{}异常终止, reason={}", ShareDirProvisionConstants.LOG_BIZ, TASK_NAME, e.getMessage());
                 log.error("【{}】{}失败", ShareDirProvisionConstants.LOG_BIZ, TASK_NAME, e);
