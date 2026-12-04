@@ -2,9 +2,9 @@ package com.cacch.integration.controller.heart;
 
 import com.cacch.integration.common.dto.heart.HeartOrderBatchSubmitResult;
 import com.cacch.integration.common.result.Result;
+import com.cacch.integration.convert.heart.HeartOrderConverter;
 import com.cacch.integration.dto.heart.request.HeartOrderSubmitRequest;
 import com.cacch.integration.dto.heart.vo.HeartOrderBatchSubmitVO;
-import com.cacch.integration.dto.heart.vo.HeartOrderItemSubmitVO;
 import com.cacch.integration.manager.heart.api.IHeartOrderFlowManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -14,7 +14,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDateTime;
-import java.util.List;
 
 /**
  * Heart 客户 PO 订单对外接口
@@ -31,6 +30,8 @@ import java.util.List;
 public class HeartOrderOpenApiController {
 
     private final IHeartOrderFlowManager heartOrderFlowManager;
+
+    private final HeartOrderConverter heartOrderConverter;
 
     /**
      * 触发 Heart PO 订单自动化处理
@@ -49,21 +50,6 @@ public class HeartOrderOpenApiController {
         LocalDateTime startTime = request == null ? null : request.getStartTime();
         LocalDateTime endTime = request == null ? null : request.getEndTime();
         HeartOrderBatchSubmitResult result = heartOrderFlowManager.submitOrder(startTime, endTime);
-        return Result.success(toVO(result));
-    }
-
-    /**
-     * 转换批量结果为返回体
-     *
-     * @param result 批量提交结果
-     * @return 批量提交 VO
-     */
-    private HeartOrderBatchSubmitVO toVO(HeartOrderBatchSubmitResult result) {
-        List<HeartOrderItemSubmitVO> items = result.items().stream()
-                .map(item -> new HeartOrderItemSubmitVO(item.poId(), item.poNo(), item.status(),
-                        item.message(), item.cacPoNo(), item.crmContractNo()))
-                .toList();
-        return new HeartOrderBatchSubmitVO(result.status(), result.message(), result.total(),
-                result.successCount(), result.failedCount(), result.hasMore(), items);
+        return Result.success(heartOrderConverter.toBatchSubmitVO(result));
     }
 }
