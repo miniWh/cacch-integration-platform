@@ -111,6 +111,11 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
 
     @Override
     public HeartOrderBatchSubmitResult submitOrder(LocalDateTime startTime, LocalDateTime endTime) {
+        // TODO 新逻辑待启用：原流程编排整体注释保留备查，启用后替换以下返回
+        log.info("【{}】submitOrder 已停用, 返回空批次结果, startTime={}, endTime={}",
+                HeartOrderLogConstants.LOG_BIZ, startTime, endTime);
+        return buildBatchResult(List.of(), 0, 0, false);
+        /*
         HeartFlowContext context = new HeartFlowContext(newRoundId(), startTime, endTime);
         long begin = System.currentTimeMillis();
         log.info("【{}】收到 ESB Heart 订单提交请求, roundId={}", HeartOrderLogConstants.LOG_BIZ, context.getRoundId());
@@ -125,6 +130,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 context.getFailedCount(), context.isHasMore(), System.currentTimeMillis() - begin);
         return buildBatchResult(context.getSubmitItems(), context.getSuccessCount(),
                 context.getFailedCount(), context.isHasMore());
+        */
     }
 
     @Override
@@ -147,27 +153,6 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 new HeartFlowStage(STAGE_PARSE, WebhookAlertEnum.HEART_MAIL_PARSE_TASK,
                         ctx -> parseMails(ctx, limit))));
         return context.getParseResult() == null ? new HeartPoParseRoundResult(0, 0) : context.getParseResult();
-    }
-
-    @Override
-    public HeartOrderBatchSubmitResult testParse() {
-        String roundId = newRoundId();
-        log.info("【{}】收到临时测试解析请求, roundId={}, file={}", HeartOrderLogConstants.LOG_BIZ, roundId,
-                HeartPoParseConstants.TEST_SAMPLE_PATH);
-        Long poId = heartPoParseService.parseLocalPdf(HeartPoParseConstants.TEST_SAMPLE_PATH);
-        List<String> reasons = heartPoValidateService.validateForTest(poId);
-        HeartPoDO po = heartPoMapper.selectById(poId);
-        String poNo = po == null ? null : po.getPoNo();
-        boolean passed = reasons.isEmpty();
-        String status = passed ? HeartOrderConstants.SUBMIT_STATUS_SUCCESS
-                : HeartOrderConstants.SUBMIT_STATUS_FAILED;
-        String message = passed ? "测试解析与校验通过（未推进状态）"
-                : "测试校验不通过: " + String.join(HeartPoParseConstants.WARNING_SEPARATOR, reasons);
-        log.info("【{}】临时测试解析完成, poId={}, poNo={}, 校验通过={}, reason={}",
-                HeartOrderLogConstants.LOG_BIZ, poId, poNo, passed, message);
-        HeartOrderItemSubmitResult item = new HeartOrderItemSubmitResult(poId, poNo, status, message, null, null);
-        return new HeartOrderBatchSubmitResult(status, message, 1, passed ? 1 : 0, passed ? 0 : 1,
-                false, List.of(item));
     }
 
     /**

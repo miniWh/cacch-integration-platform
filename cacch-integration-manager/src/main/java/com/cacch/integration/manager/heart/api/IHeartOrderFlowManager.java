@@ -43,13 +43,4 @@ public interface IHeartOrderFlowManager {
      * @return 邮件解析落库结果
      */
     HeartPoParseRoundResult triggerMailParse(Integer maxPerRound);
-
-    /**
-     * 临时测试：解析本地固定样本 PDF 并执行规则校验（不拉邮件、不提交 CRM、不推进状态）
-     *
-     * <p>仅验证「AI 解析 + 入库 + 校验」链路，多次调用按 PO 号覆盖数据。后续数据完善后应删除。</p>
-     *
-     * @return 单条批量结果，{@code status} 为 {@code SUCCESS} 表示校验通过、{@code FAILED} 表示存在阻断原因
-     */
-    HeartOrderBatchSubmitResult testParse();
 }

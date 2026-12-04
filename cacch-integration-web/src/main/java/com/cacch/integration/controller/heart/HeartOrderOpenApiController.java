@@ -53,18 +53,6 @@ public class HeartOrderOpenApiController {
     }
 
     /**
-     * 临时测试：仅解析本地固定样本 PDF 并执行规则校验
-     *
-     * <p>不读取邮箱、不提交 CRM，多次调用按 PO 号覆盖数据且不推进状态。后续数据完善后删除此接口。</p>
-     *
-     * @return 单条批量结果
-     */
-    @PostMapping("/test-parse")
-    public Result<HeartOrderBatchSubmitVO> testParse() {
-        return Result.success(toVO(heartOrderFlowManager.testParse()));
-    }
-
-    /**
      * 转换批量结果为返回体
      *
      * @param result 批量提交结果

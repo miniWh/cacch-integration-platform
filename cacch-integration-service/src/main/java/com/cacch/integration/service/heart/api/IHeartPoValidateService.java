@@ -1,7 +1,5 @@
 package com.cacch.integration.service.heart.api;
 
-import java.util.List;
-
 /**
  * Heart PO 规则校验服务
  *
@@ -21,15 +19,4 @@ public interface IHeartPoValidateService {
      * @return 校验通过条数
      */
     int validatePendingPos(int maxPerRound, String roundId);
-
-    /**
-     * 校验指定 PO，不推进处理状态（临时测试接口使用）
-     *
-     * <p>与正式校验共用规则与费用/毛利计算，但不改变 {@code process_status}、不发布阻断事件；
-     * 校验不通过时仅回写 {@code fail_reason} 与备注。</p>
-     *
-     * @param poId PO 主键
-     * @return 不通过原因列表；校验通过时返回空列表
-     */
-    List<String> validateForTest(Long poId);
 }

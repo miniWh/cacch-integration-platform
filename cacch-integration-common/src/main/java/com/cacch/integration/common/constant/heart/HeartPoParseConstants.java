@@ -69,9 +69,4 @@ public final class HeartPoParseConstants {
      * 附件元信息字段：可访问 URL
      */
     public static final String ATTACHMENT_PATH = "path";
-
-    /**
-     * 临时测试接口使用的样本 PDF 固定路径（服务器已上传）
-     */
-    public static final String TEST_SAMPLE_PATH = "D:\\Software\\IdeaProject\\cacch-integration-platform\\docs\\requirements\\heart\\samples\\PO(DO) 2027 051-1 CAC.pdf";
 }

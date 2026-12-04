@@ -31,23 +31,16 @@ import org.springframework.util.StringUtils;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
-import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.Function;
 
 /**
@@ -127,102 +120,6 @@ public class HeartPoParseServiceImpl implements IHeartPoParseService {
         log.info("【{}】邮件解析落库完成, 待解析 {} 封, 新增 PO {} 条, 失败 {} 封",
                 LOG_BIZ, mails.size(), created, failures.size());
         return result;
-    }
-
-    /**
-     * 解析本地固定路径样本 PDF 并落库，供临时测试接口使用
-     *
-     * <p>与邮件解析链路共用 AI 解析与落库逻辑，差异在于：按 PO 号命中时覆盖主表字段与明细，
-     * 不推进处理状态；明细按行号原地覆盖，多余行物理删除。</p>
-     *
-     * @param filePath 本地 PDF 绝对路径
-     * @return 落库后的 PO 主键
-     */
-    @Override
-    public Long parseLocalPdf(String filePath) {
-        Path path = Paths.get(filePath);
-        byte[] pdfBytes;
-        try {
-            pdfBytes = Files.readAllBytes(path);
-        } catch (IOException e) {
-            throw new IllegalStateException("读取本地 PDF 失败: " + filePath, e);
-        }
-        String fileName = path.getFileName().toString();
-        log.info("【{}】开始解析本地样本 PDF, file={}, size={} bytes", LOG_BIZ, filePath, pdfBytes.length);
-        HeartPoParseResult result = heartPoParseAdapter.parse(pdfBytes, fileName);
-        HeartPoInfo poInfo = result.getPoInfo();
-        if (!result.isParseSuccess() || poInfo == null || !StringUtils.hasText(poInfo.getPoNo())) {
-            throw new IllegalStateException("PO 号未识别: " + summarizeWarnings(result));
-        }
-        String poNo = poInfo.getPoNo().trim();
-        return transactionTemplate.execute(status -> {
-            HeartPoDO existing = heartPoMapper.selectOne(Wrappers.<HeartPoDO>lambdaQuery()
-                    .eq(HeartPoDO::getPoNo, poNo));
-            Long poId;
-            if (existing == null) {
-                HeartPoDO po = buildPo(null, poInfo, result, null, poNo);
-                heartPoMapper.insert(po);
-                poId = po.getId();
-                log.info("【{}】本地样本新增 PO, poNo={}, poId={}", LOG_BIZ, poNo, poId);
-            } else {
-                poId = existing.getId();
-                // 覆盖主表 AI 字段，保留处理状态、取号、认领等流程字段
-                HeartPoDO parsed = buildPo(null, poInfo, result, null, poNo);
-                parsed.setId(existing.getId());
-                parsed.setProcessStatus(existing.getProcessStatus());
-                parsed.setMailId(existing.getMailId());
-                parsed.setAttachmentUrl(existing.getAttachmentUrl());
-                parsed.setSubmitCount(existing.getSubmitCount());
-                parsed.setRetryCount(existing.getRetryCount());
-                heartPoMapper.updateById(parsed);
-                log.info("【{}】本地样本覆盖 PO, poNo={}, poId={}, processStatus={}",
-                        LOG_BIZ, poNo, poId, existing.getProcessStatus());
-            }
-            overwriteItems(poId, poInfo.getItems());
-            return poId;
-        });
-    }
-
-    /**
-     * 覆盖 PO 明细：按行号原地更新，新增缺失行，多余行物理删除
-     *
-     * @param poId  PO 主键
-     * @param items 解析明细
-     */
-    private void overwriteItems(Long poId, List<HeartPoItemInfo> items) {
-        List<HeartPoItemDO> existingRows = heartPoItemMapper.selectList(Wrappers.<HeartPoItemDO>lambdaQuery()
-                .eq(HeartPoItemDO::getPoId, poId));
-        Map<Integer, HeartPoItemDO> byLineNo = new HashMap<>();
-        for (HeartPoItemDO row : existingRows) {
-            byLineNo.put(row.getLineNo(), row);
-        }
-        List<HeartPoItemInfo> source = items == null ? List.of() : items;
-        Set<Long> keepIds = new HashSet<>();
-        int index = 0;
-        for (HeartPoItemInfo item : source) {
-            index++;
-            Integer lineNo = item.getLineNo() != null ? item.getLineNo() : index;
-            HeartPoItemDO row = byLineNo.get(lineNo);
-            if (row == null) {
-                row = new HeartPoItemDO();
-                row.setPoId(poId);
-                row.setLineNo(lineNo);
-                applyItem(row, item);
-                heartPoItemMapper.insert(row);
-            } else {
-                applyItem(row, item);
-                heartPoItemMapper.updateById(row);
-                keepIds.add(row.getId());
-            }
-        }
-        List<Long> extraIds = existingRows.stream()
-                .map(HeartPoItemDO::getId)
-                .filter(id -> !keepIds.contains(id))
-                .toList();
-        if (!extraIds.isEmpty()) {
-            heartPoItemMapper.physicalDeleteByIds(extraIds);
-            log.info("【{}】本地样本覆盖明细, 物理删除多余行, poId={}, lineIds={}", LOG_BIZ, poId, extraIds);
-        }
     }
 
     /**
@@ -352,7 +249,7 @@ public class HeartPoParseServiceImpl implements IHeartPoParseService {
         po.setTotalLiters(scale(sum(items, HeartPoItemInfo::getQuantity), 0));
         po.setTotalAmount(scale(poInfo.getTotalAmount() != null
                 ? poInfo.getTotalAmount() : sum(items, HeartPoItemInfo::getAmount), 2));
-        po.setMailId(mail == null ? null : mail.getId());
+        po.setMailId(mail.getId());
         po.setAttachmentUrl(attachmentUrl);
         po.setParseConfidence(result.getConfidence());
         if (StringUtils.hasText(result.getRawJson())) {
