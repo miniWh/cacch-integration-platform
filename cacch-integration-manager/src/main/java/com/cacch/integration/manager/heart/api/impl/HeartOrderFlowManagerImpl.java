@@ -16,6 +16,7 @@ import com.cacch.integration.common.result.ResultCode;
 import com.cacch.integration.entity.heart.HeartMailDO;
 import com.cacch.integration.integration.heart.client.dto.HeartPoInfo;
 import com.cacch.integration.integration.heart.client.dto.HeartPoItemInfo;
+import com.cacch.integration.integration.wecom.adapter.WeComSmartSheetCellAdapter;
 import com.cacch.integration.integration.wecom.client.dto.smartsheet.WeComAddRecordsResponse;
 import com.cacch.integration.integration.wecom.client.dto.smartsheet.WeComFieldInfo;
 import com.cacch.integration.integration.wecom.client.dto.smartsheet.WeComGetFieldsResponse;
@@ -310,7 +311,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 skipped++;
                 continue;
             }
-            values.put(entry.getKey(), entry.getValue());
+            values.put(entry.getKey(), WeComSmartSheetCellAdapter.textCell(entry.getValue()));
             log.info("【{}】待写入字段, title={}, value={}",
                     HeartOrderLogConstants.LOG_BIZ, entry.getKey(), entry.getValue());
         }
