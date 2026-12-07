@@ -1,53 +1,37 @@
 package com.cacch.integration.service.heart.api.impl;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
-import com.cacch.integration.common.config.heart.HeartProperties;
 import com.cacch.integration.common.constant.heart.HeartMailConstants;
 import com.cacch.integration.common.constant.heart.HeartMailProcessStatusConstants;
 import com.cacch.integration.common.constant.heart.HeartPoParseConstants;
-import com.cacch.integration.common.constant.heart.HeartPoProcessStatusConstants;
-import com.cacch.integration.common.dto.heart.HeartPoParseFailure;
-import com.cacch.integration.common.dto.heart.HeartPoParseRoundResult;
-import com.cacch.integration.common.enums.heart.HeartProductSpecEnum;
 import com.cacch.integration.common.event.heart.HeartMailParseFailedEvent;
 import com.cacch.integration.entity.heart.HeartMailDO;
-import com.cacch.integration.entity.heart.HeartPoDO;
-import com.cacch.integration.entity.heart.HeartPoItemDO;
 import com.cacch.integration.integration.fileserver.client.FileServerUploadClient;
 import com.cacch.integration.integration.heart.adapter.HeartPoParseAdapter;
 import com.cacch.integration.integration.heart.client.dto.HeartPoInfo;
-import com.cacch.integration.integration.heart.client.dto.HeartPoItemInfo;
 import com.cacch.integration.integration.heart.client.dto.HeartPoParseResult;
 import com.cacch.integration.mapper.heart.HeartMailMapper;
-import com.cacch.integration.mapper.heart.HeartPoItemMapper;
-import com.cacch.integration.mapper.heart.HeartPoMapper;
 import com.cacch.integration.service.heart.api.IHeartPoParseService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.function.Function;
 
 /**
  * Heart 邮件 PO 解析服务实现
  *
- * <p>消费已入库的 {@code MAIL_RECEIVED} 与待重试的 {@code PARSE_FAILED} 邮件：下载 PDF 附件 → AI 解析 → 主表/明细表落库。
- * 单封邮件失败置 {@code PARSE_FAILED} 并累计重试次数，超过最大重试次数转 {@code MANUAL_REVIEW}，不影响同轮其余邮件。</p>
+ * <p>消费已入库的待处理邮件：下载 PDF 附件 → AI 解析 → 返回结构化结果，不再落库 PO 主表/明细表。
+ * 结果由上层直接写入在线表格，写表成功后由上层调用 {@link #markMailParsed(Long)}。
+ * 单封邮件失败置 {@code PARSE_FAILED} 并累计重试次数，超过最大重试次数转人工复核，不影响同轮其余邮件。</p>
  *
  * @author hongfu_zhou@cacch.com
  */
@@ -58,104 +42,63 @@ public class HeartPoParseServiceImpl implements IHeartPoParseService {
 
     private static final String LOG_BIZ = HeartPoParseConstants.LOG_BIZ;
 
-    /**
-     * 邮件附件元信息数组：[{name, sha256, path, size}]
-     */
     private static final TypeReference<List<Map<String, Object>>> ATTACHMENTS_TYPE = new TypeReference<>() {
     };
 
     private final HeartMailMapper heartMailMapper;
 
-    private final HeartPoMapper heartPoMapper;
-
-    private final HeartPoItemMapper heartPoItemMapper;
-
     private final HeartPoParseAdapter heartPoParseAdapter;
 
     private final FileServerUploadClient fileServerUploadClient;
 
-    private final HeartProperties heartProperties;
-
     private final ObjectMapper objectMapper;
-
-    private final TransactionTemplate transactionTemplate;
 
     private final ApplicationEventPublisher applicationEventPublisher;
 
     @Override
-    public HeartPoParseRoundResult parsePendingMails(int maxPerRound, String roundId) {
+    public List<HeartMailDO> listPendingParseMails(int maxPerRound) {
         int limit = maxPerRound <= 0 ? HeartPoParseConstants.PARSE_MAX_PER_ROUND : maxPerRound;
         List<HeartMailDO> mails = heartMailMapper.selectList(Wrappers.<HeartMailDO>lambdaQuery()
                 .isNotNull(HeartMailDO::getAttachFiles)
-                .and(wrapper -> wrapper.eq(HeartMailDO::getProcessStatus, HeartMailProcessStatusConstants.MAIL_RECEIVED)
+                .and(wrapper -> wrapper
+                        .eq(HeartMailDO::getProcessStatus, HeartMailProcessStatusConstants.MAIL_RECEIVED)
                         .or(nested -> nested
                                 .eq(HeartMailDO::getProcessStatus, HeartMailProcessStatusConstants.PARSE_FAILED)
                                 .lt(HeartMailDO::getRetryCount, HeartMailConstants.MAX_RETRY)))
                 .orderByAsc(HeartMailDO::getId)
                 .last("LIMIT " + limit));
-        if (mails.isEmpty()) {
-            log.info("【{}】无待解析邮件, 跳过", LOG_BIZ);
-            return new HeartPoParseRoundResult(0, 0);
-        }
-        log.info("【{}】开始解析邮件, 待解析 {} 封", LOG_BIZ, mails.size());
-        int created = 0;
-        List<HeartPoParseFailure> failures = new ArrayList<>();
-        for (HeartMailDO mail : mails) {
-            try {
-                created += parseOne(mail);
-            } catch (Exception e) {
-                log.info("【{}】单封邮件解析终止, mailId={}, subject={}, reason={}",
-                        LOG_BIZ, mail.getId(), truncate(mail.getSubject(), 200), e.getMessage());
-                log.error("【{}】单封邮件解析失败, 继续下一封, mailId={}", LOG_BIZ, mail.getId(), e);
-                markParseFailed(mail, e.getMessage());
-                HeartPoParseFailure failure = new HeartPoParseFailure(mail.getId(), mail.getMailKey(),
-                        mail.getSubject(), e.getMessage());
-                failures.add(failure);
-                applicationEventPublisher.publishEvent(new HeartMailParseFailedEvent(
-                        roundId, failure.mailKey(), failure.subject(), failure.reason()));
-            }
-        }
-        HeartPoParseRoundResult result = new HeartPoParseRoundResult(mails.size(), created);
-        failures.forEach(result::addFailure);
-        log.info("【{}】邮件解析落库完成, 待解析 {} 封, 新增 PO {} 条, 失败 {} 封",
-                LOG_BIZ, mails.size(), created, failures.size());
-        return result;
+        log.info("【{}】待解析邮件查询完成, 邮件数={}", LOG_BIZ, mails.size());
+        return mails;
     }
 
     @Override
-    public List<HeartPoDO> listParsedPos(LocalDateTime createdAfter) {
-        if (createdAfter == null) {
-            log.info("【{}】查询已解析 PO 缺少起始时间, 返回空列表", LOG_BIZ);
+    public List<HeartPoInfo> parseMailForSheet(HeartMailDO mail, String roundId) {
+        try {
+            return parseMailPdfs(mail);
+        } catch (Exception e) {
+            log.info("【{}】单封邮件解析终止, mailId={}, subject={}, reason={}",
+                    LOG_BIZ, mail.getId(), truncate(mail.getSubject(), 200), e.getMessage());
+            log.error("【{}】单封邮件解析失败, 跳过该邮件, mailId={}", LOG_BIZ, mail.getId(), e);
+            markParseFailed(mail, e.getMessage());
+            applicationEventPublisher.publishEvent(new HeartMailParseFailedEvent(
+                    roundId, mail.getMailKey(), mail.getSubject(), e.getMessage()));
             return List.of();
         }
-        List<HeartPoDO> pos = heartPoMapper.selectList(Wrappers.<HeartPoDO>lambdaQuery()
-                .eq(HeartPoDO::getProcessStatus, HeartPoProcessStatusConstants.PARSED)
-                .ge(HeartPoDO::getCreatedAt, createdAfter)
-                .orderByAsc(HeartPoDO::getCreatedAt));
-        log.info("【{}】已解析 PO 查询完成, createdAfter={}, PO 条数={}", LOG_BIZ, createdAfter, pos.size());
-        return pos;
     }
 
     @Override
-    public List<HeartPoItemDO> listItemsByPoIds(List<Long> poIds) {
-        if (poIds == null || poIds.isEmpty()) {
-            return List.of();
-        }
-        List<HeartPoItemDO> items = heartPoItemMapper.selectList(Wrappers.<HeartPoItemDO>lambdaQuery()
-                .in(HeartPoItemDO::getPoId, poIds)
-                .orderByAsc(HeartPoItemDO::getPoId)
-                .orderByAsc(HeartPoItemDO::getLineNo));
-        log.info("【{}】PO 明细查询完成, PO 数={}, 明细条数={}", LOG_BIZ, poIds.size(), items.size());
-        return items;
+    public void markMailParsed(Long mailId) {
+        updateMailStatus(mailId, HeartMailProcessStatusConstants.PARSED, "");
+        log.info("【{}】邮件已标记为已解析, mailId={}", LOG_BIZ, mailId);
     }
 
     /**
-     * 解析单封邮件下的全部 PDF 附件
+     * 解析单封邮件下的全部 PDF 附件，返回 AI 解析结果（不落库）
      *
      * @param mail 邮件数据
-     * @return 该邮件新增 PO 条数
+     * @return 解析成功的 PO 列表，无 PDF 附件时返回空列表
      */
-    private int parseOne(HeartMailDO mail) {
+    private List<HeartPoInfo> parseMailPdfs(HeartMailDO mail) {
         List<Map<String, Object>> attachments = convertAttachments(mail.getAttachFiles());
         List<Map<String, Object>> pdfFiles = attachments.stream()
                 .filter(file -> {
@@ -170,250 +113,60 @@ public class HeartPoParseServiceImpl implements IHeartPoParseService {
                     LOG_BIZ, mail.getId(), truncate(mail.getSubject(), 200));
             updateMailStatus(mail.getId(), HeartMailProcessStatusConstants.SKIP,
                     HeartPoParseConstants.NO_PDF_REASON);
-            return 0;
+            return List.of();
         }
-        int created = 0;
+        List<HeartPoInfo> poInfos = new ArrayList<>();
         for (Map<String, Object> pdfFile : pdfFiles) {
-            created += parsePdf(mail, pdfFile);
+            String fileName = String.valueOf(pdfFile.get(HeartPoParseConstants.ATTACHMENT_NAME));
+            Object path = pdfFile.get(HeartPoParseConstants.ATTACHMENT_PATH);
+            String url = path == null ? null : String.valueOf(path);
+            byte[] pdfBytes = fileServerUploadClient.readFile(url);
+            HeartPoParseResult result = heartPoParseAdapter.parse(pdfBytes, fileName);
+            HeartPoInfo poInfo = result.getPoInfo();
+            if (!result.isParseSuccess() || poInfo == null || !StringUtils.hasText(poInfo.getPoNo())) {
+                throw new IllegalStateException("PO 号未识别: " + summarizeWarnings(result));
+            }
+            poInfos.add(poInfo);
+            log.info("【{}】PO 解析完成, 待写入表格, mailId={}, poNo={}, file={}",
+                    LOG_BIZ, mail.getId(), poInfo.getPoNo().trim(), fileName);
         }
-        updateMailStatus(mail.getId(), HeartMailProcessStatusConstants.PARSED, "");
-        return created;
-    }
-
-    /**
-     * 解析单个 PDF 附件并落库 PO
-     *
-     * @param mail    邮件数据
-     * @param pdfFile PDF 附件元信息
-     * @return 新增 PO 条数（重复 PO 跳过时为 0）
-     */
-    private int parsePdf(HeartMailDO mail, Map<String, Object> pdfFile) {
-        String fileName = String.valueOf(pdfFile.get(HeartPoParseConstants.ATTACHMENT_NAME));
-        Object path = pdfFile.get(HeartPoParseConstants.ATTACHMENT_PATH);
-        String url = path == null ? null : String.valueOf(path);
-        byte[] pdfBytes = fileServerUploadClient.readFile(url);
-        HeartPoParseResult result = heartPoParseAdapter.parse(pdfBytes, fileName);
-        HeartPoInfo poInfo = result.getPoInfo();
-        if (!result.isParseSuccess() || poInfo == null || !StringUtils.hasText(poInfo.getPoNo())) {
-            throw new IllegalStateException("PO 号未识别: " + summarizeWarnings(result));
-        }
-        String poNo = poInfo.getPoNo().trim();
-        Long existing = heartPoMapper.selectCount(Wrappers.<HeartPoDO>lambdaQuery()
-                .eq(HeartPoDO::getPoNo, poNo));
-        if (existing != null && existing > 0) {
-            log.info("【{}】PO 已存在, 跳过该 PDF, mailId={}, poNo={}, file={}",
-                    LOG_BIZ, mail.getId(), poNo, fileName);
-            return 0;
-        }
-        transactionTemplate.executeWithoutResult(status -> {
-            HeartPoDO po = buildPo(mail, poInfo, result, url, poNo);
-            heartPoMapper.insert(po);
-            insertItems(po.getId(), poInfo.getItems());
-        });
-        log.info("【{}】PO 解析落库完成, 待规则校验, mailId={}, poNo={}, file={}",
-                LOG_BIZ, mail.getId(), poNo, fileName);
-        return 1;
+        return poInfos;
     }
 
     /**
      * 转换附件元信息数组
      *
-     * @param attachFiles JSONB 存储的附件元信息
-     * @return 附件元信息列表，无法识别时返回空列表
+     * @param attachFiles 邮件附件原文
+     * @return 附件元信息列表
      */
     private List<Map<String, Object>> convertAttachments(Object attachFiles) {
-        if (attachFiles == null) {
-            return List.of();
-        }
-        List<Map<String, Object>> attachments = objectMapper.convertValue(attachFiles, ATTACHMENTS_TYPE);
-        return attachments == null ? List.of() : attachments;
-    }
-
-    /**
-     * 组装 PO 主表记录
-     *
-     * @param mail          邮件数据
-     * @param poInfo        解析主体
-     * @param result        解析结果
-     * @param attachmentUrl 该 PDF 的可访问 URL
-     * @param poNo          PO 号
-     * @return PO 主表 DO
-     */
-    private HeartPoDO buildPo(HeartMailDO mail, HeartPoInfo poInfo, HeartPoParseResult result,
-                              String attachmentUrl, String poNo) {
-        List<HeartPoItemInfo> items = poInfo.getItems() == null ? List.of() : poInfo.getItems();
-        HeartPoDO po = new HeartPoDO();
-        po.setPoNo(poNo);
-        po.setCustomerCode(heartProperties.getCrm().getCustomerCode());
-        po.setCustomerName(poInfo.getCustomerName());
-        po.setTradeTerm(poInfo.getTradeTerms());
-        po.setPortOfLoading(poInfo.getPortOfLoading());
-        String destinationName = trimToNull(poInfo.getDestination());
-        String destinationCountry = trimToNull(poInfo.getDestinationCountry());
-        String portOfDischarge = trimToNull(poInfo.getPortOfDischarge());
-        // 兜底：AI 仍把「城市, 国家」写进港口或目的地时按逗号拆分，目的港保持为空
-        String combined = portOfDischarge != null ? portOfDischarge : destinationName;
-        if (combined != null && combined.contains(",")) {
-            String[] parts = combined.split(",", 2);
-            if (destinationName == null) {
-                destinationName = trimToNull(parts[0]);
+        switch (attachFiles) {
+            case null -> {
+                return List.of();
             }
-            if (destinationCountry == null) {
-                destinationCountry = trimToNull(parts[1]);
+            case List<?> list -> {
+                List<Map<String, Object>> result = new ArrayList<>();
+                for (Object item : list) {
+                    if (item instanceof Map<?, ?> map) {
+                        Map<String, Object> converted = new java.util.LinkedHashMap<>();
+                        map.forEach((key, value) -> converted.put(String.valueOf(key), value));
+                        result.add(converted);
+                    }
+                }
+                return result;
             }
-            portOfDischarge = null;
-        }
-        po.setPortOfDischarge(portOfDischarge);
-        po.setDestinationName(destinationName);
-        po.setDestinationCountry(destinationCountry);
-        po.setShippingLine(poInfo.getShippingLine());
-        po.setContainerType(poInfo.getContainerType());
-        po.setPackingType(poInfo.getPackingType());
-        po.setCurrency(poInfo.getCurrency());
-        po.setEtd(parseEtd(poInfo.getEtd()));
-        po.setTotalCartons(sum(items, item -> item.getCartons() == null
-                ? null : BigDecimal.valueOf(item.getCartons())));
-        po.setTotalLiters(scale(sum(items, HeartPoItemInfo::getQuantity), 0));
-        po.setTotalAmount(scale(poInfo.getTotalAmount() != null
-                ? poInfo.getTotalAmount() : sum(items, HeartPoItemInfo::getAmount), 2));
-        po.setMailId(mail.getId());
-        po.setAttachmentUrl(attachmentUrl);
-        po.setParseConfidence(result.getConfidence());
-        if (StringUtils.hasText(result.getRawJson())) {
-            po.setParsePayload(objectMapper.readTree(result.getRawJson()));
-        }
-        po.setProcessStatus(HeartPoProcessStatusConstants.PARSED);
-        po.setRemark(buildRemark(poInfo.getRemark(), result.getWarnings()));
-        po.setSubmitCount(0);
-        po.setRetryCount(0);
-        return po;
-    }
-
-    /**
-     * 写入 PO 明细行
-     *
-     * @param poId  PO 主键
-     * @param items 解析明细
-     */
-    private void insertItems(Long poId, List<HeartPoItemInfo> items) {
-        if (items == null || items.isEmpty()) {
-            return;
-        }
-        int index = 0;
-        for (HeartPoItemInfo item : items) {
-            index++;
-            HeartPoItemDO row = new HeartPoItemDO();
-            row.setPoId(poId);
-            row.setLineNo(item.getLineNo() != null ? item.getLineNo() : index);
-            applyItem(row, item);
-            heartPoItemMapper.insert(row);
-        }
-    }
-
-    /**
-     * 将解析明细写入 DO，供新增与覆盖共用
-     *
-     * @param row  明细 DO
-     * @param item 解析明细
-     */
-    private void applyItem(HeartPoItemDO row, HeartPoItemInfo item) {
-        row.setProductName(item.getProductName());
-        row.setSpec(item.getProductCode());
-        HeartProductSpecEnum specEnum = HeartProductSpecEnum.of(item.getProductName());
-        row.setPdCode(specEnum == null ? null : specEnum.getPdCode());
-        if (specEnum == null && StringUtils.hasText(item.getProductName())) {
-            log.info("【{}】产品规格未匹配到物料编码, poId={}, lineNo={}, spec={}",
-                    LOG_BIZ, row.getPoId(), row.getLineNo(), item.getProductName());
-        }
-        row.setCartonCount(item.getCartons() == null ? null : BigDecimal.valueOf(item.getCartons()));
-        row.setUnitsPerCarton(scale(item.getUnitsPerCarton(), 2));
-        row.setLiters(scale(item.getQuantity(), 0));
-        row.setUnitPrice(scale(item.getUnitPrice(), 2));
-        row.setAmount(scale(item.getAmount(), 2));
-        row.setVolume(item.getVolume());
-        row.setRemark(item.getRemark());
-        row.setDataSource(HeartPoParseConstants.DATA_SOURCE_AI);
-    }
-
-    /**
-     * 按指定小数位四舍五入，空值保持为空
-     *
-     * @param value 原值
-     * @param scale 小数位数
-     * @return 舍入后的值
-     */
-    private static BigDecimal scale(BigDecimal value, int scale) {
-        return value == null ? null : value.setScale(scale, RoundingMode.HALF_UP);
-    }
-
-    /**
-     * 按取值函数汇总明细数值，空值忽略，全部为空时返回 null
-     *
-     * @param items  明细列表
-     * @param getter 取值函数
-     * @return 汇总值
-     */
-    private BigDecimal sum(List<HeartPoItemInfo> items, Function<HeartPoItemInfo, BigDecimal> getter) {
-        BigDecimal total = null;
-        for (HeartPoItemInfo item : items) {
-            BigDecimal value = getter.apply(item);
-            if (value == null) {
-                continue;
+            case String text when StringUtils.hasText(text) -> {
+                try {
+                    return objectMapper.readValue(text, ATTACHMENTS_TYPE);
+                } catch (Exception e) {
+                    log.info("【{}】附件元信息解析失败, 按无附件处理, reason={}", LOG_BIZ, e.getMessage());
+                    return List.of();
+                }
             }
-            total = total == null ? value : total.add(value);
-        }
-        return total;
-    }
-
-    /**
-     * 按配置格式依次解析 ETD 原文日期
-     *
-     * @param etd ETD 原文
-     * @return 日期，全部格式解析失败时返回 null
-     */
-    private LocalDate parseEtd(String etd) {
-        if (!StringUtils.hasText(etd)) {
-            return null;
-        }
-        String value = etd.trim();
-        for (String pattern : HeartPoParseConstants.DATE_PATTERNS) {
-            try {
-                return LocalDate.parse(value, DateTimeFormatter.ofPattern(pattern));
-            } catch (DateTimeParseException ignored) {
-                // 依次尝试下一个格式
+            default -> {
             }
         }
-        log.info("【{}】ETD 日期无法识别, etd={}", LOG_BIZ, value);
-        return null;
-    }
-
-    /**
-     * 去除首尾空白，空串返回 null
-     *
-     * @param value 原文
-     * @return 去空白后的值
-     */
-    private static String trimToNull(String value) {
-        return StringUtils.hasText(value) ? value.trim() : null;
-    }
-
-    /**
-     * 组装主表备注：原文备注 + 解析告警摘要，超长截断
-     *
-     * @param remark   原文备注
-     * @param warnings 解析告警
-     * @return 备注内容
-     */
-    private String buildRemark(String remark, List<String> warnings) {
-        StringBuilder builder = new StringBuilder(StringUtils.hasText(remark) ? remark.trim() : "");
-        if (warnings != null && !warnings.isEmpty()) {
-            if (!builder.isEmpty()) {
-                builder.append(HeartPoParseConstants.WARNING_SEPARATOR);
-            }
-            builder.append(HeartPoParseConstants.REMARK_WARNING_PREFIX)
-                    .append(String.join(HeartPoParseConstants.WARNING_SEPARATOR, warnings));
-        }
-        return truncate(builder.toString(), HeartPoParseConstants.REMARK_MAX_LENGTH);
+        return List.of();
     }
 
     /**
