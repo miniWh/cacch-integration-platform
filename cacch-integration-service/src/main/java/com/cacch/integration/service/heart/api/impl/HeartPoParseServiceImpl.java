@@ -122,6 +122,33 @@ public class HeartPoParseServiceImpl implements IHeartPoParseService {
         return result;
     }
 
+    @Override
+    public List<HeartPoDO> listParsedPos(LocalDateTime createdAfter) {
+        if (createdAfter == null) {
+            log.info("【{}】查询已解析 PO 缺少起始时间, 返回空列表", LOG_BIZ);
+            return List.of();
+        }
+        List<HeartPoDO> pos = heartPoMapper.selectList(Wrappers.<HeartPoDO>lambdaQuery()
+                .eq(HeartPoDO::getProcessStatus, HeartPoProcessStatusConstants.PARSED)
+                .ge(HeartPoDO::getCreatedAt, createdAfter)
+                .orderByAsc(HeartPoDO::getCreatedAt));
+        log.info("【{}】已解析 PO 查询完成, createdAfter={}, PO 条数={}", LOG_BIZ, createdAfter, pos.size());
+        return pos;
+    }
+
+    @Override
+    public List<HeartPoItemDO> listItemsByPoIds(List<Long> poIds) {
+        if (poIds == null || poIds.isEmpty()) {
+            return List.of();
+        }
+        List<HeartPoItemDO> items = heartPoItemMapper.selectList(Wrappers.<HeartPoItemDO>lambdaQuery()
+                .in(HeartPoItemDO::getPoId, poIds)
+                .orderByAsc(HeartPoItemDO::getPoId)
+                .orderByAsc(HeartPoItemDO::getLineNo));
+        log.info("【{}】PO 明细查询完成, PO 数={}, 明细条数={}", LOG_BIZ, poIds.size(), items.size());
+        return items;
+    }
+
     /**
      * 解析单封邮件下的全部 PDF 附件
      *

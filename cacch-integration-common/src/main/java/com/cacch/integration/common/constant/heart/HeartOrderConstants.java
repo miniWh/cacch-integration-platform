@@ -64,4 +64,84 @@ public final class HeartOrderConstants {
      * 智能表格字段/记录单页查询条数
      */
     public static final int SMART_SHEET_PAGE_SIZE = 100;
+
+    /**
+     * 待建订单表格列名：PO
+     */
+    public static final String SHEET_COL_PO = "PO";
+
+    /**
+     * 待建订单表格列名：大小柜
+     */
+    public static final String SHEET_COL_CONTAINER = "大小柜";
+
+    /**
+     * 待建订单表格列名：备注
+     */
+    public static final String SHEET_COL_REMARK = "备注";
+
+    /**
+     * 待建订单表格列名：单价
+     */
+    public static final String SHEET_COL_UNIT_PRICE = "单价";
+
+    /**
+     * 待建订单表格列名：体积
+     */
+    public static final String SHEET_COL_VOLUME = "体积";
+
+    /**
+     * 待建订单表格列名：启运港
+     */
+    public static final String SHEET_COL_PORT_OF_LOADING = "启运港";
+
+    /**
+     * 待建订单表格列名：打托方式
+     */
+    public static final String SHEET_COL_PACKING_TYPE = "打托方式";
+
+    /**
+     * 待建订单表格列名：ETD
+     */
+    public static final String SHEET_COL_ETD = "ETD";
+
+    /**
+     * 待建订单表格列名：L
+     */
+    public static final String SHEET_COL_LITERS = "L";
+
+    /**
+     * 待建订单表格列名：总价
+     */
+    public static final String SHEET_COL_AMOUNT = "总价";
+
+    /**
+     * 待建订单表格列名：规格
+     */
+    public static final String SHEET_COL_SPEC = "规格";
+
+    /**
+     * 待建订单表格列名：船公司
+     */
+    public static final String SHEET_COL_SHIPPING_LINE = "船公司";
+
+    /**
+     * 待建订单表格列名：箱数
+     */
+    public static final String SHEET_COL_CARTONS = "箱数";
+
+    /**
+     * 待建订单表格列名：目的港
+     */
+    public static final String SHEET_COL_PORT_OF_DISCHARGE = "目的港";
+
+    /**
+     * 待建订单表格列名：CAC PO
+     */
+    public static final String SHEET_COL_CAC_PO = "CAC PO";
+
+    /**
+     * 待建订单表格列名：产品名称
+     */
+    public static final String SHEET_COL_PRODUCT_NAME = "产品名称";
 }

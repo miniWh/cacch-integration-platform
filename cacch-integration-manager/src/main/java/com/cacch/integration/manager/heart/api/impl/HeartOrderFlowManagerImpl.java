@@ -19,6 +19,7 @@ import com.cacch.integration.common.event.heart.HeartPoBlockedEvent;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.common.result.ResultCode;
 import com.cacch.integration.entity.heart.HeartPoDO;
+import com.cacch.integration.entity.heart.HeartPoItemDO;
 import com.cacch.integration.integration.wecom.client.dto.smartsheet.WeComFieldInfo;
 import com.cacch.integration.integration.wecom.client.dto.smartsheet.WeComGetFieldsResponse;
 import com.cacch.integration.integration.wecom.client.dto.smartsheet.WeComGetRecordsResponse;
@@ -46,12 +47,19 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * Heart 客户 PO 订单流程编排实现
@@ -128,9 +136,15 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
 
     @Override
     public HeartOrderBatchSubmitResult submitOrder(LocalDateTime startTime, LocalDateTime endTime) {
-        // TODO 新逻辑待启用：原流程编排整体注释保留备查，启用后替换以下读取与返回
-        readPendingOrderSheet();
-        log.info("【{}】submitOrder 待建订单表格读取完成, 返回空批次结果, startTime={}, endTime={}", HeartOrderLogConstants.LOG_BIZ, startTime, endTime);
+        PendingOrderSheet sheet = readPendingOrderSheet();
+        LocalDateTime roundBegin = LocalDateTime.now();
+        HeartFlowContext context = new HeartFlowContext(newRoundId(), startTime, endTime);
+        log.info("【{}】收到 ESB Heart 订单提交请求, roundId={}, startTime={}, endTime={}",
+                HeartOrderLogConstants.LOG_BIZ, context.getRoundId(), startTime, endTime);
+        // 数据来源：本轮拉取的邮件 → AI 解析落库 PO，再按明细展开待写入记录
+        pullMails(context);
+        parseMails(context, HeartPoParseConstants.PARSE_MAX_PER_ROUND);
+        logPendingOrderRecords(sheet, roundBegin);
         return buildBatchResult(List.of(), 0, 0, false);
         /*
         HeartFlowContext context = new HeartFlowContext(newRoundId(), startTime, endTime);
@@ -156,9 +170,10 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * <p>读取顺序：子表列表 → 按标题精确定位子表 → 字段列 → 记录总数；
      * 任一环节失败均发送企微告警并抛出业务异常，阻塞后续流程。</p>
      *
+     * @return 待建订单子表信息（docId、sheetId、字段列表）
      * @throws BizException 智能表格未配置或读取失败
      */
-    private void readPendingOrderSheet() {
+    private PendingOrderSheet readPendingOrderSheet() {
         String docId = heartProperties.getSmartSheet() == null ? null : heartProperties.getSmartSheet().getDocId();
         if (!StringUtils.hasText(docId)) {
             throw sheetReadFailure(null, "未配置 heart.smart-sheet.doc-id", null);
@@ -202,11 +217,154 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                     ? 0 : recordsResponse.getTotal();
             log.info("【{}】待建订单子表记录读取完成, sheetId={}, 记录总数={}",
                     HeartOrderLogConstants.LOG_BIZ, targetSheet.getSheetId(), total);
+            return new PendingOrderSheet(docId, targetSheet.getSheetId(), fields);
         } catch (BizException e) {
             throw sheetReadFailure(docId, e.getMessage(), e);
         } catch (Exception e) {
             throw sheetReadFailure(docId, "读取待建订单表格异常: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * 查询本轮新增 PO 并按明细展开，逐条打印待写入记录（本期仅日志，不写入表格）
+     *
+     * @param sheet      待建订单子表信息
+     * @param roundBegin 本轮开始时间，用于圈定本轮新增 PO
+     */
+    private void logPendingOrderRecords(PendingOrderSheet sheet, LocalDateTime roundBegin) {
+        List<HeartPoDO> pos = heartPoParseService.listParsedPos(roundBegin);
+        if (pos.isEmpty()) {
+            log.info("【{}】本轮无新增 PO, 无待写入记录, roundBegin={}", HeartOrderLogConstants.LOG_BIZ, roundBegin);
+            return;
+        }
+        Map<String, String> titleToFieldId = new HashMap<>();
+        for (WeComFieldInfo field : sheet.fields()) {
+            if (StringUtils.hasText(field.getFieldTitle())) {
+                titleToFieldId.putIfAbsent(field.getFieldTitle().trim(), field.getFieldId());
+            }
+        }
+        List<Long> poIds = pos.stream().map(HeartPoDO::getId).toList();
+        Map<Long, List<HeartPoItemDO>> itemsByPo = heartPoParseService.listItemsByPoIds(poIds).stream()
+                .collect(Collectors.groupingBy(HeartPoItemDO::getPoId));
+        int recordCount = 0;
+        for (HeartPoDO po : pos) {
+            List<HeartPoItemDO> items = itemsByPo.getOrDefault(po.getId(), List.of());
+            if (items.isEmpty()) {
+                log.info("【{}】PO 无明细行, 跳过待写入记录, poNo={}", HeartOrderLogConstants.LOG_BIZ, po.getPoNo());
+                continue;
+            }
+            for (HeartPoItemDO item : items) {
+                recordCount++;
+                logPendingRecord(titleToFieldId, po, item, recordCount);
+            }
+        }
+        log.info("【{}】待建订单待写入记录展开完成, 新增 PO {} 条, 记录 {} 条, sheetId={}",
+                HeartOrderLogConstants.LOG_BIZ, pos.size(), recordCount, sheet.sheetId());
+    }
+
+    /**
+     * 打印单条待写入记录及其字段明细
+     *
+     * @param titleToFieldId 字段名 → fieldId 映射
+     * @param po             PO 主表
+     * @param item           明细行
+     * @param recordNo       记录序号
+     */
+    private void logPendingRecord(Map<String, String> titleToFieldId, HeartPoDO po,
+                                  HeartPoItemDO item, int recordNo) {
+        Map<String, String> values = buildRecordValues(po, item);
+        log.info("【{}】待写入记录, 序号={}, poNo={}, lineNo={}, 字段数={}",
+                HeartOrderLogConstants.LOG_BIZ, recordNo, po.getPoNo(), item.getLineNo(), values.size());
+        for (Map.Entry<String, String> entry : values.entrySet()) {
+            String fieldId = titleToFieldId.get(entry.getKey());
+            if (!StringUtils.hasText(fieldId)) {
+                log.info("【{}】未找到映射列, 已跳过, title={}, poNo={}, lineNo={}",
+                        HeartOrderLogConstants.LOG_BIZ, entry.getKey(), po.getPoNo(), item.getLineNo());
+                continue;
+            }
+            log.info("【{}】待写入字段, title={}, value={}, fieldId={}",
+                    HeartOrderLogConstants.LOG_BIZ, entry.getKey(), entry.getValue(), fieldId);
+        }
+    }
+
+    /**
+     * 组装单条记录的「字段名 → 文本值」，空值不写入
+     *
+     * @param po   PO 主表
+     * @param item 明细行
+     * @return 按表格列顺序排列的字段值
+     */
+    private Map<String, String> buildRecordValues(HeartPoDO po, HeartPoItemDO item) {
+        Map<String, String> values = new LinkedHashMap<>();
+        putIfText(values, HeartOrderConstants.SHEET_COL_PO, po.getPoNo());
+        putIfText(values, HeartOrderConstants.SHEET_COL_CONTAINER, resolveContainerLabel(po));
+        putIfText(values, HeartOrderConstants.SHEET_COL_REMARK,
+                StringUtils.hasText(item.getRemark()) ? item.getRemark() : po.getRemark());
+        putIfText(values, HeartOrderConstants.SHEET_COL_UNIT_PRICE, formatDecimal(item.getUnitPrice(), 2));
+        putIfText(values, HeartOrderConstants.SHEET_COL_VOLUME, formatDecimal(item.getVolume(), 2));
+        putIfText(values, HeartOrderConstants.SHEET_COL_PORT_OF_LOADING, po.getPortOfLoading());
+        putIfText(values, HeartOrderConstants.SHEET_COL_PACKING_TYPE, po.getPackingType());
+        putIfText(values, HeartOrderConstants.SHEET_COL_ETD, po.getEtd() == null ? null : po.getEtd().toString());
+        putIfText(values, HeartOrderConstants.SHEET_COL_LITERS, formatDecimal(item.getLiters(), 0));
+        putIfText(values, HeartOrderConstants.SHEET_COL_AMOUNT, formatDecimal(item.getAmount(), 2));
+        putIfText(values, HeartOrderConstants.SHEET_COL_SPEC, item.getSpec());
+        putIfText(values, HeartOrderConstants.SHEET_COL_SHIPPING_LINE, po.getShippingLine());
+        putIfText(values, HeartOrderConstants.SHEET_COL_CARTONS, formatDecimal(item.getCartonCount(), 0));
+        putIfText(values, HeartOrderConstants.SHEET_COL_PORT_OF_DISCHARGE, po.getPortOfDischarge());
+        putIfText(values, HeartOrderConstants.SHEET_COL_CAC_PO, po.getCacPoNo());
+        putIfText(values, HeartOrderConstants.SHEET_COL_PRODUCT_NAME, item.getProductName());
+        return values;
+    }
+
+    /**
+     * 解析「大小柜」标签：20 系列为小柜，40 系列为大柜
+     *
+     * @param po PO 主表
+     * @return 小柜 / 大柜；无法识别时返回 {@code null}
+     */
+    private String resolveContainerLabel(HeartPoDO po) {
+        String containerType = po.getContainerType();
+        if (!StringUtils.hasText(containerType)) {
+            log.info("【{}】大小柜未识别, 跳过该列, poNo={}, containerType={}",
+                    HeartOrderLogConstants.LOG_BIZ, po.getPoNo(), containerType);
+            return null;
+        }
+        String upper = containerType.trim().toUpperCase(Locale.ROOT);
+        if (HeartPoRuleConstants.CONTAINER_SMALL_KEYWORDS.stream()
+                .anyMatch(keyword -> upper.contains(keyword.toUpperCase(Locale.ROOT)))) {
+            return HeartPoRuleConstants.CONTAINER_SMALL;
+        }
+        if (HeartPoRuleConstants.CONTAINER_LARGE_KEYWORDS.stream()
+                .anyMatch(keyword -> upper.contains(keyword.toUpperCase(Locale.ROOT)))) {
+            return HeartPoRuleConstants.CONTAINER_LARGE;
+        }
+        log.info("【{}】大小柜未识别, 跳过该列, poNo={}, containerType={}",
+                HeartOrderLogConstants.LOG_BIZ, po.getPoNo(), containerType);
+        return null;
+    }
+
+    /**
+     * 非空文本写入字段值集合
+     *
+     * @param values 字段值集合
+     * @param title  字段名
+     * @param value  字段值
+     */
+    private void putIfText(Map<String, String> values, String title, String value) {
+        if (StringUtils.hasText(value)) {
+            values.put(title, value);
+        }
+    }
+
+    /**
+     * 数值按指定小数位四舍五入后转为文本
+     *
+     * @param value 数值
+     * @param scale 小数位
+     * @return 文本值，入参为空时返回 {@code null}
+     */
+    private String formatDecimal(BigDecimal value, int scale) {
+        return value == null ? null : value.setScale(scale, RoundingMode.HALF_UP).toPlainString();
     }
 
     /**
@@ -716,5 +874,15 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             return null;
         }
         return text.length() > REMARK_MAX_LENGTH ? text.substring(0, REMARK_MAX_LENGTH) : text;
+    }
+
+    /**
+     * 待建订单子表信息
+     *
+     * @param docId   文档 docId
+     * @param sheetId 子表 ID
+     * @param fields  子表字段列表
+     */
+    private record PendingOrderSheet(String docId, String sheetId, List<WeComFieldInfo> fields) {
     }
 }
