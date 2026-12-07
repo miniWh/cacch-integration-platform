@@ -5,9 +5,12 @@ import com.cacch.integration.common.constant.heart.HeartAiConstants;
 import com.cacch.integration.common.constant.heart.HeartAiLogConstants;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.common.result.ResultCode;
+import com.cacch.integration.integration.heart.client.dto.HeartAiChatTestRequest;
+import com.cacch.integration.integration.heart.client.dto.HeartAiChatTestResponse;
 import com.cacch.integration.integration.heart.client.dto.HeartPoInfo;
 import com.cacch.integration.integration.heart.client.dto.HeartPoParseResult;
 import com.cacch.integration.integration.heart.support.HeartPdfPageRenderer;
+import com.cacch.integration.integration.support.ThirdPartyHttpLogSupport;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
@@ -22,6 +25,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
+import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
@@ -48,6 +52,11 @@ import java.util.Map;
 public class AiPoParseClient implements IHeartPoParser {
 
     private static final String LOG_BIZ = HeartAiLogConstants.LOG_BIZ;
+
+    /**
+     * 日志动作：模型连通性测试
+     */
+    private static final String ACTION_TEST_CHAT = "模型连通性测试";
 
     private static final ObjectMapper OBJECT_MAPPER = JsonMapper.builder().build();
 
@@ -147,6 +156,57 @@ public class AiPoParseClient implements IHeartPoParser {
     @Override
     public String getParserType() {
         return HeartAiConstants.PARSER_AI;
+    }
+
+    /**
+     * 模型连通性测试：向对话补全接口发送一条纯文本消息，原样返回网关状态码与响应报文
+     *
+     * <p>只调用一次不重试；模型 ID 与提示词为空时取配置值。
+     * 网关返回 4xx/5xx 时不抛异常，状态码与响应报文放入结果返回。</p>
+     *
+     * @param request 测试请求
+     * @return 连通性测试结果
+     * @throws BizException base-url 或 api-key 未配置
+     */
+    public HeartAiChatTestResponse testChat(HeartAiChatTestRequest request) {
+        HeartProperties.Ai ai = heartProperties.getAi();
+        if (!StringUtils.hasText(ai.getBaseUrl()) || !StringUtils.hasText(ai.getApiKey())) {
+            log.info("【{}】模型连通性测试终止, reason=base-url 或 api-key 未配置", LOG_BIZ);
+            throw new BizException(ResultCode.INTEGRATION_ERROR, "AI 配置缺失: base-url / api-key 不可为空");
+        }
+        HeartAiChatTestResponse result = new HeartAiChatTestResponse();
+        result.setBaseUrl(ai.getBaseUrl().trim());
+        result.setModel(request != null && StringUtils.hasText(request.getModel()) ? request.getModel().trim() : ai.getModel());
+        String prompt = request != null && StringUtils.hasText(request.getPrompt()) ? request.getPrompt() : HeartAiConstants.TEST_CHAT_PROMPT;
+        String url = StringUtils.trimTrailingCharacter(ai.getBaseUrl().trim(), '/') + HeartAiConstants.CHAT_COMPLETIONS_PATH;
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.setBearerAuth(ai.getApiKey());
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("model", result.getModel());
+        body.put("temperature", ai.getTemperature());
+        body.put("messages", List.of(Map.of("role", "user", "content", prompt)));
+        ThirdPartyHttpLogSupport.logRequest(LOG_BIZ, ACTION_TEST_CHAT, url, body);
+
+        long start = System.currentTimeMillis();
+        try {
+            ResponseEntity<String> response = restTemplate.postForEntity(url, new HttpEntity<>(body, headers), String.class);
+            result.setHttpStatus(response.getStatusCode().value());
+            result.setRawBody(response.getBody());
+            if (StringUtils.hasText(response.getBody())) {
+                result.setContent(OBJECT_MAPPER.readTree(response.getBody())
+                        .path("choices").path(0).path("message").path("content").asText(""));
+            }
+        } catch (HttpStatusCodeException e) {
+            result.setHttpStatus(e.getStatusCode().value());
+            result.setRawBody(e.getResponseBodyAsString());
+            result.setError(e.getMessage());
+        } catch (Exception e) {
+            result.setError(e.getMessage());
+        }
+        result.setDurationMs(System.currentTimeMillis() - start);
+        ThirdPartyHttpLogSupport.logResponse(LOG_BIZ, ACTION_TEST_CHAT, result);
+        return result;
     }
 
     /**

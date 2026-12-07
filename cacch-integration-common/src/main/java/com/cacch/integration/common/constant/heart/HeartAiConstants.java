@@ -91,4 +91,9 @@ public final class HeartAiConstants {
      * 默认单次最多渲染页数
      */
     public static final int DEFAULT_MAX_PAGES = 10;
+
+    /**
+     * 模型连通性测试默认提示词
+     */
+    public static final String TEST_CHAT_PROMPT = "请只回复 OK";
 }
