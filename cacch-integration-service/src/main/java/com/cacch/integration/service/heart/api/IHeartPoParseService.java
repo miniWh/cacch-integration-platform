@@ -41,4 +41,13 @@ public interface IHeartPoParseService {
      * @param mailId 邮件主键
      */
     void markMailParsed(Long mailId);
+
+    /**
+     * 标记邮件解析失败并累计重试次数，超过最大重试次数转人工复核，同时发布解析失败事件
+     *
+     * @param mail       邮件数据
+     * @param roundId    本轮标识，用于失败告警去重
+     * @param failReason 失败原因
+     */
+    void markMailParseFailed(HeartMailDO mail, String roundId, String failReason);
 }

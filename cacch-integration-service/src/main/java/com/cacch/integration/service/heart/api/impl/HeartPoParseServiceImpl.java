@@ -79,9 +79,7 @@ public class HeartPoParseServiceImpl implements IHeartPoParseService {
             log.info("【{}】单封邮件解析终止, mailId={}, subject={}, reason={}",
                     LOG_BIZ, mail.getId(), truncate(mail.getSubject(), 200), e.getMessage());
             log.error("【{}】单封邮件解析失败, 跳过该邮件, mailId={}", LOG_BIZ, mail.getId(), e);
-            markParseFailed(mail, e.getMessage());
-            applicationEventPublisher.publishEvent(new HeartMailParseFailedEvent(
-                    roundId, mail.getMailKey(), mail.getSubject(), e.getMessage()));
+            markMailParseFailed(mail, roundId, e.getMessage());
             return List.of();
         }
     }
@@ -90,6 +88,25 @@ public class HeartPoParseServiceImpl implements IHeartPoParseService {
     public void markMailParsed(Long mailId) {
         updateMailStatus(mailId, HeartMailProcessStatusConstants.PARSED, "");
         log.info("【{}】邮件已标记为已解析, mailId={}", LOG_BIZ, mailId);
+    }
+
+    @Override
+    public void markMailParseFailed(HeartMailDO mail, String roundId, String failReason) {
+        String reason = StringUtils.hasText(failReason) ? failReason : "未知原因";
+        int retryCount = (mail.getRetryCount() == null ? 0 : mail.getRetryCount()) + 1;
+        boolean exceeded = retryCount >= HeartMailConstants.MAX_RETRY;
+        String status = exceeded ? HeartMailProcessStatusConstants.MANUAL_REVIEW : HeartMailProcessStatusConstants.PARSE_FAILED;
+        heartMailMapper.update(null, Wrappers.<HeartMailDO>lambdaUpdate()
+                .eq(HeartMailDO::getId, mail.getId())
+                .set(HeartMailDO::getProcessStatus, status)
+                .set(HeartMailDO::getRetryCount, retryCount)
+                .set(HeartMailDO::getFailReason,
+                        truncate(reason, HeartPoParseConstants.REMARK_MAX_LENGTH))
+                .set(HeartMailDO::getUpdatedAt, LocalDateTime.now()));
+        if (exceeded) {
+            log.info("【{}】邮件解析重试超限, 转人工复核, mailId={}, retryCount={}", LOG_BIZ, mail.getId(), retryCount);
+        }
+        applicationEventPublisher.publishEvent(new HeartMailParseFailedEvent(roundId, mail.getMailKey(), mail.getSubject(), reason));
     }
 
     /**
@@ -206,31 +223,6 @@ public class HeartPoParseServiceImpl implements IHeartPoParseService {
                 .set(HeartMailDO::getFailReason,
                         truncate(failReason, HeartPoParseConstants.REMARK_MAX_LENGTH))
                 .set(HeartMailDO::getUpdatedAt, LocalDateTime.now()));
-    }
-
-    /**
-     * 标记邮件解析失败并累计重试次数，超过最大重试次数转人工复核
-     *
-     * @param mail         邮件数据
-     * @param errorMessage 异常信息
-     */
-    private void markParseFailed(HeartMailDO mail, String errorMessage) {
-        String reason = StringUtils.hasText(errorMessage) ? errorMessage : "未知异常";
-        int retryCount = (mail.getRetryCount() == null ? 0 : mail.getRetryCount()) + 1;
-        boolean exceeded = retryCount >= HeartMailConstants.MAX_RETRY;
-        String status = exceeded ? HeartMailProcessStatusConstants.MANUAL_REVIEW
-                : HeartMailProcessStatusConstants.PARSE_FAILED;
-        heartMailMapper.update(null, Wrappers.<HeartMailDO>lambdaUpdate()
-                .eq(HeartMailDO::getId, mail.getId())
-                .set(HeartMailDO::getProcessStatus, status)
-                .set(HeartMailDO::getRetryCount, retryCount)
-                .set(HeartMailDO::getFailReason,
-                        truncate(reason, HeartPoParseConstants.REMARK_MAX_LENGTH))
-                .set(HeartMailDO::getUpdatedAt, LocalDateTime.now()));
-        if (exceeded) {
-            log.info("【{}】邮件解析重试超限, 转人工复核, mailId={}, retryCount={}",
-                    LOG_BIZ, mail.getId(), retryCount);
-        }
     }
 
     /**

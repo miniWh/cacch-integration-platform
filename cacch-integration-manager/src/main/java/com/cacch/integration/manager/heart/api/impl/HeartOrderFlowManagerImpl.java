@@ -238,9 +238,10 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     /**
      * AI 解析待处理邮件并按明细展开写入「待建订单」子表
      *
-     * <p>数据来源为已入库邮件，解析结果不落库；每封邮件写入成功后标记为已解析。
+     * <p>数据来源为已入库邮件，解析结果不落库；仅写入成功的邮件标记为已解析。
      * 每条明细一行、主表字段每行重复；按字段名解析 fieldId，未匹配列与空值跳过；
-     * 写入失败抛出业务异常，由 {@code submitOrder} 统一告警并阻断流程。</p>
+     * 无有效待写入记录按解析失败处理（累计重试次数，超限转人工复核）；
+     * 写入失败仅记日志并保持邮件原状态，下轮重试，不阻断同轮其余邮件。</p>
      *
      * @param sheet   待建订单子表信息
      * @param mails   待解析邮件列表
@@ -260,9 +261,11 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             }
             List<WeComRecordWriteItem> records = buildWriteRecords(titleToFieldId, poInfos);
             if (records.isEmpty()) {
-                log.info("【{}】邮件无有效待写入记录, 直接标记已解析, mailId={}",
-                        HeartOrderLogConstants.LOG_BIZ, mail.getId());
-                heartPoParseService.markMailParsed(mail.getId());
+                int itemCount = poInfos.stream().mapToInt(po -> po.getItems() == null ? 0 : po.getItems().size()).sum();
+                log.info("【{}】邮件无有效待写入记录, 标记解析失败, mailId={}, PO {} 条, 明细 {} 条",
+                        HeartOrderLogConstants.LOG_BIZ, mail.getId(), poInfos.size(), itemCount);
+                heartPoParseService.markMailParseFailed(mail, context.getRoundId(),
+                        "解析结果无有效待写入记录, PO " + poInfos.size() + " 条, 明细 " + itemCount + " 条");
                 continue;
             }
             int responseCount;
