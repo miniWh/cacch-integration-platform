@@ -122,13 +122,19 @@ public class HeartPoParseServiceImpl implements IHeartPoParseService {
             String url = path == null ? null : String.valueOf(path);
             byte[] pdfBytes = fileServerUploadClient.readFile(url);
             HeartPoParseResult result = heartPoParseAdapter.parse(pdfBytes, fileName);
-            HeartPoInfo poInfo = result.getPoInfo();
-            if (!result.isParseSuccess() || poInfo == null || !StringUtils.hasText(poInfo.getPoNo())) {
-                throw new IllegalStateException("PO 号未识别: " + summarizeWarnings(result));
+            HeartPoInfo poInfo = result == null ? null : result.getPoInfo();
+            if (poInfo == null) {
+                throw new IllegalStateException("AI 解析结果为空, 无法提取 PO 信息");
+            }
+            if (!result.isParseSuccess()) {
+                log.info("【{}】AI 解析未完全成功, 按已解析内容写入, mailId={}, file={}, warnings={}",
+                        LOG_BIZ, mail.getId(), fileName, summarizeWarnings(result));
+            }
+            if (!StringUtils.hasText(poInfo.getPoNo())) {
+                log.info("【{}】PO 号未识别, 按已解析内容写入, mailId={}, file={}", LOG_BIZ, mail.getId(), fileName);
             }
             poInfos.add(poInfo);
-            log.info("【{}】PO 解析完成, 待写入表格, mailId={}, poNo={}, file={}",
-                    LOG_BIZ, mail.getId(), poInfo.getPoNo().trim(), fileName);
+            log.info("【{}】PO 解析完成, 待写入表格, mailId={}, poNo={}, file={}", LOG_BIZ, mail.getId(), poInfo.getPoNo(), fileName);
         }
         return poInfos;
     }

@@ -265,14 +265,19 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 heartPoParseService.markMailParsed(mail.getId());
                 continue;
             }
-            WeComAddRecordsResponse response = weComSmartSheetManager.addRecords(
-                    sheet.docId(), sheet.sheetId(), records);
-            int responseCount = response == null || response.getRecords() == null
-                    ? 0 : response.getRecords().size();
+            int responseCount;
+            try {
+                WeComAddRecordsResponse response = weComSmartSheetManager.addRecords(sheet.docId(), sheet.sheetId(), records);
+                responseCount = response == null || response.getRecords() == null ? 0 : response.getRecords().size();
+            } catch (Exception e) {
+                log.error("【{}】待建订单写入失败, 跳过该邮件, mailId={}, 待写入={} 条",
+                        HeartOrderLogConstants.LOG_BIZ, mail.getId(), records.size(), e);
+                continue;
+            }
             if (responseCount != records.size()) {
-                throw new BizException(ResultCode.INTEGRATION_ERROR,
-                        "待建订单写入记录数不一致, mailId=" + mail.getId()
-                                + ", 待写入=" + records.size() + ", 实际=" + responseCount);
+                log.error("【{}】待建订单写入记录数不一致, 跳过该邮件, mailId={}, 待写入={}, 实际={}",
+                        HeartOrderLogConstants.LOG_BIZ, mail.getId(), records.size(), responseCount);
+                continue;
             }
             heartPoParseService.markMailParsed(mail.getId());
             processedMails++;
