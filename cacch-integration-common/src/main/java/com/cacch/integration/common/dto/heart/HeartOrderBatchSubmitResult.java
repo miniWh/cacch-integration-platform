@@ -7,11 +7,11 @@ import java.util.List;
  *
  * @param status       整体状态，取值见 {@code HeartOrderConstants.SUBMIT_STATUS_*}
  * @param message      整体说明
- * @param total        本轮处理条数
- * @param successCount 成功条数
- * @param failedCount  失败条数
- * @param hasMore      是否仍有待处理 PO（达到单轮上限时为 {@code true}）
- * @param items        单条处理明细
+ * @param total        本轮待处理邮件数
+ * @param successCount 写入成功的邮件数
+ * @param failedCount  失败邮件数（待处理数减成功数）
+ * @param hasMore      待处理邮件是否达到单轮上限
+ * @param items        单条处理明细（当前流程无明细，固定为空列表）
  * @author hongfu_zhou@cacch.com
  */
 public record HeartOrderBatchSubmitResult(String status, String message, int total,

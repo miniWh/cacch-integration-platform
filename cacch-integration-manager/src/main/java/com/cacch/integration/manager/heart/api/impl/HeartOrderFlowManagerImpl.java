@@ -8,7 +8,6 @@ import com.cacch.integration.common.constant.heart.HeartPoRuleConstants;
 import com.cacch.integration.common.constant.heart.HeartPortConstants;
 import com.cacch.integration.common.dto.heart.HeartMailPullResult;
 import com.cacch.integration.common.dto.heart.HeartOrderBatchSubmitResult;
-import com.cacch.integration.common.dto.heart.HeartOrderItemSubmitResult;
 import com.cacch.integration.common.dto.heart.HeartPoParseRoundResult;
 import com.cacch.integration.common.dto.wecom.WebhookAlertCommand;
 import com.cacch.integration.common.enums.heart.HeartProductFixedDataEnum;
@@ -111,15 +110,14 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                     HeartPoParseConstants.PARSE_MAX_PER_ROUND);
             if (mails.isEmpty()) {
                 log.info("【{}】无待解析邮件, 本轮跳过, roundId={}", HeartOrderLogConstants.LOG_BIZ, context.getRoundId());
-                return buildBatchResult(List.of(), 0, 0, false);
+                return buildBatchResult(new RoundWriteStats(0, 0, 0));
             }
             // 3. 读取「待建订单」子表
             stage = WebhookAlertEnum.HEART_PO_SHEET_READ_FAILED;
             sheet = readPendingOrderSheet();
             // 4. AI 解析（不落库）→ 按明细展开写入在线表格 → 标记邮件已解析
             stage = WebhookAlertEnum.HEART_PO_FLOW_TASK;
-            parseAndWritePendingOrderRecords(sheet, mails, context);
-            return buildBatchResult(List.of(), 0, 0, false);
+            return buildBatchResult(parseAndWritePendingOrderRecords(sheet, mails, context));
         } catch (Exception e) {
             alertSubmitFailure(stage, sheet, context, e);
             if (e instanceof BizException bizException) {
@@ -203,10 +201,10 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * @param sheet   待建订单子表信息
      * @param mails   待解析邮件列表
      * @param context 本轮流程上下文
-     * @return 实际写入记录数
+     * @return 本轮写入统计（待处理邮件数、写入成功邮件数、实际写入记录数）
      */
-    private int parseAndWritePendingOrderRecords(PendingOrderSheet sheet, List<HeartMailDO> mails,
-                                                 HeartFlowContext context) {
+    private RoundWriteStats parseAndWritePendingOrderRecords(PendingOrderSheet sheet, List<HeartMailDO> mails,
+                                                             HeartFlowContext context) {
         Set<String> fieldTitles = buildFieldTitles(sheet.fields());
         String createdAt = LocalDateTime.now().format(CREATED_AT_FORMATTER);
         int processedMails = 0;
@@ -251,7 +249,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         log.info("【{}】待建订单写入完成, 待处理邮件 {} 封, 成功 {} 封, 待写入记录 {} 条, 实际写入 {} 条, sheetId={}",
                 HeartOrderLogConstants.LOG_BIZ, mails.size(), processedMails,
                 totalRecords, written, sheet.sheetId());
-        return written;
+        return new RoundWriteStats(mails.size(), processedMails, written);
     }
 
     /**
@@ -399,10 +397,8 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             putIfText(values, HeartOrderConstants.SHEET_COL_SPEC, item.getProductCode());
         }
         putIfText(values, HeartOrderConstants.SHEET_COL_SHIPPING_LINE, po.getShippingLine());
-        putIfText(values, HeartOrderConstants.SHEET_COL_CARTONS,
-                item.getCartons() == null ? null : String.valueOf(item.getCartons()));
-        putIfText(values, HeartOrderConstants.SHEET_COL_PORT_OF_DISCHARGE,
-                StringUtils.hasText(dischargePortName) ? dischargePortName : po.getPortOfDischarge());
+        putIfText(values, HeartOrderConstants.SHEET_COL_CARTONS, item.getCartons() == null ? null : String.valueOf(item.getCartons()));
+        putIfText(values, HeartOrderConstants.SHEET_COL_PORT_OF_DISCHARGE, StringUtils.hasText(dischargePortName) ? dischargePortName : po.getPortOfDischarge());
         putIfText(values, HeartOrderConstants.SHEET_COL_PRODUCT_NAME, item.getProductName());
         putIfText(values, HeartOrderConstants.SHEET_COL_CREATED_TIME, createdAt);
         values.put(HeartOrderConstants.SHEET_COL_ORDER_STATUS, HeartOrderConstants.ORDER_STATUS_PENDING_CONFIRM);
@@ -437,18 +433,15 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             for (String keyword : keywords) {
                 String portName = heartPortService.resolvePortName(keyword, HeartPortConstants.PORT_TYPE_DISCHARGE);
                 if (StringUtils.hasText(portName)) {
-                    log.info("【{}】目的港对象查询命中, poNo={}, keyword={}, portName={}",
-                            HeartOrderLogConstants.LOG_BIZ, po.getPoNo(), keyword, portName);
+                    log.info("【{}】目的港对象查询命中, poNo={}, keyword={}, portName={}", HeartOrderLogConstants.LOG_BIZ, po.getPoNo(), keyword, portName);
                     return portName;
                 }
             }
         } catch (BizException e) {
-            log.error("【{}】目的港对象查询异常, 沿用解析原文, poNo={}, keywords={}",
-                    HeartOrderLogConstants.LOG_BIZ, po.getPoNo(), keywords, e);
+            log.error("【{}】目的港对象查询异常, 沿用解析原文, poNo={}, keywords={}", HeartOrderLogConstants.LOG_BIZ, po.getPoNo(), keywords, e);
             return null;
         }
-        log.info("【{}】目的港对象未匹配, 沿用解析原文, poNo={}, keywords={}",
-                HeartOrderLogConstants.LOG_BIZ, po.getPoNo(), keywords);
+        log.info("【{}】目的港对象未匹配, 沿用解析原文, poNo={}, keywords={}", HeartOrderLogConstants.LOG_BIZ, po.getPoNo(), keywords);
         return null;
     }
 
@@ -503,8 +496,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     private String resolveContainerLabel(HeartPoInfo po) {
         String containerType = po.getContainerType();
         if (!StringUtils.hasText(containerType)) {
-            log.info("【{}】大小柜未识别, 跳过该列, poNo={}, containerType={}",
-                    HeartOrderLogConstants.LOG_BIZ, po.getPoNo(), containerType);
+            log.info("【{}】大小柜未识别, 跳过该列, poNo={}, containerType={}", HeartOrderLogConstants.LOG_BIZ, po.getPoNo(), containerType);
             return null;
         }
         String upper = containerType.trim().toUpperCase(Locale.ROOT);
@@ -516,8 +508,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 .anyMatch(keyword -> upper.contains(keyword.toUpperCase(Locale.ROOT)))) {
             return HeartPoRuleConstants.CONTAINER_LARGE;
         }
-        log.info("【{}】大小柜未识别, 跳过该列, poNo={}, containerType={}",
-                HeartOrderLogConstants.LOG_BIZ, po.getPoNo(), containerType);
+        log.info("【{}】大小柜未识别, 跳过该列, poNo={}, containerType={}", HeartOrderLogConstants.LOG_BIZ, po.getPoNo(), containerType);
         return null;
     }
 
@@ -554,8 +545,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * @return 待抛出的业务异常
      */
     private BizException sheetReadFailure(String docId, String reason, Throwable cause) {
-        log.error("【{}】读取待建订单表格失败, docId={}, reason={}",
-                HeartOrderLogConstants.LOG_BIZ, docId, reason, cause);
+        log.error("【{}】读取待建订单表格失败, docId={}, reason={}", HeartOrderLogConstants.LOG_BIZ, docId, reason, cause);
         return new BizException(ResultCode.INTEGRATION_ERROR, reason, cause);
     }
 
@@ -575,8 +565,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         String docId = sheet == null ? null : sheet.docId();
         String roundId = context == null ? null : context.getRoundId();
         String reason = cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
-        log.error("【{}】Heart 订单提交流程异常终止, roundId={}, docId={}, reason={}",
-                HeartOrderLogConstants.LOG_BIZ, roundId, docId, reason, cause);
+        log.error("【{}】Heart 订单提交流程异常终止, roundId={}, docId={}, reason={}", HeartOrderLogConstants.LOG_BIZ, roundId, docId, reason, cause);
         WebhookAlertEnum type = alertType == null ? WebhookAlertEnum.HEART_PO_FLOW_TASK : alertType;
         String dedupId = StringUtils.hasText(docId) ? docId : "unset";
         try {
@@ -586,8 +575,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                     .dedupId(dedupId)
                     .build());
         } catch (Exception e) {
-            log.error("【{}】Heart 订单提交流程异常告警发送失败, dedupId={}",
-                    HeartOrderLogConstants.LOG_BIZ, dedupId, e);
+            log.error("【{}】Heart 订单提交流程异常告警发送失败, dedupId={}", HeartOrderLogConstants.LOG_BIZ, dedupId, e);
         }
     }
 
@@ -619,29 +607,25 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     public HeartMailPullResult triggerMailPull(LocalDateTime startTime, LocalDateTime endTime) {
         HeartFlowContext context = new HeartFlowContext(newRoundId(), startTime, endTime);
         log.info("【{}】收到 Heart 邮件拉取请求, roundId={}", HeartOrderLogConstants.LOG_BIZ, context.getRoundId());
-        heartFlowExecutor.execute(context, List.of(
-                new HeartFlowStage(STAGE_PULL, WebhookAlertEnum.HEART_MAIL_PULL_TASK, this::pullMails)));
+        heartFlowExecutor.execute(context, List.of(new HeartFlowStage(STAGE_PULL, WebhookAlertEnum.HEART_MAIL_PULL_TASK, this::pullMails)));
         return context.getPullResult() == null ? new HeartMailPullResult() : context.getPullResult();
     }
 
     @Override
     public HeartPoParseRoundResult triggerMailParse(Integer maxPerRound) {
-        int limit = maxPerRound == null || maxPerRound <= 0
-                ? HeartPoParseConstants.PARSE_MAX_PER_ROUND : maxPerRound;
+        int limit = maxPerRound == null || maxPerRound <= 0 ? HeartPoParseConstants.PARSE_MAX_PER_ROUND : maxPerRound;
         HeartFlowContext context = new HeartFlowContext(newRoundId(), null, null);
         PendingOrderSheet sheet = null;
-        log.info("【{}】收到 Heart 邮件解析请求, roundId={}, maxPerRound={}",
-                HeartOrderLogConstants.LOG_BIZ, context.getRoundId(), limit);
+        log.info("【{}】收到 Heart 邮件解析请求, roundId={}, maxPerRound={}", HeartOrderLogConstants.LOG_BIZ, context.getRoundId(), limit);
         try {
             List<HeartMailDO> mails = heartPoParseService.listPendingParseMails(limit);
             if (mails.isEmpty()) {
-                log.info("【{}】无待解析邮件, 本轮跳过, roundId={}",
-                        HeartOrderLogConstants.LOG_BIZ, context.getRoundId());
+                log.info("【{}】无待解析邮件, 本轮跳过, roundId={}", HeartOrderLogConstants.LOG_BIZ, context.getRoundId());
                 return new HeartPoParseRoundResult(0, 0);
             }
             sheet = readPendingOrderSheet();
-            int written = parseAndWritePendingOrderRecords(sheet, mails, context);
-            return new HeartPoParseRoundResult(mails.size(), written);
+            RoundWriteStats stats = parseAndWritePendingOrderRecords(sheet, mails, context);
+            return new HeartPoParseRoundResult(mails.size(), stats.recordCount());
         } catch (Exception e) {
             alertSubmitFailure(WebhookAlertEnum.HEART_PO_FLOW_TASK, sheet, context, e);
             if (e instanceof BizException bizException) {
@@ -679,34 +663,45 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     }
 
     /**
-     * 汇总本轮批量结果
+     * 汇总本轮待建订单写入结果
      *
-     * @param items        单条明细
-     * @param successCount 成功条数
-     * @param failedCount  失败条数
-     * @param hasMore      是否仍有待处理 PO
-     * @return 批量结果
+     * <p>计数口径为邮件：写入失败的邮件保持原状态待下轮重试，计入失败数；
+     * 待处理邮件数达到单轮上限时 {@code hasMore} 为 {@code true}。</p>
+     *
+     * @param stats 本轮写入统计
+     * @return 批量结果，单条明细列表为空
      */
-    private HeartOrderBatchSubmitResult buildBatchResult(List<HeartOrderItemSubmitResult> items,
-                                                         int successCount, int failedCount, boolean hasMore) {
-        if (items.isEmpty()) {
-            log.info("【{}】无待处理 PO, 跳过", HeartOrderLogConstants.LOG_BIZ);
+    private HeartOrderBatchSubmitResult buildBatchResult(RoundWriteStats stats) {
+        int mailCount = stats.mailCount();
+        int successMails = stats.successMails();
+        int failedMails = mailCount - successMails;
+        if (mailCount == 0) {
+            log.info("【{}】无待处理邮件, 跳过", HeartOrderLogConstants.LOG_BIZ);
             return new HeartOrderBatchSubmitResult(HeartOrderConstants.SUBMIT_STATUS_NO_DATA,
-                    "无待处理 PO", 0, 0, 0, false, List.of());
+                    "无待处理邮件", 0, 0, 0, false, List.of());
         }
         String status;
-        if (failedCount == 0) {
+        if (failedMails == 0) {
             status = HeartOrderConstants.SUBMIT_STATUS_SUCCESS;
-        } else if (successCount == 0) {
+        } else if (successMails == 0) {
             status = HeartOrderConstants.SUBMIT_STATUS_FAILED;
         } else {
             status = HeartOrderConstants.SUBMIT_STATUS_PARTIAL;
         }
-        String message = String.format("本轮处理%d条，成功%d条，失败%d条",
-                items.size(), successCount, failedCount);
-        log.info("【{}】{}, hasMore={}", HeartOrderLogConstants.LOG_BIZ, message, hasMore);
-        return new HeartOrderBatchSubmitResult(status, message, items.size(),
-                successCount, failedCount, hasMore, items);
+        String message = String.format("本轮处理邮件%d封，写入成功%d封，失败%d封，写入记录%d条", mailCount, successMails, failedMails, stats.recordCount());
+        log.info("【{}】{}, status={}", HeartOrderLogConstants.LOG_BIZ, message, status);
+        return new HeartOrderBatchSubmitResult(status, message, mailCount,
+                successMails, failedMails, mailCount >= HeartPoParseConstants.PARSE_MAX_PER_ROUND, List.of());
+    }
+
+    /**
+     * 本轮待建订单写入统计
+     *
+     * @param mailCount    本轮待处理邮件数
+     * @param successMails 写入成功的邮件数
+     * @param recordCount  实际写入记录数
+     */
+    private record RoundWriteStats(int mailCount, int successMails, int recordCount) {
     }
 
     /**
