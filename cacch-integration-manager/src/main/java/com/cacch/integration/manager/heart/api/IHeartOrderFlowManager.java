@@ -3,6 +3,7 @@ package com.cacch.integration.manager.heart.api;
 import com.cacch.integration.common.dto.heart.HeartMailPullResult;
 import com.cacch.integration.common.dto.heart.HeartOrderBatchSubmitResult;
 import com.cacch.integration.common.dto.heart.HeartPoParseRoundResult;
+import com.cacch.integration.common.dto.heart.HeartSheetLayout;
 import com.cacch.integration.common.exception.BizException;
 
 import java.time.LocalDateTime;
@@ -43,4 +44,12 @@ public interface IHeartOrderFlowManager {
      * @return 邮件解析落库结果
      */
     HeartPoParseRoundResult triggerMailParse(Integer maxPerRound);
+
+    /**
+     * 查看「待建订单」在线表格布局（联调用，只读不写表）
+     *
+     * @return 子表行列数、表头列名与最后非空行
+     * @throws BizException 在线表格未配置、子表不存在或读取失败
+     */
+    HeartSheetLayout viewPendingOrderSheetLayout();
 }

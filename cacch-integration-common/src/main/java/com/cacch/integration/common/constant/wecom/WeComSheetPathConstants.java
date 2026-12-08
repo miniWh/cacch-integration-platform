@@ -22,4 +22,9 @@ public final class WeComSheetPathConstants {
      * 在线表格 — 获取区域数据 API 地址
      */
     public static final String SHEET_RANGE_DATA_URL = "https://qyapi.weixin.qq.com/cgi-bin/wedoc/spreadsheet/get_sheet_range_data?access_token=%s";
+
+    /**
+     * 在线表格 — 修改表格内容 API 地址
+     */
+    public static final String SHEET_BATCH_UPDATE_URL = "https://qyapi.weixin.qq.com/cgi-bin/wedoc/spreadsheet/batch_update?access_token=%s";
 }

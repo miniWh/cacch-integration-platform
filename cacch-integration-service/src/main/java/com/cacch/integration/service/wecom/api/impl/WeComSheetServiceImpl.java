@@ -1,9 +1,11 @@
 package com.cacch.integration.service.wecom.api.impl;
 
+import com.cacch.integration.common.constant.wecom.WeComSheetConstants;
 import com.cacch.integration.common.event.wecom.WeComSheetQueryFailedEvent;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.common.result.ResultCode;
 import com.cacch.integration.integration.wecom.client.WeComSheetClient;
+import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetBatchUpdateRequest;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetPropertiesRequest;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetPropertiesResponse;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetRangeDataRequest;
@@ -14,6 +16,9 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 企业微信在线表格服务实现
@@ -58,6 +63,68 @@ public class WeComSheetServiceImpl implements IWeComSheetService {
         } catch (BizException e) {
             throw handleFailure(docId, action, e);
         }
+    }
+
+    @Override
+    public void updateRange(String accessToken, String docId, String sheetId,
+                            int startRow, int startColumn, List<List<String>> rows) {
+        String action = "修改表格内容";
+        WeComSheetBatchUpdateRequest request = buildUpdateRequest(docId, sheetId, startRow, startColumn, rows, action);
+        try {
+            assertWeComSuccess(weComSheetClient.batchUpdate(accessToken, request), action);
+        } catch (BizException e) {
+            throw handleFailure(docId, action, e);
+        }
+    }
+
+    /**
+     * 组装修改请求并校验单次写入上限（行 <= 1000、列 <= 200、单元格 <= 10000）
+     */
+    private WeComSheetBatchUpdateRequest buildUpdateRequest(String docId, String sheetId, int startRow, int startColumn,
+                                                            List<List<String>> rows, String action) {
+        if (rows == null || rows.isEmpty()) {
+            throw new BizException(ResultCode.PARAM_INVALID, "企业微信在线表格" + action + "无待写入行");
+        }
+        int maxColumns = 0;
+        long cells = 0;
+        for (List<String> row : rows) {
+            if (row == null) {
+                continue;
+            }
+            maxColumns = Math.max(maxColumns, row.size());
+            cells += row.size();
+        }
+        if (rows.size() > WeComSheetConstants.UPDATE_MAX_ROWS || maxColumns > WeComSheetConstants.UPDATE_MAX_COLUMNS
+                || cells > WeComSheetConstants.UPDATE_MAX_CELLS) {
+            throw new BizException(ResultCode.PARAM_INVALID,
+                    String.format("企业微信在线表格%s超过单次上限, rows=%d, columns=%d, cells=%d", action, rows.size(), maxColumns, cells));
+        }
+        List<WeComSheetBatchUpdateRequest.RowData> rowData = new ArrayList<>(rows.size());
+        for (List<String> row : rows) {
+            List<WeComSheetBatchUpdateRequest.CellData> cellList = new ArrayList<>(row == null ? 0 : row.size());
+            if (row != null) {
+                for (String text : row) {
+                    cellList.add(WeComSheetBatchUpdateRequest.CellData.builder()
+                            .cellValue(WeComSheetBatchUpdateRequest.CellValue.builder().text(text).build())
+                            .build());
+                }
+            }
+            rowData.add(WeComSheetBatchUpdateRequest.RowData.builder().values(cellList).build());
+        }
+        WeComSheetBatchUpdateRequest.GridData gridData = WeComSheetBatchUpdateRequest.GridData.builder()
+                .startRow(startRow)
+                .startColumn(startColumn)
+                .rows(rowData)
+                .build();
+        return WeComSheetBatchUpdateRequest.builder()
+                .docid(docId)
+                .requests(List.of(WeComSheetBatchUpdateRequest.UpdateRequest.builder()
+                        .updateRangeRequest(WeComSheetBatchUpdateRequest.UpdateRangeRequest.builder()
+                                .sheetId(sheetId)
+                                .gridData(gridData)
+                                .build())
+                        .build()))
+                .build();
     }
 
     /**

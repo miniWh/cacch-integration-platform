@@ -4,6 +4,8 @@ import com.cacch.integration.common.constant.wecom.WeComSheetPathConstants;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.common.result.ResultCode;
 import com.cacch.integration.integration.support.RestTemplateHttpClient;
+import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetBatchUpdateRequest;
+import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetBatchUpdateResponse;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetPropertiesRequest;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetPropertiesResponse;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetRangeDataRequest;
@@ -52,6 +54,18 @@ public class WeComSheetClient extends AbstractWeComClient {
     public WeComSheetRangeDataResponse getSheetRangeData(String accessToken, WeComSheetRangeDataRequest request) {
         String url = String.format(WeComSheetPathConstants.SHEET_RANGE_DATA_URL, accessToken);
         return post(url, request, WeComSheetRangeDataResponse.class, "查询区域数据");
+    }
+
+    /**
+     * 修改在线表格内容（按区域批量写入单元格）
+     *
+     * @param accessToken 企微 access_token，不可为空
+     * @param request     请求参数
+     * @return 修改结果响应
+     */
+    public WeComSheetBatchUpdateResponse batchUpdate(String accessToken, WeComSheetBatchUpdateRequest request) {
+        String url = String.format(WeComSheetPathConstants.SHEET_BATCH_UPDATE_URL, accessToken);
+        return post(url, request, WeComSheetBatchUpdateResponse.class, "修改表格内容");
     }
 
     private <T> T post(String url, Object request, Class<T> responseType, String action) {

@@ -53,14 +53,9 @@ public final class HeartOrderConstants {
     public static final int CREATE_CLAIM_TIMEOUT_MINUTES = 10;
 
     /**
-     * 智能表格子表标题：待建订单
+     * 在线表格子表标题：待建订单
      */
     public static final String SMART_SHEET_TITLE_PENDING_ORDER = "待建订单";
-
-    /**
-     * 智能表格字段/记录单页查询条数
-     */
-    public static final int SMART_SHEET_PAGE_SIZE = 100;
 
     /**
      * 待建订单表格列名：PO

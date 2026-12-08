@@ -50,20 +50,6 @@ public final class WeComSmartSheetCellAdapter {
     }
 
     /**
-     * 构建单选/多选类型单元格值（按选项文本匹配，选项不存在时企微会自动新增）
-     *
-     * @param optionText 选项文本，null 时按空字符串处理
-     * @return 企微智能表格要求的选项单元格值结构
-     */
-    public static List<Map<String, String>> selectCell(String optionText) {
-        List<Map<String, String>> cells = new ArrayList<>(1);
-        Map<String, String> cell = new HashMap<>(1);
-        cell.put("text", optionText != null ? optionText : "");
-        cells.add(cell);
-        return cells;
-    }
-
-    /**
      * 从单元格原始值中提取文本（兼容 List 结构和纯字符串）
      *
      * @param cellValue 企微返回的单元格原始值

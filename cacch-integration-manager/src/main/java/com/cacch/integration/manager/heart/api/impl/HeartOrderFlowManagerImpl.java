@@ -6,9 +6,11 @@ import com.cacch.integration.common.constant.heart.HeartOrderLogConstants;
 import com.cacch.integration.common.constant.heart.HeartPoParseConstants;
 import com.cacch.integration.common.constant.heart.HeartPoRuleConstants;
 import com.cacch.integration.common.constant.heart.HeartPortConstants;
+import com.cacch.integration.common.constant.wecom.WeComSheetConstants;
 import com.cacch.integration.common.dto.heart.HeartMailPullResult;
 import com.cacch.integration.common.dto.heart.HeartOrderBatchSubmitResult;
 import com.cacch.integration.common.dto.heart.HeartPoParseRoundResult;
+import com.cacch.integration.common.dto.heart.HeartSheetLayout;
 import com.cacch.integration.common.dto.wecom.WebhookAlertCommand;
 import com.cacch.integration.common.enums.heart.HeartProductFixedDataEnum;
 import com.cacch.integration.common.enums.wecom.WebhookAlertEnum;
@@ -17,16 +19,10 @@ import com.cacch.integration.common.result.ResultCode;
 import com.cacch.integration.entity.heart.HeartMailDO;
 import com.cacch.integration.integration.heart.client.dto.HeartPoInfo;
 import com.cacch.integration.integration.heart.client.dto.HeartPoItemInfo;
-import com.cacch.integration.integration.wecom.adapter.WeComSmartSheetCellAdapter;
-import com.cacch.integration.integration.wecom.client.dto.smartsheet.WeComAddRecordsResponse;
-import com.cacch.integration.integration.wecom.client.dto.smartsheet.WeComFieldInfo;
-import com.cacch.integration.integration.wecom.client.dto.smartsheet.WeComGetFieldsResponse;
-import com.cacch.integration.integration.wecom.client.dto.smartsheet.WeComGetRecordsResponse;
-import com.cacch.integration.integration.wecom.client.dto.smartsheet.WeComGetSheetResponse;
-import com.cacch.integration.integration.wecom.client.dto.smartsheet.WeComRecordWriteItem;
-import com.cacch.integration.integration.wecom.client.dto.smartsheet.WeComSheetInfo;
+import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetPropertiesResponse;
+import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetProperty;
 import com.cacch.integration.manager.heart.api.IHeartOrderFlowManager;
-import com.cacch.integration.manager.wecom.api.IWeComSmartSheetManager;
+import com.cacch.integration.manager.wecom.api.IWeComSheetManager;
 import com.cacch.integration.manager.wecom.api.IWeComWebhookManager;
 import com.cacch.integration.manager.heart.flow.HeartFlowContext;
 import com.cacch.integration.manager.heart.flow.HeartFlowExecutor;
@@ -44,12 +40,11 @@ import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * Heart 客户 PO 订单流程编排实现
@@ -89,13 +84,13 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
 
     private final HeartProperties heartProperties;
 
-    private final IWeComSmartSheetManager weComSmartSheetManager;
+    private final IWeComSheetManager weComSheetManager;
 
     private final IWeComWebhookManager weComWebhookManager;
 
     @Override
     public HeartOrderBatchSubmitResult submitOrder(LocalDateTime startTime, LocalDateTime endTime) {
-        PendingOrderSheet sheet = null;
+        HeartSheetLayout sheet = null;
         HeartFlowContext context = null;
         WebhookAlertEnum stage = WebhookAlertEnum.HEART_MAIL_PULL_TASK;
         try {
@@ -128,30 +123,29 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     }
 
     /**
-     * 读取「待建订单」子表信息
+     * 读取「待建订单」在线表格布局
      *
-     * <p>读取顺序：子表列表 → 按标题精确定位子表 → 字段列 → 记录总数；
+     * <p>读取顺序：子表属性（按标题精确定位）→ 首行表头列名 → 自底部定位最后非空行；
      * 任一环节失败抛出业务异常，由 {@code submitOrder} 统一告警并阻塞后续流程。</p>
      *
-     * @return 待建订单子表信息（docId、sheetId、字段列表）
-     * @throws BizException 智能表格未配置或读取失败
+     * @return 待建订单子表布局（docId、sheetId、行列数、表头列名、最后非空行）
+     * @throws BizException 在线表格未配置、子表不存在或读取失败
      */
-    private PendingOrderSheet readPendingOrderSheet() {
+    private HeartSheetLayout readPendingOrderSheet() {
         String docId = heartProperties.getSmartSheet() == null ? null : heartProperties.getSmartSheet().getDocId();
         if (!StringUtils.hasText(docId)) {
             throw sheetReadFailure(null, "未配置 heart.smart-sheet.doc-id", null);
         }
         try {
-            WeComGetSheetResponse sheetResponse = weComSmartSheetManager.getSheets(docId, null, true);
-            List<WeComSheetInfo> sheetList = sheetResponse == null || sheetResponse.getSheetList() == null
-                    ? List.of() : sheetResponse.getSheetList();
-            log.info("【{}】智能表格子表列表读取完成, docId={}, 子表数={}", HeartOrderLogConstants.LOG_BIZ, docId, sheetList.size());
-            for (WeComSheetInfo sheet : sheetList) {
-                log.info("【{}】子表信息, sheetId={}, title={}, type={}, visible={}",
-                        HeartOrderLogConstants.LOG_BIZ, sheet.getSheetId(), sheet.getTitle(),
-                        sheet.getType(), sheet.getVisible());
+            WeComSheetPropertiesResponse propertiesResponse = weComSheetManager.getSheetProperties(docId);
+            List<WeComSheetProperty> sheetList = propertiesResponse == null || propertiesResponse.getProperties() == null
+                    ? List.of() : propertiesResponse.getProperties();
+            log.info("【{}】在线表格子表属性读取完成, docId={}, 子表数={}", HeartOrderLogConstants.LOG_BIZ, docId, sheetList.size());
+            for (WeComSheetProperty property : sheetList) {
+                log.info("【{}】子表属性, sheetId={}, title={}, 行数={}, 列数={}", HeartOrderLogConstants.LOG_BIZ,
+                        property.getSheetId(), property.getTitle(), property.getRowCount(), property.getColumnCount());
             }
-            WeComSheetInfo targetSheet = sheetList.stream()
+            WeComSheetProperty targetSheet = sheetList.stream()
                     .filter(sheet -> sheet.getTitle() != null
                             && HeartOrderConstants.SMART_SHEET_TITLE_PENDING_ORDER.equals(sheet.getTitle().trim()))
                     .findFirst()
@@ -160,27 +154,20 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 throw new BizException(ResultCode.INTEGRATION_ERROR,
                         "未找到标题为「" + HeartOrderConstants.SMART_SHEET_TITLE_PENDING_ORDER + "」的子表");
             }
-            log.info("【{}】命中待建订单子表, docId={}, sheetId={}, type={}",
-                    HeartOrderLogConstants.LOG_BIZ, docId, targetSheet.getSheetId(), targetSheet.getType());
-
-            WeComGetFieldsResponse fieldsResponse = weComSmartSheetManager.getFields(docId,
-                    targetSheet.getSheetId(), 0, HeartOrderConstants.SMART_SHEET_PAGE_SIZE);
-            List<WeComFieldInfo> fields = fieldsResponse == null || fieldsResponse.getFields() == null
-                    ? List.of() : fieldsResponse.getFields();
-            log.info("【{}】待建订单子表字段读取完成, sheetId={}, 字段数={}",
-                    HeartOrderLogConstants.LOG_BIZ, targetSheet.getSheetId(), fields.size());
-            for (WeComFieldInfo field : fields) {
-                log.info("【{}】字段信息, fieldId={}, fieldTitle={}, fieldType={}",
-                        HeartOrderLogConstants.LOG_BIZ, field.getFieldId(), field.getFieldTitle(), field.getFieldType());
+            int rowCount = targetSheet.getRowCount() == null ? 0 : targetSheet.getRowCount();
+            int columnCount = targetSheet.getColumnCount() == null ? 0 : targetSheet.getColumnCount();
+            if (rowCount < 2 || columnCount < 1) {
+                throw new BizException(ResultCode.INTEGRATION_ERROR, String.format(
+                        "待建订单子表行列数不足, sheetId=%s, 行数=%d, 列数=%d", targetSheet.getSheetId(), rowCount, columnCount));
             }
+            log.info("【{}】命中待建订单子表, docId={}, sheetId={}, 行数={}, 列数={}",
+                    HeartOrderLogConstants.LOG_BIZ, docId, targetSheet.getSheetId(), rowCount, columnCount);
 
-            WeComGetRecordsResponse recordsResponse = weComSmartSheetManager.getRecords(docId,
-                    targetSheet.getSheetId(), 0, HeartOrderConstants.SMART_SHEET_PAGE_SIZE);
-            int total = recordsResponse == null || recordsResponse.getTotal() == null
-                    ? 0 : recordsResponse.getTotal();
-            log.info("【{}】待建订单子表记录读取完成, sheetId={}, 记录总数={}",
-                    HeartOrderLogConstants.LOG_BIZ, targetSheet.getSheetId(), total);
-            return new PendingOrderSheet(docId, targetSheet.getSheetId(), fields);
+            List<String> titles = weComSheetManager.getHeaderTitles(docId, targetSheet.getSheetId(), columnCount);
+            int lastNonEmptyRow = weComSheetManager.resolveLastNonEmptyRow(docId, targetSheet.getSheetId(), rowCount, columnCount);
+            log.info("【{}】待建订单子表表头与数据行定位完成, sheetId={}, 表头={}, 最后非空行={}, 下次写入起始行={}",
+                    HeartOrderLogConstants.LOG_BIZ, targetSheet.getSheetId(), titles, lastNonEmptyRow, lastNonEmptyRow + 1);
+            return new HeartSheetLayout(docId, targetSheet.getSheetId(), rowCount, columnCount, titles, lastNonEmptyRow);
         } catch (BizException e) {
             throw sheetReadFailure(docId, e.getMessage(), e);
         } catch (Exception e) {
@@ -188,34 +175,40 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         }
     }
 
+    @Override
+    public HeartSheetLayout viewPendingOrderSheetLayout() {
+        return readPendingOrderSheet();
+    }
+
     /**
      * AI 解析待处理邮件并按明细展开写入「待建订单」子表
      *
      * <p>数据来源为已入库邮件，解析结果不落库；仅写入成功的邮件标记为已解析。
-     * 每条明细一行、主表字段每行重复；按列名匹配写入，未匹配列与空值跳过；
+     * 每条明细一行、主表字段每行重复；按首行表头列名匹配写入，未匹配列与空值跳过；
+     * 从最后非空行的下一行起追加写入，同一轮内多封邮件依次顺延；
      * PO 明细品名未命中固定数据时仅阻塞该 PO 并告警，同邮件其余 PO 照常写入；
      * 目的港按勤策港口对象查询结果写入，打托方式按本轮写入备注的值判断，创建时间取本轮写入时刻；
      * 无有效待写入记录按解析失败处理（累计重试次数，超限转人工复核）；
      * 写入失败仅记日志并保持邮件原状态，下轮重试，不阻断同轮其余邮件。</p>
      *
-     * @param sheet   待建订单子表信息
+     * @param sheet   待建订单子表布局
      * @param mails   待解析邮件列表
      * @param context 本轮流程上下文
      * @return 本轮写入统计（待处理邮件数、写入成功邮件数、实际写入记录数）
      */
-    private RoundWriteStats parseAndWritePendingOrderRecords(PendingOrderSheet sheet, List<HeartMailDO> mails,
+    private RoundWriteStats parseAndWritePendingOrderRecords(HeartSheetLayout sheet, List<HeartMailDO> mails,
                                                              HeartFlowContext context) {
-        Set<String> fieldTitles = buildFieldTitles(sheet.fields());
         String createdAt = LocalDateTime.now().format(CREATED_AT_FORMATTER);
         int processedMails = 0;
         int totalRecords = 0;
         int written = 0;
+        int nextRow = sheet.lastNonEmptyRow() + 1;
         for (HeartMailDO mail : mails) {
             List<HeartPoInfo> poInfos = heartPoParseService.parseMailForSheet(mail, context.getRoundId());
             if (poInfos.isEmpty()) {
                 continue;
             }
-            List<WeComRecordWriteItem> records = buildWriteRecords(fieldTitles, mail, poInfos, createdAt);
+            List<Map<String, String>> records = buildWriteRecords(sheet, mail, poInfos, createdAt);
             if (records.isEmpty()) {
                 int itemCount = poInfos.stream().mapToInt(po -> po.getItems() == null ? 0 : po.getItems().size()).sum();
                 log.info("【{}】邮件无有效待写入记录, 标记解析失败, mailId={}, PO {} 条, 明细 {} 条",
@@ -224,27 +217,22 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                         "解析结果无有效待写入记录, PO " + poInfos.size() + " 条, 明细 " + itemCount + " 条");
                 continue;
             }
-            int responseCount;
+            int writtenCount;
             try {
-                WeComAddRecordsResponse response = weComSmartSheetManager.addRecords(sheet.docId(), sheet.sheetId(), records);
-                responseCount = response == null || response.getRecords() == null ? 0 : response.getRecords().size();
+                writtenCount = writeRecords(sheet, nextRow, records);
             } catch (Exception e) {
-                log.error("【{}】待建订单写入失败, 跳过该邮件, mailId={}, 待写入={} 条",
-                        HeartOrderLogConstants.LOG_BIZ, mail.getId(), records.size(), e);
-                continue;
-            }
-            if (responseCount != records.size()) {
-                log.error("【{}】待建订单写入记录数不一致, 跳过该邮件, mailId={}, 待写入={}, 实际={}",
-                        HeartOrderLogConstants.LOG_BIZ, mail.getId(), records.size(), responseCount);
+                log.error("【{}】待建订单写入失败, 跳过该邮件, mailId={}, 起始行={}, 待写入 {} 行",
+                        HeartOrderLogConstants.LOG_BIZ, mail.getId(), nextRow, records.size(), e);
                 continue;
             }
             heartPoParseService.markMailParsed(mail.getId());
             processedMails++;
+            nextRow += writtenCount;
             totalRecords += records.size();
-            written += responseCount;
-            log.info("【{}】单封邮件写入完成, mailId={}, PO {} 条, 写入记录 {} 条, sheetId={}",
+            written += writtenCount;
+            log.info("【{}】单封邮件写入完成, mailId={}, PO {} 条, 写入 {} 行, sheetId={}, 起始行={}",
                     HeartOrderLogConstants.LOG_BIZ, mail.getId(), poInfos.size(),
-                    records.size(), sheet.sheetId());
+                    writtenCount, sheet.sheetId(), nextRow - writtenCount);
         }
         log.info("【{}】待建订单写入完成, 待处理邮件 {} 封, 成功 {} 封, 待写入记录 {} 条, 实际写入 {} 条, sheetId={}",
                 HeartOrderLogConstants.LOG_BIZ, mails.size(), processedMails,
@@ -253,19 +241,48 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     }
 
     /**
-     * 收集「待建订单」子表现有列名
+     * 将待写入记录按在线表格单次写入上限分批追加到指定起始行
      *
-     * @param fields 子表字段列表
-     * @return 去除首尾空格后的列名集合
+     * <p>行宽取记录中命中表头的最大列编号 + 1，未赋值单元格写空字符串；
+     * 写入前校验子表剩余行数，不足时抛出业务异常提示人工扩行（在线表格接口不支持自动扩行）。</p>
+     *
+     * @param sheet    待建订单子表布局
+     * @param startRow 写入起始行编号（从 0 开始）
+     * @param records  待写入记录（表头列名 → 文本值）
+     * @return 实际写入行数
+     * @throws BizException 剩余行数不足或写入失败
      */
-    private Set<String> buildFieldTitles(List<WeComFieldInfo> fields) {
-        Set<String> fieldTitles = new HashSet<>();
-        for (WeComFieldInfo field : fields) {
-            if (StringUtils.hasText(field.getFieldTitle())) {
-                fieldTitles.add(field.getFieldTitle().trim());
+    private int writeRecords(HeartSheetLayout sheet, int startRow, List<Map<String, String>> records) {
+        int width = 0;
+        for (Map<String, String> record : records) {
+            for (String title : record.keySet()) {
+                width = Math.max(width, sheet.columnIndex(title) + 1);
             }
         }
-        return fieldTitles;
+        int remaining = sheet.rowCount() - startRow;
+        if (records.size() > remaining) {
+            throw new BizException(ResultCode.INTEGRATION_ERROR, String.format(
+                    "待建订单在线表格剩余行数不足, sheetId=%s, 起始行=%d, 剩余 %d 行, 待写入 %d 行, 请人工扩行",
+                    sheet.sheetId(), startRow, remaining, records.size()));
+        }
+        int rowsPerBatch = Math.max(1, Math.min(WeComSheetConstants.UPDATE_MAX_ROWS,
+                WeComSheetConstants.UPDATE_MAX_CELLS / Math.max(1, width)));
+        int offset = 0;
+        while (offset < records.size()) {
+            List<Map<String, String>> batch = records.subList(offset, Math.min(offset + rowsPerBatch, records.size()));
+            List<List<String>> rows = new ArrayList<>(batch.size());
+            for (Map<String, String> record : batch) {
+                String[] row = new String[width];
+                Arrays.fill(row, "");
+                for (Map.Entry<String, String> entry : record.entrySet()) {
+                    row[sheet.columnIndex(entry.getKey())] = entry.getValue();
+                }
+                rows.add(List.of(row));
+            }
+            weComSheetManager.updateRange(sheet.docId(), sheet.sheetId(), startRow + offset, 0, rows);
+            offset += batch.size();
+        }
+        return records.size();
     }
 
     /**
@@ -274,15 +291,15 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * <p>PO 任一明细的产品名称未命中固定数据时，仅阻塞该 PO（记日志 + 告警），
      * 同邮件其余 PO 照常组装写入；每个 PO 组装前查询一次勤策目的港名称。</p>
      *
-     * @param fieldTitles 子表现有列名集合
-     * @param mail        PO 所属邮件，用于日志与告警定位
-     * @param poInfos     AI 解析结果
-     * @param createdAt   本轮写入时刻（yyyy-MM-dd HH:mm:ss），写入「创建时间」列
-     * @return 待写入记录列表
+     * @param sheet     待建订单子表布局
+     * @param mail      PO 所属邮件，用于日志与告警定位
+     * @param poInfos   AI 解析结果
+     * @param createdAt 本轮写入时刻（yyyy-MM-dd HH:mm:ss），写入「创建时间」列
+     * @return 待写入记录列表（表头列名 → 文本值）
      */
-    private List<WeComRecordWriteItem> buildWriteRecords(Set<String> fieldTitles, HeartMailDO mail,
-                                                         List<HeartPoInfo> poInfos, String createdAt) {
-        List<WeComRecordWriteItem> records = new ArrayList<>();
+    private List<Map<String, String>> buildWriteRecords(HeartSheetLayout sheet, HeartMailDO mail,
+                                                        List<HeartPoInfo> poInfos, String createdAt) {
+        List<Map<String, String>> records = new ArrayList<>();
         int recordNo = 0;
         int skipped = 0;
         int blockedPos = 0;
@@ -307,7 +324,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             String dischargePortName = resolveDischargePortName(po);
             for (HeartPoItemInfo item : items) {
                 recordNo++;
-                WeComRecordWriteItem record = buildWriteItem(fieldTitles, po, item, recordNo, dischargePortName, createdAt);
+                Map<String, String> record = buildWriteItem(sheet, po, item, recordNo, dischargePortName, createdAt);
                 if (record == null) {
                     skipped++;
                 } else {
@@ -321,33 +338,29 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     }
 
     /**
-     * 组装单条待写入记录，列名即写入接口的 key
+     * 组装单条待写入记录（表头列名 → 文本值），在线表格所有列均按文本写入
      *
-     * @param fieldTitles       子表现有列名集合
+     * @param sheet             待建订单子表布局
      * @param po                PO 解析结果
      * @param item              明细行
      * @param recordNo          记录序号
      * @param dischargePortName 勤策港口对象查询命中的目的港名称，未命中为 {@code null}
      * @param createdAt         本轮写入时刻（yyyy-MM-dd HH:mm:ss）
-     * @return 待写入记录；无任何可写字段时返回 {@code null}。订单状态列为单选结构，其余列按文本写入
+     * @return 待写入记录；无任何可写列时返回 {@code null}
      */
-    private WeComRecordWriteItem buildWriteItem(Set<String> fieldTitles, HeartPoInfo po, HeartPoItemInfo item,
-                                                int recordNo, String dischargePortName, String createdAt) {
+    private Map<String, String> buildWriteItem(HeartSheetLayout sheet, HeartPoInfo po, HeartPoItemInfo item,
+                                               int recordNo, String dischargePortName, String createdAt) {
         Map<String, String> titleValues = buildRecordValues(po, item, dischargePortName, createdAt);
-        Map<String, Object> values = new LinkedHashMap<>();
+        Map<String, String> values = new LinkedHashMap<>();
         int skipped = 0;
         for (Map.Entry<String, String> entry : titleValues.entrySet()) {
-            if (!fieldTitles.contains(entry.getKey())) {
-                log.info("【{}】未找到映射列, 已跳过, title={}, poNo={}, lineNo={}",
+            if (sheet.columnIndex(entry.getKey()) < 0) {
+                log.info("【{}】未找到表头列, 已跳过, title={}, poNo={}, lineNo={}",
                         HeartOrderLogConstants.LOG_BIZ, entry.getKey(), po.getPoNo(), item.getLineNo());
                 skipped++;
                 continue;
             }
-            if (HeartOrderConstants.SHEET_COL_ORDER_STATUS.equals(entry.getKey())) {
-                values.put(entry.getKey(), WeComSmartSheetCellAdapter.selectCell(entry.getValue()));
-            } else {
-                values.put(entry.getKey(), WeComSmartSheetCellAdapter.textCell(entry.getValue()));
-            }
+            values.put(entry.getKey(), entry.getValue());
             log.info("【{}】待写入字段, title={}, value={}",
                     HeartOrderLogConstants.LOG_BIZ, entry.getKey(), entry.getValue());
         }
@@ -358,7 +371,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         }
         log.info("【{}】待写入记录, 序号={}, poNo={}, lineNo={}, 字段数={}, 未匹配列数={}",
                 HeartOrderLogConstants.LOG_BIZ, recordNo, po.getPoNo(), item.getLineNo(), values.size(), skipped);
-        return WeComRecordWriteItem.builder().values(values).build();
+        return values;
     }
 
     /**
@@ -539,7 +552,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     /**
      * 记录读取失败日志并构造业务异常，告警由 {@code submitOrder} 统一发送
      *
-     * @param docId  智能表格 docId
+     * @param docId  在线表格 docId
      * @param reason 失败原因
      * @param cause  原始异常，可为空
      * @return 待抛出的业务异常
@@ -556,11 +569,11 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * 告警发送异常仅记 ERROR，不影响原异常抛出。</p>
      *
      * @param alertType 告警类型（对应当前失败阶段）
-     * @param sheet     待建订单子表信息，可为空
+     * @param sheet     待建订单子表布局，可为空
      * @param context   本轮流程上下文，可为空
      * @param cause     失败异常
      */
-    private void alertSubmitFailure(WebhookAlertEnum alertType, PendingOrderSheet sheet,
+    private void alertSubmitFailure(WebhookAlertEnum alertType, HeartSheetLayout sheet,
                                     HeartFlowContext context, Exception cause) {
         String docId = sheet == null ? null : sheet.docId();
         String roundId = context == null ? null : context.getRoundId();
@@ -615,7 +628,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     public HeartPoParseRoundResult triggerMailParse(Integer maxPerRound) {
         int limit = maxPerRound == null || maxPerRound <= 0 ? HeartPoParseConstants.PARSE_MAX_PER_ROUND : maxPerRound;
         HeartFlowContext context = new HeartFlowContext(newRoundId(), null, null);
-        PendingOrderSheet sheet = null;
+        HeartSheetLayout sheet = null;
         log.info("【{}】收到 Heart 邮件解析请求, roundId={}, maxPerRound={}", HeartOrderLogConstants.LOG_BIZ, context.getRoundId(), limit);
         try {
             List<HeartMailDO> mails = heartPoParseService.listPendingParseMails(limit);
@@ -702,15 +715,5 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * @param recordCount  实际写入记录数
      */
     private record RoundWriteStats(int mailCount, int successMails, int recordCount) {
-    }
-
-    /**
-     * 待建订单子表信息
-     *
-     * @param docId   文档 docId
-     * @param sheetId 子表 ID
-     * @param fields  子表字段列表
-     */
-    private record PendingOrderSheet(String docId, String sheetId, List<WeComFieldInfo> fields) {
     }
 }
