@@ -331,7 +331,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * @param recordNo          记录序号
      * @param dischargePortName 勤策港口对象查询命中的目的港名称，未命中为 {@code null}
      * @param createdAt         本轮写入时刻（yyyy-MM-dd HH:mm:ss）
-     * @return 待写入记录；无任何可写字段时返回 {@code null}
+     * @return 待写入记录；无任何可写字段时返回 {@code null}。订单状态列为单选结构，其余列按文本写入
      */
     private WeComRecordWriteItem buildWriteItem(Set<String> fieldTitles, HeartPoInfo po, HeartPoItemInfo item,
                                                 int recordNo, String dischargePortName, String createdAt) {
@@ -345,7 +345,11 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 skipped++;
                 continue;
             }
-            values.put(entry.getKey(), WeComSmartSheetCellAdapter.textCell(entry.getValue()));
+            if (HeartOrderConstants.SHEET_COL_ORDER_STATUS.equals(entry.getKey())) {
+                values.put(entry.getKey(), WeComSmartSheetCellAdapter.selectCell(entry.getValue()));
+            } else {
+                values.put(entry.getKey(), WeComSmartSheetCellAdapter.textCell(entry.getValue()));
+            }
             log.info("【{}】待写入字段, title={}, value={}",
                     HeartOrderLogConstants.LOG_BIZ, entry.getKey(), entry.getValue());
         }
@@ -401,6 +405,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 StringUtils.hasText(dischargePortName) ? dischargePortName : po.getPortOfDischarge());
         putIfText(values, HeartOrderConstants.SHEET_COL_PRODUCT_NAME, item.getProductName());
         putIfText(values, HeartOrderConstants.SHEET_COL_CREATED_TIME, createdAt);
+        values.put(HeartOrderConstants.SHEET_COL_ORDER_STATUS, HeartOrderConstants.ORDER_STATUS_PENDING_CONFIRM);
         return values;
     }
 

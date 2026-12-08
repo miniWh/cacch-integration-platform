@@ -153,6 +153,16 @@ public final class HeartOrderConstants {
     public static final String SHEET_COL_CREATED_TIME = "创建时间";
 
     /**
+     * 待建订单表格列名：订单状态（下拉单选）
+     */
+    public static final String SHEET_COL_ORDER_STATUS = "订单状态";
+
+    /**
+     * 订单状态取值：待确认（写入待建订单时的默认状态）
+     */
+    public static final String ORDER_STATUS_PENDING_CONFIRM = "待确认";
+
+    /**
      * 打托方式取值：打托
      */
     public static final String PACKING_TYPE_PALLET = "打托";
