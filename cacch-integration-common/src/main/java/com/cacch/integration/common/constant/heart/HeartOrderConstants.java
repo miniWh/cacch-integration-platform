@@ -1,5 +1,7 @@
 package com.cacch.integration.common.constant.heart;
 
+import java.math.BigDecimal;
+
 /**
  * Heart 订单提交业务常量
  *
@@ -159,4 +161,14 @@ public final class HeartOrderConstants {
      * 打托判断关键字：写入备注的值忽略大小写包含该关键字即视为打托
      */
     public static final String PACKING_PALLET_KEYWORD = "pallet";
+
+    /**
+     * 体积计算柜型系数：小柜
+     */
+    public static final BigDecimal VOLUME_COEFFICIENT_SMALL = BigDecimal.valueOf(25);
+
+    /**
+     * 体积计算柜型系数：大柜
+     */
+    public static final BigDecimal VOLUME_COEFFICIENT_LARGE = BigDecimal.valueOf(50);
 }

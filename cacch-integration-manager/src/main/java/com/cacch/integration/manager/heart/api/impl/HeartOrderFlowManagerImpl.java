@@ -300,9 +300,10 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 continue;
             }
             String dischargePortName = resolveDischargePortName(po);
+            BigDecimal poTotalQuantity = sumItemQuantity(items);
             for (HeartPoItemInfo item : items) {
                 recordNo++;
-                WeComRecordWriteItem record = buildWriteItem(fieldTitles, po, item, recordNo, dischargePortName);
+                WeComRecordWriteItem record = buildWriteItem(fieldTitles, po, item, recordNo, dischargePortName, poTotalQuantity);
                 if (record == null) {
                     skipped++;
                 } else {
@@ -323,11 +324,12 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * @param item              明细行
      * @param recordNo          记录序号
      * @param dischargePortName 勤策港口对象查询命中的目的港名称，未命中为 {@code null}
+     * @param poTotalQuantity   PO 内全部明细的总升数（LTR）
      * @return 待写入记录；无任何可写字段时返回 {@code null}
      */
-    private WeComRecordWriteItem buildWriteItem(Set<String> fieldTitles, HeartPoInfo po,
-                                                HeartPoItemInfo item, int recordNo, String dischargePortName) {
-        Map<String, String> titleValues = buildRecordValues(po, item, dischargePortName);
+    private WeComRecordWriteItem buildWriteItem(Set<String> fieldTitles, HeartPoInfo po, HeartPoItemInfo item,
+                                                int recordNo, String dischargePortName, BigDecimal poTotalQuantity) {
+        Map<String, String> titleValues = buildRecordValues(po, item, dischargePortName, poTotalQuantity);
         Map<String, Object> values = new LinkedHashMap<>();
         int skipped = 0;
         for (Map.Entry<String, String> entry : titleValues.entrySet()) {
@@ -356,21 +358,23 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      *
      * <p>产品名称命中固定数据时，规格以枚举为准，并补充单箱毛重、密度；
      * 打托方式按本轮写入备注的值判断（不读取在线表格备注列）；
-     * 目的港优先写勤策港口对象名称，未命中时沿用解析原文。</p>
+     * 目的港优先写勤策港口对象名称，未命中时沿用解析原文；体积按升数占比计算。</p>
      *
      * @param po                PO 解析结果
      * @param item              明细行
      * @param dischargePortName 勤策港口对象查询命中的目的港名称，未命中为 {@code null}
+     * @param poTotalQuantity   PO 内全部明细的总升数（LTR）
      * @return 按表格列顺序排列的字段值
      */
-    private Map<String, String> buildRecordValues(HeartPoInfo po, HeartPoItemInfo item, String dischargePortName) {
+    private Map<String, String> buildRecordValues(HeartPoInfo po, HeartPoItemInfo item,
+                                                  String dischargePortName, BigDecimal poTotalQuantity) {
         Map<String, String> values = new LinkedHashMap<>();
         putIfText(values, HeartOrderConstants.SHEET_COL_PO, po.getPoNo());
         putIfText(values, HeartOrderConstants.SHEET_COL_CONTAINER, resolveContainerLabel(po));
         String remark = StringUtils.hasText(item.getRemark()) ? item.getRemark() : po.getRemark();
         putIfText(values, HeartOrderConstants.SHEET_COL_REMARK, remark);
         putIfText(values, HeartOrderConstants.SHEET_COL_UNIT_PRICE, formatDecimal(item.getUnitPrice(), 2));
-        putIfText(values, HeartOrderConstants.SHEET_COL_VOLUME, formatDecimal(item.getVolume(), 2));
+        putIfText(values, HeartOrderConstants.SHEET_COL_VOLUME, resolveVolume(po, item, poTotalQuantity));
         putIfText(values, HeartOrderConstants.SHEET_COL_PORT_OF_LOADING, po.getPortOfLoading());
         putIfText(values, HeartOrderConstants.SHEET_COL_PACKING_TYPE, resolvePackingType(remark));
         putIfText(values, HeartOrderConstants.SHEET_COL_ETD, po.getEtd());
@@ -446,6 +450,52 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         boolean palletized = StringUtils.hasText(remark) && remark.toUpperCase(Locale.ROOT)
                 .contains(HeartOrderConstants.PACKING_PALLET_KEYWORD.toUpperCase(Locale.ROOT));
         return palletized ? HeartOrderConstants.PACKING_TYPE_PALLET : HeartOrderConstants.PACKING_TYPE_NO_PALLET;
+    }
+
+    /**
+     * 汇总 PO 内全部明细的总升数（仅累加正值）
+     *
+     * @param items PO 明细列表
+     * @return 总升数；无有效升数时返回 0
+     */
+    private BigDecimal sumItemQuantity(List<HeartPoItemInfo> items) {
+        BigDecimal total = BigDecimal.ZERO;
+        for (HeartPoItemInfo item : items) {
+            if (item.getQuantity() != null && item.getQuantity().signum() > 0) {
+                total = total.add(item.getQuantity());
+            }
+        }
+        return total;
+    }
+
+    /**
+     * 按升数占比计算「体积」：单品总升数 ÷ PO 总升数 × 柜型系数（小柜 25、大柜 50），四舍五入取整
+     *
+     * @param po              PO 解析结果
+     * @param item            明细行
+     * @param poTotalQuantity PO 内全部明细的总升数
+     * @return 取整后的体积；柜型未识别、升数缺失或总升数为 0 时返回 {@code null}
+     */
+    private String resolveVolume(HeartPoInfo po, HeartPoItemInfo item, BigDecimal poTotalQuantity) {
+        String containerLabel = resolveContainerLabel(po);
+        BigDecimal coefficient;
+        if (HeartPoRuleConstants.CONTAINER_SMALL.equals(containerLabel)) {
+            coefficient = HeartOrderConstants.VOLUME_COEFFICIENT_SMALL;
+        } else if (HeartPoRuleConstants.CONTAINER_LARGE.equals(containerLabel)) {
+            coefficient = HeartOrderConstants.VOLUME_COEFFICIENT_LARGE;
+        } else {
+            return null;
+        }
+        BigDecimal quantity = item.getQuantity();
+        if (quantity == null || quantity.signum() <= 0 || poTotalQuantity == null || poTotalQuantity.signum() <= 0) {
+            log.info("【{}】升数缺失或为 0, 跳过体积计算, poNo={}, lineNo={}, quantity={}, poTotalQuantity={}",
+                    HeartOrderLogConstants.LOG_BIZ, po.getPoNo(), item.getLineNo(), quantity, poTotalQuantity);
+            return null;
+        }
+        return quantity.divide(poTotalQuantity, 10, RoundingMode.HALF_UP)
+                .multiply(coefficient)
+                .setScale(0, RoundingMode.HALF_UP)
+                .toPlainString();
     }
 
     /**
