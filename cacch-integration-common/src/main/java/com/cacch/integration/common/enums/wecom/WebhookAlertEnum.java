@@ -140,6 +140,10 @@ public enum WebhookAlertEnum {
      */
     WECOM_DOC_CREATE_FAILED("wecom", "企微智能表格创建失败", "智能表格文档创建", "wecom-doc-create", true),
     /**
+     * 企微在线表格查询失败
+     */
+    WECOM_SHEET_QUERY_FAILED("wecom", "企微在线表格查询失败", "在线表格查询", "wecom-sheet-query", true),
+    /**
      * 手动测试告警（仅联调使用）
      */
     WEBHOOK_MANUAL_TEST("platform", "手动测试告警", "Webhook 连通性测试", "manual", false);

@@ -1,0 +1,32 @@
+package com.cacch.integration.service.wecom.api;
+
+import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetPropertiesResponse;
+import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetRangeDataResponse;
+
+/**
+ * 企业微信在线表格服务接口
+ *
+ * @author hongfu_zhou@cacch.com
+ */
+public interface IWeComSheetService {
+
+    /**
+     * 查询在线表格子表行列信息
+     *
+     * @param accessToken 企微 access_token
+     * @param docId       在线表格 docid
+     * @return 子表属性列表响应
+     */
+    WeComSheetPropertiesResponse getSheetProperties(String accessToken, String docId);
+
+    /**
+     * 查询在线表格区域数据
+     *
+     * @param accessToken 企微 access_token
+     * @param docId       在线表格 docid
+     * @param sheetId     子表 ID
+     * @param range       查询范围，A1 表示法
+     * @return 区域数据响应
+     */
+    WeComSheetRangeDataResponse getSheetRangeData(String accessToken, String docId, String sheetId, String range);
+}
