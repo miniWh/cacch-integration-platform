@@ -10,6 +10,7 @@ import com.cacch.integration.common.dto.heart.HeartOrderBatchSubmitResult;
 import com.cacch.integration.common.dto.heart.HeartOrderItemSubmitResult;
 import com.cacch.integration.common.dto.heart.HeartPoParseRoundResult;
 import com.cacch.integration.common.dto.wecom.WebhookAlertCommand;
+import com.cacch.integration.common.enums.heart.HeartProductFixedDataEnum;
 import com.cacch.integration.common.enums.wecom.WebhookAlertEnum;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.common.result.ResultCode;
@@ -185,6 +186,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      *
      * <p>数据来源为已入库邮件，解析结果不落库；仅写入成功的邮件标记为已解析。
      * 每条明细一行、主表字段每行重复；按列名匹配写入，未匹配列与空值跳过；
+     * PO 明细品名未命中固定数据时仅阻塞该 PO 并告警，同邮件其余 PO 照常写入；
      * 无有效待写入记录按解析失败处理（累计重试次数，超限转人工复核）；
      * 写入失败仅记日志并保持邮件原状态，下轮重试，不阻断同轮其余邮件。</p>
      *
@@ -204,7 +206,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             if (poInfos.isEmpty()) {
                 continue;
             }
-            List<WeComRecordWriteItem> records = buildWriteRecords(fieldTitles, poInfos);
+            List<WeComRecordWriteItem> records = buildWriteRecords(fieldTitles, mail, poInfos);
             if (records.isEmpty()) {
                 int itemCount = poInfos.stream().mapToInt(po -> po.getItems() == null ? 0 : po.getItems().size()).sum();
                 log.info("【{}】邮件无有效待写入记录, 标记解析失败, mailId={}, PO {} 条, 明细 {} 条",
@@ -260,19 +262,36 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     /**
      * 将 AI 解析结果按明细展开为待写入记录
      *
+     * <p>PO 任一明细的产品名称未命中固定数据时，仅阻塞该 PO（记日志 + 告警），
+     * 同邮件其余 PO 照常组装写入。</p>
+     *
      * @param fieldTitles 子表现有列名集合
+     * @param mail        PO 所属邮件，用于日志与告警定位
      * @param poInfos     AI 解析结果
      * @return 待写入记录列表
      */
-    private List<WeComRecordWriteItem> buildWriteRecords(Set<String> fieldTitles,
+    private List<WeComRecordWriteItem> buildWriteRecords(Set<String> fieldTitles, HeartMailDO mail,
                                                          List<HeartPoInfo> poInfos) {
         List<WeComRecordWriteItem> records = new ArrayList<>();
         int recordNo = 0;
         int skipped = 0;
+        int blockedPos = 0;
         for (HeartPoInfo po : poInfos) {
             List<HeartPoItemInfo> items = po.getItems() == null ? List.of() : po.getItems();
             if (items.isEmpty()) {
                 log.info("【{}】PO 无明细行, 跳过写入, poNo={}", HeartOrderLogConstants.LOG_BIZ, po.getPoNo());
+                continue;
+            }
+            List<String> unmatchedProductNames = items.stream()
+                    .map(HeartPoItemInfo::getProductName)
+                    .filter(productName -> HeartProductFixedDataEnum.match(productName) == null)
+                    .distinct()
+                    .toList();
+            if (!unmatchedProductNames.isEmpty()) {
+                blockedPos++;
+                log.info("【{}】PO 明细品名未命中固定数据, 阻塞该 PO 不写入, mailId={}, poNo={}, 明细 {} 条, 未命中品名={}",
+                        HeartOrderLogConstants.LOG_BIZ, mail.getId(), po.getPoNo(), items.size(), unmatchedProductNames);
+                alertProductUnmatched(mail, po, unmatchedProductNames);
                 continue;
             }
             for (HeartPoItemInfo item : items) {
@@ -285,8 +304,8 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 }
             }
         }
-        log.info("【{}】待写入记录组装完成, PO {} 条, 明细 {} 条, 有效记录 {} 条, 跳过 {} 条",
-                HeartOrderLogConstants.LOG_BIZ, poInfos.size(), recordNo, records.size(), skipped);
+        log.info("【{}】待写入记录组装完成, PO {} 条, 明细 {} 条, 有效记录 {} 条, 跳过 {} 条, 阻塞 PO {} 条",
+                HeartOrderLogConstants.LOG_BIZ, poInfos.size(), recordNo, records.size(), skipped, blockedPos);
         return records;
     }
 
@@ -328,6 +347,8 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     /**
      * 组装单条记录的「字段名 → 文本值」，空值不写入
      *
+     * <p>产品名称命中固定数据时，规格以枚举为准，并补充净重、密度。</p>
+     *
      * @param po   PO 解析结果
      * @param item 明细行
      * @return 按表格列顺序排列的字段值
@@ -345,7 +366,14 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         putIfText(values, HeartOrderConstants.SHEET_COL_ETD, po.getEtd());
         putIfText(values, HeartOrderConstants.SHEET_COL_LITERS, formatDecimal(item.getQuantity(), 0));
         putIfText(values, HeartOrderConstants.SHEET_COL_AMOUNT, formatDecimal(item.getAmount(), 2));
-        putIfText(values, HeartOrderConstants.SHEET_COL_SPEC, item.getProductCode());
+        HeartProductFixedDataEnum fixedData = HeartProductFixedDataEnum.match(item.getProductName());
+        if (fixedData != null) {
+            putIfText(values, HeartOrderConstants.SHEET_COL_SPEC, fixedData.getSpec());
+            putIfText(values, HeartOrderConstants.SHEET_COL_NET_WEIGHT, fixedData.getCartonWeight());
+            putIfText(values, HeartOrderConstants.SHEET_COL_DENSITY, fixedData.getDensity());
+        } else {
+            putIfText(values, HeartOrderConstants.SHEET_COL_SPEC, item.getProductCode());
+        }
         putIfText(values, HeartOrderConstants.SHEET_COL_SHIPPING_LINE, po.getShippingLine());
         putIfText(values, HeartOrderConstants.SHEET_COL_CARTONS,
                 item.getCartons() == null ? null : String.valueOf(item.getCartons()));
@@ -448,6 +476,30 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         } catch (Exception e) {
             log.error("【{}】Heart 订单提交流程异常告警发送失败, dedupId={}",
                     HeartOrderLogConstants.LOG_BIZ, dedupId, e);
+        }
+    }
+
+    /**
+     * PO 明细品名未命中固定数据告警
+     *
+     * <p>仅阻塞当前 PO 并通知人工处理；告警发送失败仅记 ERROR，不影响同邮件其余 PO 写入。</p>
+     *
+     * @param mail                  PO 所属邮件
+     * @param po                    被阻塞的 PO
+     * @param unmatchedProductNames 未命中的产品名称（已去重）
+     */
+    private void alertProductUnmatched(HeartMailDO mail, HeartPoInfo po, List<String> unmatchedProductNames) {
+        String dedupId = StringUtils.hasText(po.getPoNo()) ? po.getPoNo() : String.valueOf(mail.getId());
+        try {
+            weComWebhookManager.sendAlert(WebhookAlertCommand.builder(WebhookAlertEnum.HEART_PO_FLOW_TASK)
+                    .context("mailId=" + mail.getId() + ", poNo=" + po.getPoNo()
+                            + ", 未命中品名=" + unmatchedProductNames)
+                    .errorMessage("PO 明细品名未命中固定数据, 已阻塞该 PO 不写入待建订单, 请核对解析结果或维护 HeartProductFixedDataEnum")
+                    .dedupId(dedupId)
+                    .build());
+        } catch (Exception e) {
+            log.error("【{}】PO 品名未命中固定数据告警发送失败, mailId={}, poNo={}, dedupId={}",
+                    HeartOrderLogConstants.LOG_BIZ, mail.getId(), po.getPoNo(), dedupId, e);
         }
     }
 
