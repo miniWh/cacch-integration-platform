@@ -148,6 +148,11 @@ public final class HeartOrderConstants {
     public static final String SHEET_COL_DENSITY = "密度";
 
     /**
+     * 待建订单表格列名：创建时间（写入时刻，yyyy-MM-dd HH:mm:ss）
+     */
+    public static final String SHEET_COL_CREATED_TIME = "创建时间";
+
+    /**
      * 打托方式取值：打托
      */
     public static final String PACKING_TYPE_PALLET = "打托";

@@ -71,6 +71,11 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     private static final DateTimeFormatter ROUND_ID_FORMATTER = DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS");
 
     /**
+     * 「创建时间」列写入格式
+     */
+    private static final DateTimeFormatter CREATED_AT_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    /**
      * 阶段：邮件拉取入库
      */
     private static final String STAGE_PULL = "mail-pull";
@@ -191,7 +196,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * <p>数据来源为已入库邮件，解析结果不落库；仅写入成功的邮件标记为已解析。
      * 每条明细一行、主表字段每行重复；按列名匹配写入，未匹配列与空值跳过；
      * PO 明细品名未命中固定数据时仅阻塞该 PO 并告警，同邮件其余 PO 照常写入；
-     * 目的港按勤策港口对象查询结果写入，打托方式按本轮写入备注的值判断；
+     * 目的港按勤策港口对象查询结果写入，打托方式按本轮写入备注的值判断，创建时间取本轮写入时刻；
      * 无有效待写入记录按解析失败处理（累计重试次数，超限转人工复核）；
      * 写入失败仅记日志并保持邮件原状态，下轮重试，不阻断同轮其余邮件。</p>
      *
@@ -203,6 +208,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     private int parseAndWritePendingOrderRecords(PendingOrderSheet sheet, List<HeartMailDO> mails,
                                                  HeartFlowContext context) {
         Set<String> fieldTitles = buildFieldTitles(sheet.fields());
+        String createdAt = LocalDateTime.now().format(CREATED_AT_FORMATTER);
         int processedMails = 0;
         int totalRecords = 0;
         int written = 0;
@@ -211,7 +217,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             if (poInfos.isEmpty()) {
                 continue;
             }
-            List<WeComRecordWriteItem> records = buildWriteRecords(fieldTitles, mail, poInfos);
+            List<WeComRecordWriteItem> records = buildWriteRecords(fieldTitles, mail, poInfos, createdAt);
             if (records.isEmpty()) {
                 int itemCount = poInfos.stream().mapToInt(po -> po.getItems() == null ? 0 : po.getItems().size()).sum();
                 log.info("【{}】邮件无有效待写入记录, 标记解析失败, mailId={}, PO {} 条, 明细 {} 条",
@@ -273,10 +279,11 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * @param fieldTitles 子表现有列名集合
      * @param mail        PO 所属邮件，用于日志与告警定位
      * @param poInfos     AI 解析结果
+     * @param createdAt   本轮写入时刻（yyyy-MM-dd HH:mm:ss），写入「创建时间」列
      * @return 待写入记录列表
      */
     private List<WeComRecordWriteItem> buildWriteRecords(Set<String> fieldTitles, HeartMailDO mail,
-                                                         List<HeartPoInfo> poInfos) {
+                                                         List<HeartPoInfo> poInfos, String createdAt) {
         List<WeComRecordWriteItem> records = new ArrayList<>();
         int recordNo = 0;
         int skipped = 0;
@@ -302,7 +309,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             String dischargePortName = resolveDischargePortName(po);
             for (HeartPoItemInfo item : items) {
                 recordNo++;
-                WeComRecordWriteItem record = buildWriteItem(fieldTitles, po, item, recordNo, dischargePortName);
+                WeComRecordWriteItem record = buildWriteItem(fieldTitles, po, item, recordNo, dischargePortName, createdAt);
                 if (record == null) {
                     skipped++;
                 } else {
@@ -323,11 +330,12 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * @param item              明细行
      * @param recordNo          记录序号
      * @param dischargePortName 勤策港口对象查询命中的目的港名称，未命中为 {@code null}
+     * @param createdAt         本轮写入时刻（yyyy-MM-dd HH:mm:ss）
      * @return 待写入记录；无任何可写字段时返回 {@code null}
      */
-    private WeComRecordWriteItem buildWriteItem(Set<String> fieldTitles, HeartPoInfo po,
-                                                HeartPoItemInfo item, int recordNo, String dischargePortName) {
-        Map<String, String> titleValues = buildRecordValues(po, item, dischargePortName);
+    private WeComRecordWriteItem buildWriteItem(Set<String> fieldTitles, HeartPoInfo po, HeartPoItemInfo item,
+                                                int recordNo, String dischargePortName, String createdAt) {
+        Map<String, String> titleValues = buildRecordValues(po, item, dischargePortName, createdAt);
         Map<String, Object> values = new LinkedHashMap<>();
         int skipped = 0;
         for (Map.Entry<String, String> entry : titleValues.entrySet()) {
@@ -361,9 +369,11 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * @param po                PO 解析结果
      * @param item              明细行
      * @param dischargePortName 勤策港口对象查询命中的目的港名称，未命中为 {@code null}
+     * @param createdAt         本轮写入时刻（yyyy-MM-dd HH:mm:ss）
      * @return 按表格列顺序排列的字段值
      */
-    private Map<String, String> buildRecordValues(HeartPoInfo po, HeartPoItemInfo item, String dischargePortName) {
+    private Map<String, String> buildRecordValues(HeartPoInfo po, HeartPoItemInfo item,
+                                                  String dischargePortName, String createdAt) {
         Map<String, String> values = new LinkedHashMap<>();
         putIfText(values, HeartOrderConstants.SHEET_COL_PO, po.getPoNo());
         putIfText(values, HeartOrderConstants.SHEET_COL_CONTAINER, resolveContainerLabel(po));
@@ -390,6 +400,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         putIfText(values, HeartOrderConstants.SHEET_COL_PORT_OF_DISCHARGE,
                 StringUtils.hasText(dischargePortName) ? dischargePortName : po.getPortOfDischarge());
         putIfText(values, HeartOrderConstants.SHEET_COL_PRODUCT_NAME, item.getProductName());
+        putIfText(values, HeartOrderConstants.SHEET_COL_CREATED_TIME, createdAt);
         return values;
     }
 
