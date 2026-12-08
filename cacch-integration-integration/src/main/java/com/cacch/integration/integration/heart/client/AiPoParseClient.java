@@ -83,6 +83,7 @@ public class AiPoParseClient implements IHeartPoParser {
               "etd": "预计开船日 yyyy-MM-dd",
               "currency": "币种，如 USD",
               "totalAmount": 0.00,
+              "totalLiters": 0,
               "remark": "整单备注",
               "items": [
                 {
@@ -118,7 +119,7 @@ public class AiPoParseClient implements IHeartPoParser {
                - 产品列中的「500ml×20」「1L×12」「5L×4」等包装规格仅用于区分产品，严禁作为 cartons、unitsPerCarton 或 quantity 的来源；
             8. 目的地与目的国必须拆分到 destination / destinationCountry，禁止把「城市, 国家」整体写入 portOfDischarge；无法确定目的港时 portOfDischarge 填 null；
             9. 明细行 productName 只填产品规格代码（如 GA500、HWB1L），productCode 只填容量与包装规格原文（如 500ml×20、1L×12），原文写法（大小写、×/x、空格）保持不变；品牌名（如 GlyphoACE-PRO）不写入任何字段。例如原文「GlyphoACE-PRO GA500 500ml×20」填 productName=「GA500」、productCode=「500ml×20」。该筛选属于字段归位，不视为改写，不应触发第 1 条限制；
-            10. 页脚汇总行（如「20 pallets, 560 cartons, 8,976 LTR」「Total」）不是明细行，禁止生成 items。
+            10. 页脚汇总行（如「20 pallets, 560 cartons, 8,976 LTR」「Total」）不是明细行，禁止生成 items；其中的总升数抄录到 totalLiters（如上例填 8976，去掉千分位），找不到填 null。
             """;
 
     private final HeartProperties heartProperties;

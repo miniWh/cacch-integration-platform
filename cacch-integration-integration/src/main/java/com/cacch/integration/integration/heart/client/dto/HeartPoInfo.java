@@ -86,6 +86,11 @@ public class HeartPoInfo {
     private BigDecimal totalAmount;
 
     /**
+     * 总升数（LTR），取页脚汇总行（如「20 pallets, 560 cartons, 8,976 LTR」）
+     */
+    private BigDecimal totalLiters;
+
+    /**
      * 整单备注
      */
     private String remark;
