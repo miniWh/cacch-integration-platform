@@ -146,9 +146,9 @@ public final class HeartOrderConstants {
     public static final String SHEET_COL_PRODUCT_NAME = "产品名称";
 
     /**
-     * 待建订单表格列名：净重（单箱重量，KG）
+     * 待建订单表格列名：单箱毛重（单箱重量，KG）
      */
-    public static final String SHEET_COL_NET_WEIGHT = "净重";
+    public static final String SHEET_COL_CARTON_GROSS_WEIGHT = "单箱毛重";
 
     /**
      * 待建订单表格列名：密度（KG/L）

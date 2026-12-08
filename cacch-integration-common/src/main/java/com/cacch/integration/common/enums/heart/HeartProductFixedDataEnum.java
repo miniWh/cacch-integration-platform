@@ -8,7 +8,7 @@ import java.util.Locale;
 /**
  * Heart 客户产品固定数据枚举（品名、规格、单箱重量、密度）
  *
- * <p>AI 解析出的明细产品名称命中 {@link #productName} 时，规格、单箱重量（写入「净重」列）、
+ * <p>AI 解析出的明细产品名称命中 {@link #productName} 时，规格、单箱重量（写入「单箱毛重」列）、
  * 密度（写入「密度」列）均以本枚举为准；未命中的 PO 整体阻塞，不写入在线表格。
  * 品名匹配规则：去除首尾空白、统一转大写后完全相等。数据不频繁变更，统一在此维护；
  * 与 {@link HeartProductSpecEnum}（规格 → CRM 物料编码对照）相互独立。</p>
@@ -169,7 +169,7 @@ public enum HeartProductFixedDataEnum {
     private final String spec;
 
     /**
-     * 单箱重量（KG），写入「净重」列
+     * 单箱重量（KG），写入「单箱毛重」列
      */
     private final String cartonWeight;
 

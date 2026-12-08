@@ -347,7 +347,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     /**
      * 组装单条记录的「字段名 → 文本值」，空值不写入
      *
-     * <p>产品名称命中固定数据时，规格以枚举为准，并补充净重、密度。</p>
+     * <p>产品名称命中固定数据时，规格以枚举为准，并补充单箱毛重、密度。</p>
      *
      * @param po   PO 解析结果
      * @param item 明细行
@@ -369,7 +369,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         HeartProductFixedDataEnum fixedData = HeartProductFixedDataEnum.match(item.getProductName());
         if (fixedData != null) {
             putIfText(values, HeartOrderConstants.SHEET_COL_SPEC, fixedData.getSpec());
-            putIfText(values, HeartOrderConstants.SHEET_COL_NET_WEIGHT, fixedData.getCartonWeight());
+            putIfText(values, HeartOrderConstants.SHEET_COL_CARTON_GROSS_WEIGHT, fixedData.getCartonWeight());
             putIfText(values, HeartOrderConstants.SHEET_COL_DENSITY, fixedData.getDensity());
         } else {
             putIfText(values, HeartOrderConstants.SHEET_COL_SPEC, item.getProductCode());
