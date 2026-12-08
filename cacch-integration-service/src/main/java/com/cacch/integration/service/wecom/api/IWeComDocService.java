@@ -20,4 +20,14 @@ public interface IWeComDocService {
      * @return 新建文档响应（含 docid、url）
      */
     WeComCreateDocResponse createSmartSheetDoc(String accessToken, String docName, List<String> adminUsers);
+
+    /**
+     * 新建在线表格文档
+     *
+     * @param accessToken 企微 access_token
+     * @param docName     文档名称
+     * @param adminUsers  文档管理员 userid 列表
+     * @return 新建文档响应（含 docid、url）
+     */
+    WeComCreateDocResponse createSheetDoc(String accessToken, String docName, List<String> adminUsers);
 }

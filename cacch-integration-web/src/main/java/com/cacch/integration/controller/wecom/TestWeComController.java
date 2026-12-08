@@ -3,6 +3,7 @@ package com.cacch.integration.controller.wecom;
 import com.cacch.integration.common.result.Result;
 import com.cacch.integration.convert.wecom.SheetConverter;
 import com.cacch.integration.convert.wecom.WeComDocConverter;
+import com.cacch.integration.dto.wecom.request.CreateSheetDocRequest;
 import com.cacch.integration.dto.wecom.request.CreateSmartSheetDocRequest;
 import com.cacch.integration.dto.wecom.vo.SheetGridDataVO;
 import com.cacch.integration.dto.wecom.vo.SheetInfoVO;
@@ -67,6 +68,18 @@ public class TestWeComController {
     public Result<WeComDocVO> createSmartSheetDoc(@Valid @RequestBody CreateSmartSheetDocRequest request) {
         log.info("收到新建企微智能表格测试请求, docName={}", request.getDocName());
         return Result.success(weComDocConverter.toVO(weComDocManager.createSmartSheetDoc(request.getDocName(), request.getAdminUsers())));
+    }
+
+    /**
+     * 新建企微在线表格文档
+     *
+     * @param request 文档名称与管理员 userid 列表
+     * @return 新建文档的 docId 与访问链接
+     */
+    @PostMapping("/docs/sheets")
+    public Result<WeComDocVO> createSheetDoc(@Valid @RequestBody CreateSheetDocRequest request) {
+        log.info("收到新建企微在线表格测试请求, docName={}", request.getDocName());
+        return Result.success(weComDocConverter.toVO(weComDocManager.createSheetDoc(request.getDocName(), request.getAdminUsers())));
     }
 
     /**

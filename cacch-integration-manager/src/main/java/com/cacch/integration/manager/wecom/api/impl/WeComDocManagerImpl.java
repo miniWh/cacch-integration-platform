@@ -31,21 +31,35 @@ public class WeComDocManagerImpl implements IWeComDocManager {
 
     @Override
     public WeComCreateDocResponse createSmartSheetDoc(String docName, List<String> adminUsers) {
+        return execute("新建智能表格", docName, () -> weComDocService.createSmartSheetDoc(resolveAccessToken(), docName, adminUsers));
+    }
+
+    @Override
+    public WeComCreateDocResponse createSheetDoc(String docName, List<String> adminUsers) {
+        return execute("新建在线表格", docName, () -> weComDocService.createSheetDoc(resolveAccessToken(), docName, adminUsers));
+    }
+
+    private <T> T execute(String action, String docName, DocCall<T> call) {
         try {
-            return weComDocService.createSmartSheetDoc(resolveAccessToken(), docName, adminUsers);
+            return call.run();
         } catch (BizException e) {
-            log.info("【WeComDoc】编排层新建智能表格终止, docName={}, reason={}", docName, e.getMessage());
-            log.error("【WeComDoc】编排层新建智能表格失败, errCode={}, errMsg={}", e.getCode(), e.getMessage());
+            log.info("【WeComDoc】编排层{}终止, docName={}, reason={}", action, docName, e.getMessage());
+            log.error("【WeComDoc】编排层{}失败, errCode={}, errMsg={}", action, e.getCode(), e.getMessage());
             throw e;
         } catch (RestClientException e) {
-            log.info("【WeComDoc】编排层新建智能表格终止, docName={}, reason={}", docName, e.getMessage());
-            log.error("【WeComDoc】编排层新建智能表格 HTTP 异常", e);
-            throw new BizException(ResultCode.INTEGRATION_TIMEOUT, "企业微信新建智能表格超时", e);
+            log.info("【WeComDoc】编排层{}终止, docName={}, reason={}", action, docName, e.getMessage());
+            log.error("【WeComDoc】编排层{} HTTP 异常", action, e);
+            throw new BizException(ResultCode.INTEGRATION_TIMEOUT, "企业微信" + action + "超时", e);
         } catch (Exception e) {
-            log.info("【WeComDoc】编排层新建智能表格终止, docName={}, reason={}", docName, e.getMessage());
-            log.error("【WeComDoc】编排层新建智能表格发生未知异常", e);
-            throw new BizException(ResultCode.SYSTEM_ERROR, "企业微信新建智能表格失败", e);
+            log.info("【WeComDoc】编排层{}终止, docName={}, reason={}", action, docName, e.getMessage());
+            log.error("【WeComDoc】编排层{}发生未知异常", action, e);
+            throw new BizException(ResultCode.SYSTEM_ERROR, "企业微信" + action + "失败", e);
         }
+    }
+
+    @FunctionalInterface
+    private interface DocCall<T> {
+        T run();
     }
 
     private String resolveAccessToken() {
