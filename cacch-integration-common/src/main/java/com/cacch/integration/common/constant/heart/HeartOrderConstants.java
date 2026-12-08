@@ -31,11 +31,6 @@ public final class HeartOrderConstants {
     public static final String SUBMIT_STATUS_PARTIAL = "PARTIAL";
 
     /**
-     * 单轮最多处理条数，防止接口超时
-     */
-    public static final int SUBMIT_MAX_PER_ROUND = 20;
-
-    /**
      * 提交记录状态：处理中（调用 CRM 前预写，返回后更新为终态）
      */
     public static final String RECORD_STATUS_PROCESSING = "PROCESSING";
@@ -136,11 +131,6 @@ public final class HeartOrderConstants {
     public static final String SHEET_COL_PORT_OF_DISCHARGE = "目的港";
 
     /**
-     * 待建订单表格列名：CAC PO
-     */
-    public static final String SHEET_COL_CAC_PO = "CAC PO";
-
-    /**
      * 待建订单表格列名：产品名称
      */
     public static final String SHEET_COL_PRODUCT_NAME = "产品名称";
@@ -154,4 +144,19 @@ public final class HeartOrderConstants {
      * 待建订单表格列名：密度（KG/L）
      */
     public static final String SHEET_COL_DENSITY = "密度";
+
+    /**
+     * 打托方式取值：打托
+     */
+    public static final String PACKING_TYPE_PALLET = "打托";
+
+    /**
+     * 打托方式取值：不打托
+     */
+    public static final String PACKING_TYPE_NO_PALLET = "不打托";
+
+    /**
+     * 打托判断关键字：写入备注的值忽略大小写包含该关键字即视为打托
+     */
+    public static final String PACKING_PALLET_KEYWORD = "pallet";
 }

@@ -38,6 +38,18 @@ public interface IHeartPortService {
     String resolvePortObjectId(String portName, String portType);
 
     /**
+     * 按港口名称查询勤策港口对象名称
+     *
+     * <p>用于在线表格展示：返回勤策港口对象中维护的名称，未匹配时返回 {@code null}。</p>
+     *
+     * @param portName 港口名称关键字（来自 PO 解析的目的港原文或目的地）
+     * @param portType 港口类型标识（启运港 / 目的港），仅用于日志
+     * @return 港口对象名称，未匹配时返回 {@code null}
+     * @throws BizException 查询调用失败（INTEGRATION_ERROR）
+     */
+    String resolvePortName(String portName, String portType);
+
+    /**
      * 按目的地名称查询勤策目的地对象 ID
      *
      * @param destinationName 目的地名称关键字（来自 PO 的 destination_name 列）

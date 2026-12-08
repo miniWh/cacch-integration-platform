@@ -194,6 +194,12 @@ public class HeartPortServiceImpl implements IHeartPortService {
     }
 
     @Override
+    public String resolvePortName(String portName, String portType) {
+        Map<String, Object> record = queryObjectRecord(HeartPortConstants.OBJECT_KEY_PORT, portName, portType);
+        return record == null ? null : toText(record.get(HeartPortConstants.RESPONSE_FIELD_NAME));
+    }
+
+    @Override
     public String resolveDestinationObjectId(String destinationName) {
         Map<String, Object> record = queryObjectRecord(HeartPortConstants.OBJECT_KEY_DESTINATION, destinationName,
                 HeartPortConstants.PORT_TYPE_DESTINATION);

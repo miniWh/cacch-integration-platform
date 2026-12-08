@@ -5,6 +5,7 @@ import com.cacch.integration.common.constant.heart.HeartOrderConstants;
 import com.cacch.integration.common.constant.heart.HeartOrderLogConstants;
 import com.cacch.integration.common.constant.heart.HeartPoParseConstants;
 import com.cacch.integration.common.constant.heart.HeartPoRuleConstants;
+import com.cacch.integration.common.constant.heart.HeartPortConstants;
 import com.cacch.integration.common.dto.heart.HeartMailPullResult;
 import com.cacch.integration.common.dto.heart.HeartOrderBatchSubmitResult;
 import com.cacch.integration.common.dto.heart.HeartOrderItemSubmitResult;
@@ -32,6 +33,7 @@ import com.cacch.integration.manager.heart.flow.HeartFlowContext;
 import com.cacch.integration.manager.heart.flow.HeartFlowExecutor;
 import com.cacch.integration.manager.heart.flow.HeartFlowStage;
 import com.cacch.integration.service.heart.api.IHeartMailService;
+import com.cacch.integration.service.heart.api.IHeartPortService;
 import com.cacch.integration.service.heart.api.IHeartPoParseService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -76,6 +78,8 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     private final IHeartMailService heartMailService;
 
     private final IHeartPoParseService heartPoParseService;
+
+    private final IHeartPortService heartPortService;
 
     private final HeartFlowExecutor heartFlowExecutor;
 
@@ -187,6 +191,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * <p>数据来源为已入库邮件，解析结果不落库；仅写入成功的邮件标记为已解析。
      * 每条明细一行、主表字段每行重复；按列名匹配写入，未匹配列与空值跳过；
      * PO 明细品名未命中固定数据时仅阻塞该 PO 并告警，同邮件其余 PO 照常写入；
+     * 目的港按勤策港口对象查询结果写入，打托方式按本轮写入备注的值判断；
      * 无有效待写入记录按解析失败处理（累计重试次数，超限转人工复核）；
      * 写入失败仅记日志并保持邮件原状态，下轮重试，不阻断同轮其余邮件。</p>
      *
@@ -263,7 +268,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * 将 AI 解析结果按明细展开为待写入记录
      *
      * <p>PO 任一明细的产品名称未命中固定数据时，仅阻塞该 PO（记日志 + 告警），
-     * 同邮件其余 PO 照常组装写入。</p>
+     * 同邮件其余 PO 照常组装写入；每个 PO 组装前查询一次勤策目的港名称。</p>
      *
      * @param fieldTitles 子表现有列名集合
      * @param mail        PO 所属邮件，用于日志与告警定位
@@ -294,9 +299,10 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 alertProductUnmatched(mail, po, unmatchedProductNames);
                 continue;
             }
+            String dischargePortName = resolveDischargePortName(po);
             for (HeartPoItemInfo item : items) {
                 recordNo++;
-                WeComRecordWriteItem record = buildWriteItem(fieldTitles, po, item, recordNo);
+                WeComRecordWriteItem record = buildWriteItem(fieldTitles, po, item, recordNo, dischargePortName);
                 if (record == null) {
                     skipped++;
                 } else {
@@ -312,15 +318,16 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     /**
      * 组装单条待写入记录，列名即写入接口的 key
      *
-     * @param fieldTitles 子表现有列名集合
-     * @param po          PO 解析结果
-     * @param item        明细行
-     * @param recordNo    记录序号
+     * @param fieldTitles       子表现有列名集合
+     * @param po                PO 解析结果
+     * @param item              明细行
+     * @param recordNo          记录序号
+     * @param dischargePortName 勤策港口对象查询命中的目的港名称，未命中为 {@code null}
      * @return 待写入记录；无任何可写字段时返回 {@code null}
      */
     private WeComRecordWriteItem buildWriteItem(Set<String> fieldTitles, HeartPoInfo po,
-                                                HeartPoItemInfo item, int recordNo) {
-        Map<String, String> titleValues = buildRecordValues(po, item);
+                                                HeartPoItemInfo item, int recordNo, String dischargePortName) {
+        Map<String, String> titleValues = buildRecordValues(po, item, dischargePortName);
         Map<String, Object> values = new LinkedHashMap<>();
         int skipped = 0;
         for (Map.Entry<String, String> entry : titleValues.entrySet()) {
@@ -347,22 +354,25 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     /**
      * 组装单条记录的「字段名 → 文本值」，空值不写入
      *
-     * <p>产品名称命中固定数据时，规格以枚举为准，并补充单箱毛重、密度。</p>
+     * <p>产品名称命中固定数据时，规格以枚举为准，并补充单箱毛重、密度；
+     * 打托方式按本轮写入备注的值判断（不读取在线表格备注列）；
+     * 目的港优先写勤策港口对象名称，未命中时沿用解析原文。</p>
      *
-     * @param po   PO 解析结果
-     * @param item 明细行
+     * @param po                PO 解析结果
+     * @param item              明细行
+     * @param dischargePortName 勤策港口对象查询命中的目的港名称，未命中为 {@code null}
      * @return 按表格列顺序排列的字段值
      */
-    private Map<String, String> buildRecordValues(HeartPoInfo po, HeartPoItemInfo item) {
+    private Map<String, String> buildRecordValues(HeartPoInfo po, HeartPoItemInfo item, String dischargePortName) {
         Map<String, String> values = new LinkedHashMap<>();
         putIfText(values, HeartOrderConstants.SHEET_COL_PO, po.getPoNo());
         putIfText(values, HeartOrderConstants.SHEET_COL_CONTAINER, resolveContainerLabel(po));
-        putIfText(values, HeartOrderConstants.SHEET_COL_REMARK,
-                StringUtils.hasText(item.getRemark()) ? item.getRemark() : po.getRemark());
+        String remark = StringUtils.hasText(item.getRemark()) ? item.getRemark() : po.getRemark();
+        putIfText(values, HeartOrderConstants.SHEET_COL_REMARK, remark);
         putIfText(values, HeartOrderConstants.SHEET_COL_UNIT_PRICE, formatDecimal(item.getUnitPrice(), 2));
         putIfText(values, HeartOrderConstants.SHEET_COL_VOLUME, formatDecimal(item.getVolume(), 2));
         putIfText(values, HeartOrderConstants.SHEET_COL_PORT_OF_LOADING, po.getPortOfLoading());
-        putIfText(values, HeartOrderConstants.SHEET_COL_PACKING_TYPE, po.getPackingType());
+        putIfText(values, HeartOrderConstants.SHEET_COL_PACKING_TYPE, resolvePackingType(remark));
         putIfText(values, HeartOrderConstants.SHEET_COL_ETD, po.getEtd());
         putIfText(values, HeartOrderConstants.SHEET_COL_LITERS, formatDecimal(item.getQuantity(), 0));
         putIfText(values, HeartOrderConstants.SHEET_COL_AMOUNT, formatDecimal(item.getAmount(), 2));
@@ -377,9 +387,65 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         putIfText(values, HeartOrderConstants.SHEET_COL_SHIPPING_LINE, po.getShippingLine());
         putIfText(values, HeartOrderConstants.SHEET_COL_CARTONS,
                 item.getCartons() == null ? null : String.valueOf(item.getCartons()));
-        putIfText(values, HeartOrderConstants.SHEET_COL_PORT_OF_DISCHARGE, po.getPortOfDischarge());
+        putIfText(values, HeartOrderConstants.SHEET_COL_PORT_OF_DISCHARGE,
+                StringUtils.hasText(dischargePortName) ? dischargePortName : po.getPortOfDischarge());
         putIfText(values, HeartOrderConstants.SHEET_COL_PRODUCT_NAME, item.getProductName());
         return values;
+    }
+
+    /**
+     * 查询 PO 的目的港名称（勤策港口对象）
+     *
+     * <p>关键字依次为 AI 解析的目的港原文、目的地，任一命中即返回港口对象名称；
+     * 查询异常仅记 ERROR 并返回 {@code null}，由调用方沿用解析原文，不阻断写表。</p>
+     *
+     * @param po PO 解析结果
+     * @return 命中的港口对象名称；未命中或查询异常时返回 {@code null}
+     */
+    private String resolveDischargePortName(HeartPoInfo po) {
+        List<String> keywords = new ArrayList<>(2);
+        if (StringUtils.hasText(po.getPortOfDischarge())) {
+            keywords.add(po.getPortOfDischarge().trim());
+        }
+        if (StringUtils.hasText(po.getDestination())) {
+            String destination = po.getDestination().trim();
+            if (!keywords.contains(destination)) {
+                keywords.add(destination);
+            }
+        }
+        if (keywords.isEmpty()) {
+            log.info("【{}】目的港与目的地均为空, 跳过港口对象查询, poNo={}", HeartOrderLogConstants.LOG_BIZ, po.getPoNo());
+            return null;
+        }
+        try {
+            for (String keyword : keywords) {
+                String portName = heartPortService.resolvePortName(keyword, HeartPortConstants.PORT_TYPE_DISCHARGE);
+                if (StringUtils.hasText(portName)) {
+                    log.info("【{}】目的港对象查询命中, poNo={}, keyword={}, portName={}",
+                            HeartOrderLogConstants.LOG_BIZ, po.getPoNo(), keyword, portName);
+                    return portName;
+                }
+            }
+        } catch (BizException e) {
+            log.error("【{}】目的港对象查询异常, 沿用解析原文, poNo={}, keywords={}",
+                    HeartOrderLogConstants.LOG_BIZ, po.getPoNo(), keywords, e);
+            return null;
+        }
+        log.info("【{}】目的港对象未匹配, 沿用解析原文, poNo={}, keywords={}",
+                HeartOrderLogConstants.LOG_BIZ, po.getPoNo(), keywords);
+        return null;
+    }
+
+    /**
+     * 按本轮写入备注的值判断打托方式：忽略大小写包含 pallet 关键字视为打托
+     *
+     * @param remark 本轮写入「备注」列的值
+     * @return 打托 / 不打托
+     */
+    private String resolvePackingType(String remark) {
+        boolean palletized = StringUtils.hasText(remark) && remark.toUpperCase(Locale.ROOT)
+                .contains(HeartOrderConstants.PACKING_PALLET_KEYWORD.toUpperCase(Locale.ROOT));
+        return palletized ? HeartOrderConstants.PACKING_TYPE_PALLET : HeartOrderConstants.PACKING_TYPE_NO_PALLET;
     }
 
     /**
