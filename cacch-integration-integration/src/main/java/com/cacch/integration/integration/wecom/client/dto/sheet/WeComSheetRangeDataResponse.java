@@ -16,16 +16,11 @@ import java.util.List;
 @EqualsAndHashCode(callSuper = true)
 public class WeComSheetRangeDataResponse extends WeComBaseResponse {
 
-    private WeComSheetRangeData data;
-
     /**
-     * 区域数据外层包装
+     * 表格网格数据（接口实际返回在顶层 grid_data 字段）
      */
-    @Data
-    public static class WeComSheetRangeData {
-
-        private WeComGridData result;
-    }
+    @JsonProperty("grid_data")
+    private WeComGridData gridData;
 
     /**
      * 表格网格数据

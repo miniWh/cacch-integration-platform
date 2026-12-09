@@ -94,11 +94,10 @@ public class WeComSheetManagerImpl implements IWeComSheetManager {
      * 提取区域数据响应中的行列表
      */
     private static List<WeComSheetRangeDataResponse.WeComRowData> extractRows(WeComSheetRangeDataResponse response) {
-        if (response == null || response.getData() == null || response.getData().getResult() == null
-                || response.getData().getResult().getRows() == null) {
+        if (response == null || response.getGridData() == null || response.getGridData().getRows() == null) {
             return List.of();
         }
-        return response.getData().getResult().getRows();
+        return response.getGridData().getRows();
     }
 
     /**

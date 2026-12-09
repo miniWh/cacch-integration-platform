@@ -45,9 +45,9 @@ public interface SheetConverter {
     List<SheetCellVO> toCellVOList(List<WeComSheetRangeDataResponse.WeComCellData> cells);
 
     default SheetGridDataVO toGridDataVO(WeComSheetRangeDataResponse response) {
-        if (response == null || response.getData() == null) {
+        if (response == null || response.getGridData() == null) {
             return null;
         }
-        return toGridDataVO(response.getData().getResult());
+        return toGridDataVO(response.getGridData());
     }
 }
