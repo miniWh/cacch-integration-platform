@@ -143,6 +143,11 @@ public final class HeartOrderConstants {
     public static final String SHEET_COL_DENSITY = "密度";
 
     /**
+     * 待建订单表格列名：净重（L 列升数 × 密度，四舍五入取整，KG）
+     */
+    public static final String SHEET_COL_NET_WEIGHT = "净重";
+
+    /**
      * 待建订单表格列名：创建时间（写入时刻，yyyy-MM-dd HH:mm:ss）
      */
     public static final String SHEET_COL_CREATED_TIME = "创建时间";

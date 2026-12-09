@@ -388,7 +388,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     /**
      * 组装单条记录的「字段名 → 文本值」，空值不写入
      *
-     * <p>产品名称命中固定数据时，规格以枚举为准，并补充单箱毛重、密度；
+     * <p>产品名称命中固定数据时，规格以枚举为准，并补充单箱毛重、密度，净重按 L 列升数 × 密度四舍五入取整；
      * 打托方式按本轮写入备注的值判断（不读取在线表格备注列）；
      * 目的港优先写勤策港口对象名称，未命中时沿用解析原文；体积按升数占比计算。</p>
      *
@@ -410,13 +410,15 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         putIfText(values, HeartOrderConstants.SHEET_COL_PORT_OF_LOADING, po.getPortOfLoading());
         putIfText(values, HeartOrderConstants.SHEET_COL_PACKING_TYPE, resolvePackingType(remark));
         putIfText(values, HeartOrderConstants.SHEET_COL_ETD, po.getEtd());
-        putIfText(values, HeartOrderConstants.SHEET_COL_LITERS, formatDecimal(item.getQuantity(), 0));
+        String liters = formatDecimal(item.getQuantity(), 0);
+        putIfText(values, HeartOrderConstants.SHEET_COL_LITERS, liters);
         putIfText(values, HeartOrderConstants.SHEET_COL_AMOUNT, formatDecimal(item.getAmount(), 2));
         HeartProductFixedDataEnum fixedData = HeartProductFixedDataEnum.match(item.getProductName());
         if (fixedData != null) {
             putIfText(values, HeartOrderConstants.SHEET_COL_SPEC, fixedData.getSpec());
             putIfText(values, HeartOrderConstants.SHEET_COL_CARTON_GROSS_WEIGHT, fixedData.getCartonWeight());
             putIfText(values, HeartOrderConstants.SHEET_COL_DENSITY, fixedData.getDensity());
+            putIfText(values, HeartOrderConstants.SHEET_COL_NET_WEIGHT, resolveNetWeight(liters, fixedData.getDensity()));
         } else {
             putIfText(values, HeartOrderConstants.SHEET_COL_SPEC, item.getProductCode());
         }
@@ -558,6 +560,26 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      */
     private String formatDecimal(BigDecimal value, int scale) {
         return value == null ? null : value.setScale(scale, RoundingMode.HALF_UP).toPlainString();
+    }
+
+    /**
+     * 计算净重：L 列升数 × 密度，四舍五入取整
+     *
+     * @param liters  L 列写入值（已取整的升数文本）
+     * @param density 密度文本（KG/L）
+     * @return 净重文本；升数或密度为空、非数值时记 INFO 日志并返回 {@code null}，该行净重留空
+     */
+    private String resolveNetWeight(String liters, String density) {
+        if (!StringUtils.hasText(liters) || !StringUtils.hasText(density)) {
+            log.info("【{}】净重计算跳过, 升数或密度为空, liters={}, density={}", HeartOrderLogConstants.LOG_BIZ, liters, density);
+            return null;
+        }
+        try {
+            return new BigDecimal(liters.trim()).multiply(new BigDecimal(density.trim())).setScale(0, RoundingMode.HALF_UP).toPlainString();
+        } catch (NumberFormatException e) {
+            log.info("【{}】净重计算跳过, 升数或密度非数值, liters={}, density={}", HeartOrderLogConstants.LOG_BIZ, liters, density);
+            return null;
+        }
     }
 
     /**
