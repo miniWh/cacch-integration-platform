@@ -168,6 +168,16 @@ public final class HeartOrderConstants {
     public static final BigDecimal EMPTY_CARTON_LARGE_SPEC_LITERS = new BigDecimal("20");
 
     /**
+     * 待建订单表格列名：净重+纸箱（净重 + 单套空箱重量 × 空箱套数，四舍五入取整，KG）
+     */
+    public static final String SHEET_COL_NET_WEIGHT_WITH_CARTON = "净重+纸箱";
+
+    /**
+     * 单套空箱重量（KG），由公式 3 ÷ 5 换算
+     */
+    public static final BigDecimal EMPTY_CARTON_WEIGHT_KG = new BigDecimal("0.6");
+
+    /**
      * 待建订单表格列名：创建时间（写入时刻，yyyy-MM-dd HH:mm:ss）
      */
     public static final String SHEET_COL_CREATED_TIME = "创建时间";

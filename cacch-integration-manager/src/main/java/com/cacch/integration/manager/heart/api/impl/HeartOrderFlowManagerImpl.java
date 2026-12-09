@@ -390,6 +390,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      *
      * <p>产品名称命中固定数据时，规格以枚举为准，并补充单箱毛重、密度，净重按 L 列升数 × 密度四舍五入取整；
      * 空箱套数：单件容量 < 20L 的产品默认 5，PO 仅 1 条明细时为 10，>= 20L（含桶装）为 0，特殊备注由人工调整；
+     * 净重+纸箱 = 净重 + 单套空箱重量 × 空箱套数，四舍五入取整，任一入参为空时留空；
      * 打托方式按本轮写入备注的值判断（不读取在线表格备注列）；
      * 目的港优先写勤策港口对象名称，未命中时沿用解析原文；体积按升数占比计算。</p>
      *
@@ -419,8 +420,12 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             putIfText(values, HeartOrderConstants.SHEET_COL_SPEC, fixedData.getSpec());
             putIfText(values, HeartOrderConstants.SHEET_COL_CARTON_GROSS_WEIGHT, fixedData.getCartonWeight());
             putIfText(values, HeartOrderConstants.SHEET_COL_DENSITY, fixedData.getDensity());
-            putIfText(values, HeartOrderConstants.SHEET_COL_NET_WEIGHT, resolveNetWeight(liters, fixedData.getDensity()));
-            putIfText(values, HeartOrderConstants.SHEET_COL_EMPTY_CARTONS, resolveEmptyCartons(po, fixedData));
+            String netWeight = resolveNetWeight(liters, fixedData.getDensity());
+            String emptyCartons = resolveEmptyCartons(po, fixedData);
+            putIfText(values, HeartOrderConstants.SHEET_COL_NET_WEIGHT, netWeight);
+            putIfText(values, HeartOrderConstants.SHEET_COL_EMPTY_CARTONS, emptyCartons);
+            putIfText(values, HeartOrderConstants.SHEET_COL_NET_WEIGHT_WITH_CARTON,
+                    resolveNetWeightWithCarton(netWeight, emptyCartons));
         } else {
             putIfText(values, HeartOrderConstants.SHEET_COL_SPEC, item.getProductCode());
         }
@@ -608,6 +613,25 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 ? HeartOrderConstants.EMPTY_CARTON_SINGLE_ITEM_DEFAULT
                 : HeartOrderConstants.EMPTY_CARTON_DEFAULT;
         return String.valueOf(defaultCount);
+    }
+
+    /**
+     * 计算净重+纸箱：净重 + 单套空箱重量 × 空箱套数，四舍五入取整
+     *
+     * @param netWeight    本次写入「净重」列的取整值
+     * @param emptyCartons 本次写入「空箱套数」列的值
+     * @return 净重+纸箱文本；净重或空箱套数为空时记 INFO 日志并返回 {@code null}，该行留空
+     */
+    private String resolveNetWeightWithCarton(String netWeight, String emptyCartons) {
+        if (!StringUtils.hasText(netWeight) || !StringUtils.hasText(emptyCartons)) {
+            log.info("【{}】净重+纸箱计算跳过, 净重或空箱套数为空, netWeight={}, emptyCartons={}",
+                    HeartOrderLogConstants.LOG_BIZ, netWeight, emptyCartons);
+            return null;
+        }
+        return new BigDecimal(netWeight.trim())
+                .add(HeartOrderConstants.EMPTY_CARTON_WEIGHT_KG.multiply(new BigDecimal(emptyCartons.trim())))
+                .setScale(0, RoundingMode.HALF_UP)
+                .toPlainString();
     }
 
     /**
