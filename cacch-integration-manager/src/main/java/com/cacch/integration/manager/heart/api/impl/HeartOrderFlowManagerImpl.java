@@ -389,6 +389,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * 组装单条记录的「字段名 → 文本值」，空值不写入
      *
      * <p>产品名称命中固定数据时，规格以枚举为准，并补充单箱毛重、密度，净重按 L 列升数 × 密度四舍五入取整；
+     * 空箱套数：单件容量 < 20L 的产品默认 5，PO 仅 1 条明细时为 10，>= 20L（含桶装）为 0，特殊备注由人工调整；
      * 打托方式按本轮写入备注的值判断（不读取在线表格备注列）；
      * 目的港优先写勤策港口对象名称，未命中时沿用解析原文；体积按升数占比计算。</p>
      *
@@ -419,6 +420,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             putIfText(values, HeartOrderConstants.SHEET_COL_CARTON_GROSS_WEIGHT, fixedData.getCartonWeight());
             putIfText(values, HeartOrderConstants.SHEET_COL_DENSITY, fixedData.getDensity());
             putIfText(values, HeartOrderConstants.SHEET_COL_NET_WEIGHT, resolveNetWeight(liters, fixedData.getDensity()));
+            putIfText(values, HeartOrderConstants.SHEET_COL_EMPTY_CARTONS, resolveEmptyCartons(po, fixedData));
         } else {
             putIfText(values, HeartOrderConstants.SHEET_COL_SPEC, item.getProductCode());
         }
@@ -580,6 +582,32 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             log.info("【{}】净重计算跳过, 升数或密度非数值, liters={}, density={}", HeartOrderLogConstants.LOG_BIZ, liters, density);
             return null;
         }
+    }
+
+    /**
+     * 计算空箱套数：单件容量 < 20L 的产品默认 5，PO 仅有 1 条明细时为 10；>= 20L（含桶装）为 0
+     *
+     * <p>特殊备注（如不要空箱）不做识别，由人工在在线表格中调整。</p>
+     *
+     * @param po        PO 解析结果，用于判断明细行数
+     * @param fixedData 命中的产品固定数据
+     * @return 空箱套数文本；规格无法解析单件容量时记 INFO 日志并返回 {@code null}
+     */
+    private String resolveEmptyCartons(HeartPoInfo po, HeartProductFixedDataEnum fixedData) {
+        BigDecimal unitLiters = fixedData.unitLiters();
+        if (unitLiters == null) {
+            log.info("【{}】空箱套数计算跳过, 规格无法解析单件容量, poNo={}, product={}, spec={}",
+                    HeartOrderLogConstants.LOG_BIZ, po.getPoNo(), fixedData.getProductName(), fixedData.getSpec());
+            return null;
+        }
+        if (unitLiters.compareTo(HeartOrderConstants.EMPTY_CARTON_LARGE_SPEC_LITERS) >= 0) {
+            return "0";
+        }
+        int itemCount = po.getItems() == null ? 0 : po.getItems().size();
+        int defaultCount = itemCount == 1
+                ? HeartOrderConstants.EMPTY_CARTON_SINGLE_ITEM_DEFAULT
+                : HeartOrderConstants.EMPTY_CARTON_DEFAULT;
+        return String.valueOf(defaultCount);
     }
 
     /**

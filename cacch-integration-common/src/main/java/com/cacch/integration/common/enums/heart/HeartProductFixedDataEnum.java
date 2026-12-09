@@ -3,6 +3,9 @@ package com.cacch.integration.common.enums.heart;
 import lombok.Getter;
 import org.springframework.util.StringUtils;
 
+import java.math.BigDecimal;
+
+import java.math.RoundingMode;
 import java.util.Locale;
 
 /**
@@ -183,6 +186,36 @@ public enum HeartProductFixedDataEnum {
         this.spec = spec;
         this.cartonWeight = cartonWeight;
         this.density = density;
+    }
+
+    /**
+     * 解析规格中的单件容量（L）
+     *
+     * <p>规格格式为「容量×单箱数」，容量单位：ML 按千分之一升计，L 为升，D 为桶装（按升计）；
+     * 如 500ML×20 → 0.5、1L×12 → 1、200D×1 → 200。</p>
+     *
+     * @return 单件容量（L）；规格为空或格式不符时返回 {@code null}
+     */
+    public BigDecimal unitLiters() {
+        int separatorIndex = spec == null ? -1 : spec.indexOf('×');
+        if (separatorIndex <= 0) {
+            return null;
+        }
+        String capacity = spec.substring(0, separatorIndex).trim().toUpperCase(Locale.ROOT);
+        BigDecimal divisor = BigDecimal.ONE;
+        if (capacity.endsWith("ML")) {
+            capacity = capacity.substring(0, capacity.length() - 2);
+            divisor = BigDecimal.valueOf(1000);
+        } else if (capacity.endsWith("L") || capacity.endsWith("D")) {
+            capacity = capacity.substring(0, capacity.length() - 1);
+        } else {
+            return null;
+        }
+        try {
+            return new BigDecimal(capacity.trim()).divide(divisor, RoundingMode.HALF_UP);
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     /**

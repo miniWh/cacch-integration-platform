@@ -148,6 +148,26 @@ public final class HeartOrderConstants {
     public static final String SHEET_COL_NET_WEIGHT = "净重";
 
     /**
+     * 待建订单表格列名：空箱套数
+     */
+    public static final String SHEET_COL_EMPTY_CARTONS = "空箱套数";
+
+    /**
+     * 空箱套数默认值：单件容量 < 20L 的产品每个规格 5 个
+     */
+    public static final int EMPTY_CARTON_DEFAULT = 5;
+
+    /**
+     * 空箱套数默认值：PO 仅有 1 条明细时 10 个
+     */
+    public static final int EMPTY_CARTON_SINGLE_ITEM_DEFAULT = 10;
+
+    /**
+     * 空箱套数大规格阈值（L）：单件容量 >= 该值时为 0（含桶装）
+     */
+    public static final BigDecimal EMPTY_CARTON_LARGE_SPEC_LITERS = new BigDecimal("20");
+
+    /**
      * 待建订单表格列名：创建时间（写入时刻，yyyy-MM-dd HH:mm:ss）
      */
     public static final String SHEET_COL_CREATED_TIME = "创建时间";
