@@ -209,6 +209,11 @@ public final class HeartOrderConstants {
     public static final String SHEET_COL_TOTAL_FEE = "费用总计";
 
     /**
+     * 待建订单表格列名：成本计算
+     */
+    public static final String SHEET_COL_COST = "成本计算";
+
+    /**
      * 单套空箱重量（KG），由公式 3 ÷ 5 换算
      */
     public static final BigDecimal EMPTY_CARTON_WEIGHT_KG = new BigDecimal("0.6");
@@ -327,4 +332,9 @@ public final class HeartOrderConstants {
      * 其它杂费除数：中信保 ÷ 该值
      */
     public static final BigDecimal OTHER_FEE_DIVISOR = new BigDecimal("6.7");
+
+    /**
+     * 成本计算扣减比例：总价 × 该比例后从总价中扣减
+     */
+    public static final BigDecimal COST_DEDUCTION_RATE = new BigDecimal("0.0315");
 }

@@ -400,6 +400,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * 中信保 =（总价 − 不打托单价 × L × 扣减系数）× 费率 × 比例系数，保留两位小数，任一入参为空时留空，结果为负时按公式原样写入；
      * 其它杂费 = 中信保 ÷ 除数，保留两位小数，中信保为空时留空，结果为负时按公式原样写入；
      * 费用总计 = 包干费 + 中信保 + 其它杂费，保留两位小数，任一入参为空时留空，结果可为负；
+     * 成本计算 =（总价 − 费用总计 − 总价 × 扣减比例）÷ L，保留两位小数，任一入参为空或 L 为 0 时留空，结果可为负；
      * 目的港优先写勤策港口对象名称，未命中时沿用解析原文；体积按升数占比计算。</p>
      *
      * @param po                PO 解析结果
@@ -435,7 +436,9 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         putIfText(values, HeartOrderConstants.SHEET_COL_SINOSURE, sinosure);
         String otherFee = resolveOtherFee(sinosure);
         putIfText(values, HeartOrderConstants.SHEET_COL_OTHER_FEE, otherFee);
-        putIfText(values, HeartOrderConstants.SHEET_COL_TOTAL_FEE, resolveTotalFee(lumpSumFee, sinosure, otherFee));
+        String totalFee = resolveTotalFee(lumpSumFee, sinosure, otherFee);
+        putIfText(values, HeartOrderConstants.SHEET_COL_TOTAL_FEE, totalFee);
+        putIfText(values, HeartOrderConstants.SHEET_COL_COST, resolveCost(totalPrice, totalFee, liters));
         String cartons = item.getCartons() == null ? null : String.valueOf(item.getCartons());
         HeartProductFixedDataEnum fixedData = HeartProductFixedDataEnum.match(item.getProductName());
         if (fixedData != null) {
@@ -996,6 +999,28 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 .add(new BigDecimal(sinosure.trim()))
                 .add(new BigDecimal(otherFee.trim()))
                 .setScale(2, RoundingMode.HALF_UP)
+                .toPlainString();
+    }
+
+    /**
+     * 计算成本：（总价 − 费用总计 − 总价 × 扣减比例）÷ L，保留两位小数
+     *
+     * @param totalPrice 本次写入「总价」列的值
+     * @param totalFee   本次写入「费用总计」列的值
+     * @param liters     本次写入「L」列的值
+     * @return 成本文本，按公式计算可为负数；任一入参为空或 L 为 0 时记 INFO 日志并返回 {@code null}，该行留空
+     */
+    private String resolveCost(String totalPrice, String totalFee, String liters) {
+        if (!StringUtils.hasText(totalPrice) || !StringUtils.hasText(totalFee) || !StringUtils.hasText(liters)
+                || new BigDecimal(liters.trim()).signum() == 0) {
+            log.info("【{}】成本计算跳过, 总价、费用总计或 L 为空或 L 为 0, totalPrice={}, totalFee={}, liters={}",
+                    HeartOrderLogConstants.LOG_BIZ, totalPrice, totalFee, liters);
+            return null;
+        }
+        BigDecimal total = new BigDecimal(totalPrice.trim());
+        return total.subtract(new BigDecimal(totalFee.trim()))
+                .subtract(total.multiply(HeartOrderConstants.COST_DEDUCTION_RATE))
+                .divide(new BigDecimal(liters.trim()), 2, RoundingMode.HALF_UP)
                 .toPlainString();
     }
 
