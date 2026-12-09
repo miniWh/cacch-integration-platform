@@ -6,6 +6,7 @@ import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.common.result.ResultCode;
 import com.cacch.integration.integration.wecom.client.WeComSheetClient;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetBatchUpdateRequest;
+import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetCellFormat;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetPropertiesRequest;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetPropertiesResponse;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetRangeDataRequest;
@@ -16,6 +17,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+import org.springframework.util.CollectionUtils;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -66,10 +68,11 @@ public class WeComSheetServiceImpl implements IWeComSheetService {
     }
 
     @Override
-    public void updateRange(String accessToken, String docId, String sheetId,
-                            int startRow, int startColumn, List<List<String>> rows) {
+    public void updateRange(String accessToken, String docId, String sheetId, int startRow, int startColumn,
+                            List<List<String>> rows, List<WeComSheetCellFormat> cellFormats) {
         String action = "修改表格内容";
-        WeComSheetBatchUpdateRequest request = buildUpdateRequest(docId, sheetId, startRow, startColumn, rows, action);
+        WeComSheetBatchUpdateRequest request = buildUpdateRequest(docId, sheetId, startRow, startColumn, rows,
+                cellFormats, action);
         try {
             assertWeComSuccess(weComSheetClient.batchUpdate(accessToken, request), action);
         } catch (BizException e) {
@@ -78,11 +81,13 @@ public class WeComSheetServiceImpl implements IWeComSheetService {
     }
 
     /**
-     * 组装修改请求并校验单次写入上限（行 <= 1000、列 <= 200、单元格 <= 10000）
+     * 组装修改请求并校验单次写入上限（行 <= 1000、列 <= 200、单元格 <= 10000）；
+     * 按列为单元格附带文字样式，样式为 null 的列不传
      */
     private WeComSheetBatchUpdateRequest buildUpdateRequest(String docId, String sheetId, int startRow, int startColumn,
-                                                            List<List<String>> rows, String action) {
-        if (rows == null || rows.isEmpty()) {
+                                                            List<List<String>> rows, List<WeComSheetCellFormat> cellFormats,
+                                                            String action) {
+        if (CollectionUtils.isEmpty(rows)) {
             throw new BizException(ResultCode.PARAM_INVALID, "企业微信在线表格" + action + "无待写入行");
         }
         int maxColumns = 0;
@@ -103,9 +108,10 @@ public class WeComSheetServiceImpl implements IWeComSheetService {
         for (List<String> row : rows) {
             List<WeComSheetBatchUpdateRequest.CellData> cellList = new ArrayList<>(row == null ? 0 : row.size());
             if (row != null) {
-                for (String text : row) {
+                for (int column = 0; column < row.size(); column++) {
                     cellList.add(WeComSheetBatchUpdateRequest.CellData.builder()
-                            .cellValue(WeComSheetBatchUpdateRequest.CellValue.builder().text(text).build())
+                            .cellValue(WeComSheetBatchUpdateRequest.CellValue.builder().text(row.get(column)).build())
+                            .cellFormat(cellFormats != null && column < cellFormats.size() ? cellFormats.get(column) : null)
                             .build());
                 }
             }

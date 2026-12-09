@@ -19,6 +19,7 @@ import com.cacch.integration.common.result.ResultCode;
 import com.cacch.integration.entity.heart.HeartMailDO;
 import com.cacch.integration.integration.heart.client.dto.HeartPoInfo;
 import com.cacch.integration.integration.heart.client.dto.HeartPoItemInfo;
+import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetCellFormat;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetPropertiesResponse;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetProperty;
 import com.cacch.integration.manager.heart.api.IHeartOrderFlowManager;
@@ -260,6 +261,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         }
         int rowsPerBatch = Math.max(1, Math.min(WeComSheetConstants.UPDATE_MAX_ROWS,
                 WeComSheetConstants.UPDATE_MAX_CELLS / Math.max(1, width)));
+        List<WeComSheetCellFormat> cellFormats = readTemplateCellFormats(sheet, startRow, width);
         int offset = 0;
         while (offset < records.size()) {
             List<Map<String, String>> batch = records.subList(offset, Math.min(offset + rowsPerBatch, records.size()));
@@ -272,10 +274,28 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 }
                 rows.add(List.of(row));
             }
-            weComSheetManager.updateRange(sheet.docId(), sheet.sheetId(), startRow + offset, 0, rows);
+            weComSheetManager.updateRange(sheet.docId(), sheet.sheetId(), startRow + offset, 0, rows, cellFormats);
             offset += batch.size();
         }
         return records.size();
+    }
+
+    /**
+     * 读取写入起始行各列的现有样式（模板预留行），同一批写入的各行均套用该样式；读取失败仅记 WARN 并按仅文本写入
+     *
+     * @param sheet    待建订单子表布局
+     * @param startRow 写入起始行编号，从 0 开始
+     * @param width    写入列数
+     * @return 按列的单元格样式列表；读取失败返回 null
+     */
+    private List<WeComSheetCellFormat> readTemplateCellFormats(HeartSheetLayout sheet, int startRow, int width) {
+        try {
+            return weComSheetManager.getRangeCellFormats(sheet.docId(), sheet.sheetId(), startRow, width);
+        } catch (Exception e) {
+            log.warn("【{}】写入行样式读取失败, 按仅文本写入, sheetId={}, row={}, reason={}",
+                    HeartOrderLogConstants.LOG_BIZ, sheet.sheetId(), startRow, e.getMessage());
+            return null;
+        }
     }
 
     /**

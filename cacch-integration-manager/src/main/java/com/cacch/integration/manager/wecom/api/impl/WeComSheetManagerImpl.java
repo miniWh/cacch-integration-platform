@@ -5,6 +5,7 @@ import com.cacch.integration.common.config.wecom.WeComProperties;
 import com.cacch.integration.common.constant.wecom.WeComSheetConstants;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.common.result.ResultCode;
+import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetCellFormat;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetPropertiesResponse;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetRangeDataResponse;
 import com.cacch.integration.manager.wecom.api.IWeComSheetManager;
@@ -18,6 +19,7 @@ import org.springframework.web.client.RestClientException;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * 企业微信在线表格编排实现 — 使用自建应用配置获取 access_token 后调用 Service
@@ -44,9 +46,10 @@ public class WeComSheetManagerImpl implements IWeComSheetManager {
     }
 
     @Override
-    public void updateRange(String docId, String sheetId, int startRow, int startColumn, List<List<String>> rows) {
+    public void updateRange(String docId, String sheetId, int startRow, int startColumn, List<List<String>> rows,
+                            List<WeComSheetCellFormat> cellFormats) {
         execute("修改表格内容", () -> {
-            weComSheetService.updateRange(resolveAccessToken(), docId, sheetId, startRow, startColumn, rows);
+            weComSheetService.updateRange(resolveAccessToken(), docId, sheetId, startRow, startColumn, rows, cellFormats);
             return null;
         });
     }
@@ -88,6 +91,22 @@ public class WeComSheetManagerImpl implements IWeComSheetManager {
         }
         log.info("【WeComSheet】表头读取完成, sheetId={}, 列数={}", sheetId, titles.size());
         return titles;
+    }
+
+    @Override
+    public List<WeComSheetCellFormat> getRangeCellFormats(String docId, String sheetId, int startRow, int columnCount) {
+        int columns = Math.max(1, columnCount);
+        int rowNumber = startRow + 1;
+        String range = toColumnName(0) + rowNumber + ":" + toColumnName(columns - 1) + rowNumber;
+        List<WeComSheetRangeDataResponse.WeComRowData> rows = extractRows(getSheetRangeData(docId, sheetId, range));
+        List<WeComSheetRangeDataResponse.WeComCellData> cells =
+                rows.isEmpty() || rows.getFirst().getValues() == null ? List.of() : rows.getFirst().getValues();
+        List<WeComSheetCellFormat> formats = new ArrayList<>(columns);
+        for (int i = 0; i < columns; i++) {
+            formats.add(i < cells.size() && cells.get(i) != null ? cells.get(i).getCellFormat() : null);
+        }
+        log.info("【WeComSheet】单元格样式读取完成, sheetId={}, row={}, 含样式列数={}", sheetId, startRow, formats.stream().filter(Objects::nonNull).count());
+        return formats;
     }
 
     /**

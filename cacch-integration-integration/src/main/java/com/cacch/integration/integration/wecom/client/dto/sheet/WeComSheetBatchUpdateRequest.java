@@ -83,7 +83,7 @@ public class WeComSheetBatchUpdateRequest {
     }
 
     /**
-     * 单元格数据
+     * 单元格数据（取值与可选的文字样式）
      */
     @Data
     @Builder
@@ -92,6 +92,9 @@ public class WeComSheetBatchUpdateRequest {
 
         @JsonProperty("cell_value")
         private CellValue cellValue;
+
+        @JsonProperty("cell_format")
+        private WeComSheetCellFormat cellFormat;
     }
 
     /**
