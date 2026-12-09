@@ -204,6 +204,11 @@ public final class HeartOrderConstants {
     public static final String SHEET_COL_OTHER_FEE = "其它杂费";
 
     /**
+     * 待建订单表格列名：费用总计
+     */
+    public static final String SHEET_COL_TOTAL_FEE = "费用总计";
+
+    /**
      * 单套空箱重量（KG），由公式 3 ÷ 5 换算
      */
     public static final BigDecimal EMPTY_CARTON_WEIGHT_KG = new BigDecimal("0.6");

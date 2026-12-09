@@ -399,6 +399,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * 费用金额按启运港、大小柜与 PO 明细行数确定，港口或柜型未识别时留空；
      * 中信保 =（总价 − 不打托单价 × L × 扣减系数）× 费率 × 比例系数，保留两位小数，任一入参为空时留空，结果为负时按公式原样写入；
      * 其它杂费 = 中信保 ÷ 除数，保留两位小数，中信保为空时留空，结果为负时按公式原样写入；
+     * 费用总计 = 包干费 + 中信保 + 其它杂费，保留两位小数，任一入参为空时留空，结果可为负；
      * 目的港优先写勤策港口对象名称，未命中时沿用解析原文；体积按升数占比计算。</p>
      *
      * @param po                PO 解析结果
@@ -426,12 +427,15 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         putIfText(values, HeartOrderConstants.SHEET_COL_ETD, po.getEtd());
         String liters = formatDecimal(item.getQuantity(), 0);
         putIfText(values, HeartOrderConstants.SHEET_COL_LITERS, liters);
-        putIfText(values, HeartOrderConstants.SHEET_COL_LUMP_SUM_FEE, resolveLumpSumFee(po, liters, container));
+        String lumpSumFee = resolveLumpSumFee(po, liters, container);
+        putIfText(values, HeartOrderConstants.SHEET_COL_LUMP_SUM_FEE, lumpSumFee);
         String totalPrice = formatDecimal(item.getAmount(), 2);
         putIfText(values, HeartOrderConstants.SHEET_COL_AMOUNT, totalPrice);
         String sinosure = resolveSinosure(totalPrice, unitPriceWithoutPallet, liters);
         putIfText(values, HeartOrderConstants.SHEET_COL_SINOSURE, sinosure);
-        putIfText(values, HeartOrderConstants.SHEET_COL_OTHER_FEE, resolveOtherFee(sinosure));
+        String otherFee = resolveOtherFee(sinosure);
+        putIfText(values, HeartOrderConstants.SHEET_COL_OTHER_FEE, otherFee);
+        putIfText(values, HeartOrderConstants.SHEET_COL_TOTAL_FEE, resolveTotalFee(lumpSumFee, sinosure, otherFee));
         String cartons = item.getCartons() == null ? null : String.valueOf(item.getCartons());
         HeartProductFixedDataEnum fixedData = HeartProductFixedDataEnum.match(item.getProductName());
         if (fixedData != null) {
@@ -971,6 +975,27 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         }
         return new BigDecimal(sinosure.trim())
                 .divide(HeartOrderConstants.OTHER_FEE_DIVISOR, 2, RoundingMode.HALF_UP)
+                .toPlainString();
+    }
+
+    /**
+     * 计算费用总计：包干费 + 中信保 + 其它杂费，保留两位小数
+     *
+     * @param lumpSumFee 本次写入「包干费」列的值
+     * @param sinosure   本次写入「中信保」列的值
+     * @param otherFee   本次写入「其它杂费」列的值
+     * @return 费用总计文本，按公式计算可为负数；任一入参为空时记 INFO 日志并返回 {@code null}，该行留空
+     */
+    private String resolveTotalFee(String lumpSumFee, String sinosure, String otherFee) {
+        if (!StringUtils.hasText(lumpSumFee) || !StringUtils.hasText(sinosure) || !StringUtils.hasText(otherFee)) {
+            log.info("【{}】费用总计计算跳过, 包干费、中信保或其它杂费为空, lumpSumFee={}, sinosure={}, otherFee={}",
+                    HeartOrderLogConstants.LOG_BIZ, lumpSumFee, sinosure, otherFee);
+            return null;
+        }
+        return new BigDecimal(lumpSumFee.trim())
+                .add(new BigDecimal(sinosure.trim()))
+                .add(new BigDecimal(otherFee.trim()))
+                .setScale(2, RoundingMode.HALF_UP)
                 .toPlainString();
     }
 
