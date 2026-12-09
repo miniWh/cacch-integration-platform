@@ -194,6 +194,11 @@ public final class HeartOrderConstants {
     public static final String SHEET_COL_LUMP_SUM_FEE = "包干费";
 
     /**
+     * 待建订单表格列名：中信保
+     */
+    public static final String SHEET_COL_SINOSURE = "中信保";
+
+    /**
      * 单套空箱重量（KG），由公式 3 ÷ 5 换算
      */
     public static final BigDecimal EMPTY_CARTON_WEIGHT_KG = new BigDecimal("0.6");
@@ -292,4 +297,19 @@ public final class HeartOrderConstants {
      * 包干费金额（汇总）：太仓大柜，单票与 2 票报关相同
      */
     public static final BigDecimal LUMP_SUM_FEE_TAICANG_LARGE = new BigDecimal("4700");
+
+    /**
+     * 中信保扣减系数：不打托单价 × L × 该系数后从总价中扣减
+     */
+    public static final BigDecimal SINOSURE_DEDUCTION_RATE = new BigDecimal("0.45");
+
+    /**
+     * 中信保费率：0.315%
+     */
+    public static final BigDecimal SINOSURE_PREMIUM_RATE = new BigDecimal("0.00315");
+
+    /**
+     * 中信保比例系数
+     */
+    public static final BigDecimal SINOSURE_RATIO = new BigDecimal("0.65");
 }

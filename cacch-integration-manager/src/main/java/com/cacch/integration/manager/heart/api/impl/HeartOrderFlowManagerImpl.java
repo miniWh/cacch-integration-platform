@@ -397,6 +397,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * 不打托单价 = 打托方式为「打托」时单价扣减打托价差，否则取单价原值，单价为空时留空；
      * 包干费 = 当前行 L × 费用金额 ÷（同一 PO 全部明细 L 合计 + 当前行 L），保留两位小数，
      * 费用金额按启运港、大小柜与 PO 明细行数确定，港口或柜型未识别时留空；
+     * 中信保 =（总价 − 不打托单价 × L × 扣减系数）× 费率 × 比例系数，保留两位小数，任一入参为空时留空，结果为负时按公式原样写入；
      * 目的港优先写勤策港口对象名称，未命中时沿用解析原文；体积按升数占比计算。</p>
      *
      * @param po                PO 解析结果
@@ -419,12 +420,15 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         putIfText(values, HeartOrderConstants.SHEET_COL_PORT_OF_LOADING, po.getPortOfLoading());
         String packingType = resolvePackingType(remark);
         putIfText(values, HeartOrderConstants.SHEET_COL_PACKING_TYPE, packingType);
-        putIfText(values, HeartOrderConstants.SHEET_COL_UNIT_PRICE_NO_PALLET, resolveUnitPriceWithoutPallet(unitPrice, packingType));
+        String unitPriceWithoutPallet = resolveUnitPriceWithoutPallet(unitPrice, packingType);
+        putIfText(values, HeartOrderConstants.SHEET_COL_UNIT_PRICE_NO_PALLET, unitPriceWithoutPallet);
         putIfText(values, HeartOrderConstants.SHEET_COL_ETD, po.getEtd());
         String liters = formatDecimal(item.getQuantity(), 0);
         putIfText(values, HeartOrderConstants.SHEET_COL_LITERS, liters);
         putIfText(values, HeartOrderConstants.SHEET_COL_LUMP_SUM_FEE, resolveLumpSumFee(po, liters, container));
-        putIfText(values, HeartOrderConstants.SHEET_COL_AMOUNT, formatDecimal(item.getAmount(), 2));
+        String totalPrice = formatDecimal(item.getAmount(), 2);
+        putIfText(values, HeartOrderConstants.SHEET_COL_AMOUNT, totalPrice);
+        putIfText(values, HeartOrderConstants.SHEET_COL_SINOSURE, resolveSinosure(totalPrice, unitPriceWithoutPallet, liters));
         String cartons = item.getCartons() == null ? null : String.valueOf(item.getCartons());
         HeartProductFixedDataEnum fixedData = HeartProductFixedDataEnum.match(item.getProductName());
         if (fixedData != null) {
@@ -925,6 +929,30 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             }
         }
         return total;
+    }
+
+    /**
+     * 计算中信保：（总价 − 不打托单价 × L × 扣减系数）× 费率 × 比例系数，保留两位小数
+     *
+     * @param totalPrice             本次写入「总价」列的值
+     * @param unitPriceWithoutPallet 本次写入「不打托单价」列的值
+     * @param liters                 本次写入「L」列的值
+     * @return 中信保文本，按公式计算可为负数；任一入参为空时记 INFO 日志并返回 {@code null}，该行留空
+     */
+    private String resolveSinosure(String totalPrice, String unitPriceWithoutPallet, String liters) {
+        if (!StringUtils.hasText(totalPrice) || !StringUtils.hasText(unitPriceWithoutPallet) || !StringUtils.hasText(liters)) {
+            log.info("【{}】中信保计算跳过, 总价、不打托单价或 L 为空, totalPrice={}, unitPriceWithoutPallet={}, liters={}",
+                    HeartOrderLogConstants.LOG_BIZ, totalPrice, unitPriceWithoutPallet, liters);
+            return null;
+        }
+        return new BigDecimal(totalPrice.trim())
+                .subtract(new BigDecimal(unitPriceWithoutPallet.trim())
+                        .multiply(new BigDecimal(liters.trim()))
+                        .multiply(HeartOrderConstants.SINOSURE_DEDUCTION_RATE))
+                .multiply(HeartOrderConstants.SINOSURE_PREMIUM_RATE)
+                .multiply(HeartOrderConstants.SINOSURE_RATIO)
+                .setScale(2, RoundingMode.HALF_UP)
+                .toPlainString();
     }
 
     /**
