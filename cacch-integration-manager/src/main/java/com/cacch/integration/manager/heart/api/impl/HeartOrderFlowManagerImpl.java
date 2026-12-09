@@ -395,6 +395,8 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * 毛重+额外纸箱 = 毛重 + 单套空箱重量 × 空箱套数，四舍五入取整，任一入参为空时留空；
      * 打托方式按本轮写入备注的值判断（不读取在线表格备注列）；
      * 不打托单价 = 打托方式为「打托」时单价扣减打托价差，否则取单价原值，单价为空时留空；
+     * 包干费 = 当前行 L × 费用金额 ÷（同一 PO 全部明细 L 合计 + 当前行 L），保留两位小数，
+     * 费用金额按启运港、大小柜与 PO 明细行数确定，港口或柜型未识别时留空；
      * 目的港优先写勤策港口对象名称，未命中时沿用解析原文；体积按升数占比计算。</p>
      *
      * @param po                PO 解析结果
@@ -407,7 +409,8 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                                                   String dischargePortName, String createdAt) {
         Map<String, String> values = new LinkedHashMap<>();
         putIfText(values, HeartOrderConstants.SHEET_COL_PO, po.getPoNo());
-        putIfText(values, HeartOrderConstants.SHEET_COL_CONTAINER, resolveContainerLabel(po));
+        String container = resolveContainerLabel(po);
+        putIfText(values, HeartOrderConstants.SHEET_COL_CONTAINER, container);
         String remark = StringUtils.hasText(item.getRemark()) ? item.getRemark() : po.getRemark();
         putIfText(values, HeartOrderConstants.SHEET_COL_REMARK, remark);
         String unitPrice = formatDecimal(item.getUnitPrice(), 2);
@@ -420,6 +423,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         putIfText(values, HeartOrderConstants.SHEET_COL_ETD, po.getEtd());
         String liters = formatDecimal(item.getQuantity(), 0);
         putIfText(values, HeartOrderConstants.SHEET_COL_LITERS, liters);
+        putIfText(values, HeartOrderConstants.SHEET_COL_LUMP_SUM_FEE, resolveLumpSumFee(po, liters, container));
         putIfText(values, HeartOrderConstants.SHEET_COL_AMOUNT, formatDecimal(item.getAmount(), 2));
         String cartons = item.getCartons() == null ? null : String.valueOf(item.getCartons());
         HeartProductFixedDataEnum fixedData = HeartProductFixedDataEnum.match(item.getProductName());
@@ -843,6 +847,84 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         log.info("【{}】{}, status={}", HeartOrderLogConstants.LOG_BIZ, message, status);
         return new HeartOrderBatchSubmitResult(status, message, mailCount,
                 successMails, failedMails, mailCount >= HeartPoParseConstants.PARSE_MAX_PER_ROUND, List.of());
+    }
+
+    /**
+     * 计算包干费：当前行 L × 费用金额 ÷（同一 PO 全部明细 L 合计 + 当前行 L），保留两位小数
+     *
+     * <p>费用金额按启运港、大小柜与 PO 明细行数确定，明细多于 1 行按 2 票报关取值；
+     * 分母沿用表格公式口径，在全部明细 L 合计基础上再加当前行 L。</p>
+     *
+     * @param po        PO 解析结果
+     * @param liters    本次写入「L」列的值
+     * @param container 本次写入「大小柜」列的值，未识别为 {@code null}
+     * @return 包干费文本；当前行 L 为空、启运港或大小柜未识别、分母为 0 时记 INFO 日志并返回 {@code null}，该行留空
+     */
+    private String resolveLumpSumFee(HeartPoInfo po, String liters, String container) {
+        if (!StringUtils.hasText(liters)) {
+            log.info("【{}】包干费计算跳过, 当前行 L 为空, poNo={}", HeartOrderLogConstants.LOG_BIZ, po.getPoNo());
+            return null;
+        }
+        BigDecimal fee = resolveLumpSumFeeAmount(po.getPortOfLoading(), container, po.getItems() != null && po.getItems().size() > 1);
+        if (fee == null) {
+            log.info("【{}】包干费计算跳过, 启运港或大小柜未识别, poNo={}, portOfLoading={}, container={}",
+                    HeartOrderLogConstants.LOG_BIZ, po.getPoNo(), po.getPortOfLoading(), container);
+            return null;
+        }
+        BigDecimal lineLiters = new BigDecimal(liters);
+        BigDecimal denominator = resolvePoTotalLiters(po).add(lineLiters);
+        if (denominator.compareTo(BigDecimal.ZERO) == 0) {
+            log.info("【{}】包干费计算跳过, 分母为 0, poNo={}, liters={}", HeartOrderLogConstants.LOG_BIZ, po.getPoNo(), liters);
+            return null;
+        }
+        return lineLiters.multiply(fee).divide(denominator, 2, RoundingMode.HALF_UP).toPlainString();
+    }
+
+    /**
+     * 查询包干费金额：按启运港关键字（上海、太仓）与大小柜匹配，太仓港单票与 2 票报关金额相同
+     *
+     * @param portOfLoading   启运港原文
+     * @param container       大小柜（小柜或大柜），未识别为 {@code null}
+     * @param twoDeclarations 是否为 2 票报关
+     * @return 包干费金额；启运港或大小柜未识别时返回 {@code null}
+     */
+    private BigDecimal resolveLumpSumFeeAmount(String portOfLoading, String container, boolean twoDeclarations) {
+        if (!StringUtils.hasText(portOfLoading) || !StringUtils.hasText(container)) {
+            return null;
+        }
+        String port = portOfLoading.trim().toUpperCase(Locale.ROOT);
+        boolean small = HeartPoRuleConstants.CONTAINER_SMALL.equals(container);
+        if (HeartOrderConstants.LUMP_SUM_PORT_SHANGHAI_KEYWORDS.stream().anyMatch(port::contains)) {
+            if (small) {
+                return twoDeclarations ? HeartOrderConstants.LUMP_SUM_FEE_SHANGHAI_SMALL_TWO_DECLARATIONS
+                        : HeartOrderConstants.LUMP_SUM_FEE_SHANGHAI_SMALL;
+            }
+            return twoDeclarations ? HeartOrderConstants.LUMP_SUM_FEE_SHANGHAI_LARGE_TWO_DECLARATIONS
+                    : HeartOrderConstants.LUMP_SUM_FEE_SHANGHAI_LARGE;
+        }
+        if (HeartOrderConstants.LUMP_SUM_PORT_TAICANG_KEYWORDS.stream().anyMatch(port::contains)) {
+            return small ? HeartOrderConstants.LUMP_SUM_FEE_TAICANG_SMALL : HeartOrderConstants.LUMP_SUM_FEE_TAICANG_LARGE;
+        }
+        return null;
+    }
+
+    /**
+     * 汇总同一 PO 全部明细的 L 列写入值，取整口径与单行写入「L」列一致
+     *
+     * @param po PO 解析结果
+     * @return 全部明细 L 合计，无明细时为 0
+     */
+    private BigDecimal resolvePoTotalLiters(HeartPoInfo po) {
+        BigDecimal total = BigDecimal.ZERO;
+        if (po.getItems() == null) {
+            return total;
+        }
+        for (HeartPoItemInfo poItem : po.getItems()) {
+            if (poItem.getQuantity() != null) {
+                total = total.add(new BigDecimal(formatDecimal(poItem.getQuantity(), 0)));
+            }
+        }
+        return total;
     }
 
     /**

@@ -1,6 +1,7 @@
 package com.cacch.integration.common.constant.heart;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 /**
  * Heart 订单提交业务常量
@@ -188,6 +189,11 @@ public final class HeartOrderConstants {
     public static final String SHEET_COL_NET_WEIGHT_WITH_CARTON = "净重+纸箱";
 
     /**
+     * 待建订单表格列名：包干费
+     */
+    public static final String SHEET_COL_LUMP_SUM_FEE = "包干费";
+
+    /**
      * 单套空箱重量（KG），由公式 3 ÷ 5 换算
      */
     public static final BigDecimal EMPTY_CARTON_WEIGHT_KG = new BigDecimal("0.6");
@@ -246,4 +252,44 @@ public final class HeartOrderConstants {
      * 体积计算柜型系数：大柜
      */
     public static final BigDecimal VOLUME_COEFFICIENT_LARGE = BigDecimal.valueOf(50);
+
+    /**
+     * 包干费港口关键字：上海（启运港文本忽略大小写包含任一关键字即命中）
+     */
+    public static final List<String> LUMP_SUM_PORT_SHANGHAI_KEYWORDS = List.of("上海", "SHANGHAI");
+
+    /**
+     * 包干费港口关键字：太仓（启运港文本忽略大小写包含任一关键字即命中）
+     */
+    public static final List<String> LUMP_SUM_PORT_TAICANG_KEYWORDS = List.of("太仓", "TAICANG");
+
+    /**
+     * 包干费金额（汇总）：上海小柜，单票报关
+     */
+    public static final BigDecimal LUMP_SUM_FEE_SHANGHAI_SMALL = new BigDecimal("4900");
+
+    /**
+     * 包干费金额（汇总）：上海小柜，2 票报关
+     */
+    public static final BigDecimal LUMP_SUM_FEE_SHANGHAI_SMALL_TWO_DECLARATIONS = new BigDecimal("5000");
+
+    /**
+     * 包干费金额（汇总）：上海大柜，单票报关
+     */
+    public static final BigDecimal LUMP_SUM_FEE_SHANGHAI_LARGE = new BigDecimal("6800");
+
+    /**
+     * 包干费金额（汇总）：上海大柜，2 票报关
+     */
+    public static final BigDecimal LUMP_SUM_FEE_SHANGHAI_LARGE_TWO_DECLARATIONS = new BigDecimal("6900");
+
+    /**
+     * 包干费金额（汇总）：太仓小柜，单票与 2 票报关相同
+     */
+    public static final BigDecimal LUMP_SUM_FEE_TAICANG_SMALL = new BigDecimal("3900");
+
+    /**
+     * 包干费金额（汇总）：太仓大柜，单票与 2 票报关相同
+     */
+    public static final BigDecimal LUMP_SUM_FEE_TAICANG_LARGE = new BigDecimal("4700");
 }
