@@ -394,6 +394,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * 毛重 = 单箱毛重 × 箱数，向上取整，任一入参为空时留空；
      * 毛重+额外纸箱 = 毛重 + 单套空箱重量 × 空箱套数，四舍五入取整，任一入参为空时留空；
      * 打托方式按本轮写入备注的值判断（不读取在线表格备注列）；
+     * 不打托单价 = 打托方式为「打托」时单价扣减打托价差，否则取单价原值，单价为空时留空；
      * 目的港优先写勤策港口对象名称，未命中时沿用解析原文；体积按升数占比计算。</p>
      *
      * @param po                PO 解析结果
@@ -409,10 +410,13 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         putIfText(values, HeartOrderConstants.SHEET_COL_CONTAINER, resolveContainerLabel(po));
         String remark = StringUtils.hasText(item.getRemark()) ? item.getRemark() : po.getRemark();
         putIfText(values, HeartOrderConstants.SHEET_COL_REMARK, remark);
-        putIfText(values, HeartOrderConstants.SHEET_COL_UNIT_PRICE, formatDecimal(item.getUnitPrice(), 2));
+        String unitPrice = formatDecimal(item.getUnitPrice(), 2);
+        putIfText(values, HeartOrderConstants.SHEET_COL_UNIT_PRICE, unitPrice);
         putIfText(values, HeartOrderConstants.SHEET_COL_VOLUME, resolveVolume(po, item));
         putIfText(values, HeartOrderConstants.SHEET_COL_PORT_OF_LOADING, po.getPortOfLoading());
-        putIfText(values, HeartOrderConstants.SHEET_COL_PACKING_TYPE, resolvePackingType(remark));
+        String packingType = resolvePackingType(remark);
+        putIfText(values, HeartOrderConstants.SHEET_COL_PACKING_TYPE, packingType);
+        putIfText(values, HeartOrderConstants.SHEET_COL_UNIT_PRICE_NO_PALLET, resolveUnitPriceWithoutPallet(unitPrice, packingType));
         putIfText(values, HeartOrderConstants.SHEET_COL_ETD, po.getEtd());
         String liters = formatDecimal(item.getQuantity(), 0);
         putIfText(values, HeartOrderConstants.SHEET_COL_LITERS, liters);
@@ -493,6 +497,26 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         boolean palletized = StringUtils.hasText(remark) && remark.toUpperCase(Locale.ROOT)
                 .contains(HeartOrderConstants.PACKING_PALLET_KEYWORD.toUpperCase(Locale.ROOT));
         return palletized ? HeartOrderConstants.PACKING_TYPE_PALLET : HeartOrderConstants.PACKING_TYPE_NO_PALLET;
+    }
+
+    /**
+     * 计算不打托单价：打托方式为「打托」时单价扣减打托价差，否则取单价原值
+     *
+     * @param unitPrice   本次写入「单价」列的值
+     * @param packingType 本次写入「打托方式」列的值
+     * @return 不打托单价文本；单价为空时记 INFO 日志并返回 {@code null}，该行留空
+     */
+    private String resolveUnitPriceWithoutPallet(String unitPrice, String packingType) {
+        if (!StringUtils.hasText(unitPrice)) {
+            log.info("【{}】不打托单价计算跳过, 单价为空, packingType={}", HeartOrderLogConstants.LOG_BIZ, packingType);
+            return null;
+        }
+        if (HeartOrderConstants.PACKING_TYPE_PALLET.equals(packingType)) {
+            return new BigDecimal(unitPrice.trim())
+                    .subtract(HeartOrderConstants.PALLET_UNIT_PRICE_DIFF)
+                    .toPlainString();
+        }
+        return unitPrice;
     }
 
     /**

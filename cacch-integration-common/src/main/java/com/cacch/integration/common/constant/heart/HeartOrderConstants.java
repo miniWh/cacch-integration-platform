@@ -78,6 +78,11 @@ public final class HeartOrderConstants {
     public static final String SHEET_COL_UNIT_PRICE = "单价";
 
     /**
+     * 待建订单表格列名：不打托单价
+     */
+    public static final String SHEET_COL_UNIT_PRICE_NO_PALLET = "不打托单价";
+
+    /**
      * 待建订单表格列名：体积
      */
     public static final String SHEET_COL_VOLUME = "体积";
@@ -216,6 +221,11 @@ public final class HeartOrderConstants {
      * 打托方式取值：打托
      */
     public static final String PACKING_TYPE_PALLET = "打托";
+
+    /**
+     * 打托价差：打托方式的单价含该费用，不打托单价按单价扣减
+     */
+    public static final BigDecimal PALLET_UNIT_PRICE_DIFF = new BigDecimal("0.33");
 
     /**
      * 打托方式取值：不打托
