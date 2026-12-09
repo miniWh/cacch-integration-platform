@@ -398,6 +398,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * 包干费 = 当前行 L × 费用金额 ÷（同一 PO 全部明细 L 合计 + 当前行 L），保留两位小数，
      * 费用金额按启运港、大小柜与 PO 明细行数确定，港口或柜型未识别时留空；
      * 中信保 =（总价 − 不打托单价 × L × 扣减系数）× 费率 × 比例系数，保留两位小数，任一入参为空时留空，结果为负时按公式原样写入；
+     * 其它杂费 = 中信保 ÷ 除数，保留两位小数，中信保为空时留空，结果为负时按公式原样写入；
      * 目的港优先写勤策港口对象名称，未命中时沿用解析原文；体积按升数占比计算。</p>
      *
      * @param po                PO 解析结果
@@ -428,7 +429,9 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         putIfText(values, HeartOrderConstants.SHEET_COL_LUMP_SUM_FEE, resolveLumpSumFee(po, liters, container));
         String totalPrice = formatDecimal(item.getAmount(), 2);
         putIfText(values, HeartOrderConstants.SHEET_COL_AMOUNT, totalPrice);
-        putIfText(values, HeartOrderConstants.SHEET_COL_SINOSURE, resolveSinosure(totalPrice, unitPriceWithoutPallet, liters));
+        String sinosure = resolveSinosure(totalPrice, unitPriceWithoutPallet, liters);
+        putIfText(values, HeartOrderConstants.SHEET_COL_SINOSURE, sinosure);
+        putIfText(values, HeartOrderConstants.SHEET_COL_OTHER_FEE, resolveOtherFee(sinosure));
         String cartons = item.getCartons() == null ? null : String.valueOf(item.getCartons());
         HeartProductFixedDataEnum fixedData = HeartProductFixedDataEnum.match(item.getProductName());
         if (fixedData != null) {
@@ -952,6 +955,22 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 .multiply(HeartOrderConstants.SINOSURE_PREMIUM_RATE)
                 .multiply(HeartOrderConstants.SINOSURE_RATIO)
                 .setScale(2, RoundingMode.HALF_UP)
+                .toPlainString();
+    }
+
+    /**
+     * 计算其它杂费：中信保 ÷ 除数，保留两位小数
+     *
+     * @param sinosure 本次写入「中信保」列的值
+     * @return 其它杂费文本，中信保为负时结果同样为负；中信保为空时记 INFO 日志并返回 {@code null}，该行留空
+     */
+    private String resolveOtherFee(String sinosure) {
+        if (!StringUtils.hasText(sinosure)) {
+            log.info("【{}】其它杂费计算跳过, 中信保为空, sinosure={}", HeartOrderLogConstants.LOG_BIZ, sinosure);
+            return null;
+        }
+        return new BigDecimal(sinosure.trim())
+                .divide(HeartOrderConstants.OTHER_FEE_DIVISOR, 2, RoundingMode.HALF_UP)
                 .toPlainString();
     }
 

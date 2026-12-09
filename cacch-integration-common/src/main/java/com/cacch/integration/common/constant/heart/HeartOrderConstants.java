@@ -199,6 +199,11 @@ public final class HeartOrderConstants {
     public static final String SHEET_COL_SINOSURE = "中信保";
 
     /**
+     * 待建订单表格列名：其它杂费
+     */
+    public static final String SHEET_COL_OTHER_FEE = "其它杂费";
+
+    /**
      * 单套空箱重量（KG），由公式 3 ÷ 5 换算
      */
     public static final BigDecimal EMPTY_CARTON_WEIGHT_KG = new BigDecimal("0.6");
@@ -312,4 +317,9 @@ public final class HeartOrderConstants {
      * 中信保比例系数
      */
     public static final BigDecimal SINOSURE_RATIO = new BigDecimal("0.65");
+
+    /**
+     * 其它杂费除数：中信保 ÷ 该值
+     */
+    public static final BigDecimal OTHER_FEE_DIVISOR = new BigDecimal("6.7");
 }
