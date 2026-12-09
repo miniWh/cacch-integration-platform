@@ -281,7 +281,10 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     }
 
     /**
-     * 读取写入起始行各列的现有样式（模板预留行），同一批写入的各行均套用该样式；读取失败仅记 WARN 并按仅文本写入
+     * 读取样式来源行各列的单元格样式，同一批写入的各行均套用该样式；读取失败仅记 WARN 并按仅文本写入
+     *
+     * <p>样式来源优先取最后一条非空数据行（通常为人工调整过样式的行）；子表仅有表头时退回写入起始行。
+     * 实测空白行即使预设了格式也读不到 cell_format，因此不从空白目标行取样式。</p>
      *
      * @param sheet    待建订单子表布局
      * @param startRow 写入起始行编号，从 0 开始
@@ -289,11 +292,12 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * @return 按列的单元格样式列表；读取失败返回 null
      */
     private List<WeComSheetCellFormat> readTemplateCellFormats(HeartSheetLayout sheet, int startRow, int width) {
+        int sourceRow = sheet.lastNonEmptyRow() >= 1 ? sheet.lastNonEmptyRow() : startRow;
         try {
-            return weComSheetManager.getRangeCellFormats(sheet.docId(), sheet.sheetId(), startRow, width);
+            return weComSheetManager.getRangeCellFormats(sheet.docId(), sheet.sheetId(), sourceRow, width);
         } catch (Exception e) {
             log.warn("【{}】写入行样式读取失败, 按仅文本写入, sheetId={}, row={}, reason={}",
-                    HeartOrderLogConstants.LOG_BIZ, sheet.sheetId(), startRow, e.getMessage());
+                    HeartOrderLogConstants.LOG_BIZ, sheet.sheetId(), sourceRow, e.getMessage());
             return null;
         }
     }
