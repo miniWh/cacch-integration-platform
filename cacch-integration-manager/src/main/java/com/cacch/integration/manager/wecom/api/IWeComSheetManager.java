@@ -56,7 +56,7 @@ public interface IWeComSheetManager {
      *
      * @param docId       在线表格 docid
      * @param sheetId     子表 ID
-     * @param rowCount    子表总行数
+     * @param rowCount    接口返回的子表行数（仅在该范围内扫描）
      * @param columnCount 子表总列数
      * @return 最后非空行编号（从 0 开始）；仅有表头时返回 0
      */

@@ -7,7 +7,7 @@ import java.util.List;
  *
  * @param docId           文档 docId
  * @param sheetId         子表 ID
- * @param rowCount        子表总行数
+ * @param rowCount        接口返回的子表行数（仅表示已存在的行，在线表格行按需扩展，不作为可写入上限）
  * @param columnCount     子表总列数
  * @param titles          表头列名，下标即列编号（从 0 开始），空表头为空字符串
  * @param lastNonEmptyRow 最后非空行编号（从 0 开始），仅有表头时为 0

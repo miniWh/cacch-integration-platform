@@ -156,9 +156,8 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             }
             int rowCount = targetSheet.getRowCount() == null ? 0 : targetSheet.getRowCount();
             int columnCount = targetSheet.getColumnCount() == null ? 0 : targetSheet.getColumnCount();
-            if (rowCount < 2 || columnCount < 1) {
-                throw new BizException(ResultCode.INTEGRATION_ERROR, String.format(
-                        "待建订单子表行列数不足, sheetId=%s, 行数=%d, 列数=%d", targetSheet.getSheetId(), rowCount, columnCount));
+            if (columnCount < 1) {
+                throw new BizException(ResultCode.INTEGRATION_ERROR, String.format("待建订单子表列数为 0, sheetId=%s", targetSheet.getSheetId()));
             }
             log.info("【{}】命中待建订单子表, docId={}, sheetId={}, 行数={}, 列数={}",
                     HeartOrderLogConstants.LOG_BIZ, docId, targetSheet.getSheetId(), rowCount, columnCount);
@@ -244,13 +243,13 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * 将待写入记录按在线表格单次写入上限分批追加到指定起始行
      *
      * <p>行宽取记录中命中表头的最大列编号 + 1，未赋值单元格写空字符串；
-     * 写入前校验子表剩余行数，不足时抛出业务异常提示人工扩行（在线表格接口不支持自动扩行）。</p>
+     * 在线表格行按需扩展，接口返回的行数不代表可写入上限，写入失败由在线表格接口报错。</p>
      *
      * @param sheet    待建订单子表布局
      * @param startRow 写入起始行编号（从 0 开始）
      * @param records  待写入记录（表头列名 → 文本值）
      * @return 实际写入行数
-     * @throws BizException 剩余行数不足或写入失败
+     * @throws BizException 写入失败
      */
     private int writeRecords(HeartSheetLayout sheet, int startRow, List<Map<String, String>> records) {
         int width = 0;
@@ -258,12 +257,6 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             for (String title : record.keySet()) {
                 width = Math.max(width, sheet.columnIndex(title) + 1);
             }
-        }
-        int remaining = sheet.rowCount() - startRow;
-        if (records.size() > remaining) {
-            throw new BizException(ResultCode.INTEGRATION_ERROR, String.format(
-                    "待建订单在线表格剩余行数不足, sheetId=%s, 起始行=%d, 剩余 %d 行, 待写入 %d 行, 请人工扩行",
-                    sheet.sheetId(), startRow, remaining, records.size()));
         }
         int rowsPerBatch = Math.max(1, Math.min(WeComSheetConstants.UPDATE_MAX_ROWS,
                 WeComSheetConstants.UPDATE_MAX_CELLS / Math.max(1, width)));
