@@ -391,6 +391,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * <p>产品名称命中固定数据时，规格以枚举为准，并补充单箱毛重、密度，净重按 L 列升数 × 密度四舍五入取整；
      * 空箱套数：单件容量 < 20L 的产品默认 5，PO 仅 1 条明细时为 10，>= 20L（含桶装）为 0，特殊备注由人工调整；
      * 净重+纸箱 = 净重 + 单套空箱重量 × 空箱套数，四舍五入取整，任一入参为空时留空；
+     * 毛重 = 单箱毛重 × 箱数，向上取整，任一入参为空时留空；
      * 打托方式按本轮写入备注的值判断（不读取在线表格备注列）；
      * 目的港优先写勤策港口对象名称，未命中时沿用解析原文；体积按升数占比计算。</p>
      *
@@ -415,6 +416,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         String liters = formatDecimal(item.getQuantity(), 0);
         putIfText(values, HeartOrderConstants.SHEET_COL_LITERS, liters);
         putIfText(values, HeartOrderConstants.SHEET_COL_AMOUNT, formatDecimal(item.getAmount(), 2));
+        String cartons = item.getCartons() == null ? null : String.valueOf(item.getCartons());
         HeartProductFixedDataEnum fixedData = HeartProductFixedDataEnum.match(item.getProductName());
         if (fixedData != null) {
             putIfText(values, HeartOrderConstants.SHEET_COL_SPEC, fixedData.getSpec());
@@ -426,11 +428,13 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             putIfText(values, HeartOrderConstants.SHEET_COL_EMPTY_CARTONS, emptyCartons);
             putIfText(values, HeartOrderConstants.SHEET_COL_NET_WEIGHT_WITH_CARTON,
                     resolveNetWeightWithCarton(netWeight, emptyCartons));
+            putIfText(values, HeartOrderConstants.SHEET_COL_GROSS_WEIGHT,
+                    resolveGrossWeight(fixedData.getCartonWeight(), cartons));
         } else {
             putIfText(values, HeartOrderConstants.SHEET_COL_SPEC, item.getProductCode());
         }
         putIfText(values, HeartOrderConstants.SHEET_COL_SHIPPING_LINE, po.getShippingLine());
-        putIfText(values, HeartOrderConstants.SHEET_COL_CARTONS, item.getCartons() == null ? null : String.valueOf(item.getCartons()));
+        putIfText(values, HeartOrderConstants.SHEET_COL_CARTONS, cartons);
         putIfText(values, HeartOrderConstants.SHEET_COL_PORT_OF_DISCHARGE, StringUtils.hasText(dischargePortName) ? dischargePortName : po.getPortOfDischarge());
         putIfText(values, HeartOrderConstants.SHEET_COL_PRODUCT_NAME, item.getProductName());
         putIfText(values, HeartOrderConstants.SHEET_COL_CREATED_TIME, createdAt);
@@ -632,6 +636,31 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 .add(HeartOrderConstants.EMPTY_CARTON_WEIGHT_KG.multiply(new BigDecimal(emptyCartons.trim())))
                 .setScale(0, RoundingMode.HALF_UP)
                 .toPlainString();
+    }
+
+    /**
+     * 计算毛重：单箱毛重 × 箱数，向上取整（对应表格公式 ROUNDUP）
+     *
+     * @param cartonWeight 单箱毛重文本（KG）
+     * @param cartons      箱数文本
+     * @return 毛重文本；单箱毛重或箱数为空、非数值时记 INFO 日志并返回 {@code null}，该行留空
+     */
+    private String resolveGrossWeight(String cartonWeight, String cartons) {
+        if (!StringUtils.hasText(cartonWeight) || !StringUtils.hasText(cartons)) {
+            log.info("【{}】毛重计算跳过, 单箱毛重或箱数为空, cartonWeight={}, cartons={}",
+                    HeartOrderLogConstants.LOG_BIZ, cartonWeight, cartons);
+            return null;
+        }
+        try {
+            return new BigDecimal(cartonWeight.trim())
+                    .multiply(new BigDecimal(cartons.trim()))
+                    .setScale(0, RoundingMode.CEILING)
+                    .toPlainString();
+        } catch (NumberFormatException e) {
+            log.info("【{}】毛重计算跳过, 单箱毛重或箱数非数值, cartonWeight={}, cartons={}",
+                    HeartOrderLogConstants.LOG_BIZ, cartonWeight, cartons);
+            return null;
+        }
     }
 
     /**
