@@ -401,6 +401,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * 其它杂费 = 中信保 ÷ 除数，保留两位小数，中信保为空时留空，结果为负时按公式原样写入；
      * 费用总计 = 包干费 + 中信保 + 其它杂费，保留两位小数，任一入参为空时留空，结果可为负；
      * 成本计算 =（总价 − 费用总计 − 总价 × 扣减比例）÷ L，保留两位小数，任一入参为空或 L 为 0 时留空，结果可为负；
+     * 成本价 = 成本计算保留两位小数，成本计算为空时留空；
      * 目的港优先写勤策港口对象名称，未命中时沿用解析原文；体积按升数占比计算。</p>
      *
      * @param po                PO 解析结果
@@ -438,7 +439,9 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         putIfText(values, HeartOrderConstants.SHEET_COL_OTHER_FEE, otherFee);
         String totalFee = resolveTotalFee(lumpSumFee, sinosure, otherFee);
         putIfText(values, HeartOrderConstants.SHEET_COL_TOTAL_FEE, totalFee);
-        putIfText(values, HeartOrderConstants.SHEET_COL_COST, resolveCost(totalPrice, totalFee, liters));
+        String cost = resolveCost(totalPrice, totalFee, liters);
+        putIfText(values, HeartOrderConstants.SHEET_COL_COST, cost);
+        putIfText(values, HeartOrderConstants.SHEET_COL_COST_PRICE, resolveCostPrice(cost));
         String cartons = item.getCartons() == null ? null : String.valueOf(item.getCartons());
         HeartProductFixedDataEnum fixedData = HeartProductFixedDataEnum.match(item.getProductName());
         if (fixedData != null) {
@@ -1022,6 +1025,20 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 .subtract(total.multiply(HeartOrderConstants.COST_DEDUCTION_RATE))
                 .divide(new BigDecimal(liters.trim()), 2, RoundingMode.HALF_UP)
                 .toPlainString();
+    }
+
+    /**
+     * 计算成本价：成本计算保留两位小数
+     *
+     * @param cost 本次写入「成本计算」列的值
+     * @return 成本价文本，按公式计算可为负数；成本计算为空时记 INFO 日志并返回 {@code null}，该行留空
+     */
+    private String resolveCostPrice(String cost) {
+        if (!StringUtils.hasText(cost)) {
+            log.info("【{}】成本价计算跳过, 成本计算为空, cost={}", HeartOrderLogConstants.LOG_BIZ, cost);
+            return null;
+        }
+        return new BigDecimal(cost.trim()).setScale(2, RoundingMode.HALF_UP).toPlainString();
     }
 
     /**
