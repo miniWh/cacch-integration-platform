@@ -143,6 +143,11 @@ public final class HeartOrderConstants {
     public static final String SHEET_COL_GROSS_WEIGHT = "毛重";
 
     /**
+     * 待建订单表格列名：毛重+额外纸箱（毛重 + 单套空箱重量 × 空箱套数，四舍五入取整，KG）
+     */
+    public static final String SHEET_COL_GROSS_WEIGHT_WITH_CARTON = "毛重+额外纸箱";
+
+    /**
      * 待建订单表格列名：密度（KG/L）
      */
     public static final String SHEET_COL_DENSITY = "密度";
