@@ -32,28 +32,17 @@ public interface IWeComSheetManager {
     WeComSheetRangeDataResponse getSheetRangeData(String docId, String sheetId, String range);
 
     /**
-     * 修改在线表格内容：从指定单元格起按行写入文本，可按列附带单元格文字样式（使用配置中的自建应用 corpid + secret 鉴权）
+     * 修改在线表格内容：从指定单元格起按行写入文本，可统一附带单元格文字样式（使用配置中的自建应用 corpid + secret 鉴权）
      *
      * @param docId       在线表格 docid
      * @param sheetId     子表 ID
      * @param startRow    起始行编号，从 0 开始
      * @param startColumn 起始列编号，从 0 开始
      * @param rows        待写入文本行，外层为行、内层为列
-     * @param cellFormats 按列的单元格样式（下标为列在 rows 内的偏移），可为 null；元素为 null 时该列不传样式
+     * @param cellFormat  写入单元格统一套用的样式，可为 null；为 null 时不传样式
      */
     void updateRange(String docId, String sheetId, int startRow, int startColumn, List<List<String>> rows,
-                     List<WeComSheetCellFormat> cellFormats);
-
-    /**
-     * 读取子表指定行各列的单元格样式（用于写入前保留模板预留行的原样式）
-     *
-     * @param docId       在线表格 docid
-     * @param sheetId     子表 ID
-     * @param startRow    行编号，从 0 开始
-     * @param columnCount 读取列数
-     * @return 按列的单元格样式列表（下标即列编号，无样式的列为 null）
-     */
-    List<WeComSheetCellFormat> getRangeCellFormats(String docId, String sheetId, int startRow, int columnCount);
+                     WeComSheetCellFormat cellFormat);
 
     /**
      * 读取子表首行表头列名（下标即列编号，空表头为空字符串）

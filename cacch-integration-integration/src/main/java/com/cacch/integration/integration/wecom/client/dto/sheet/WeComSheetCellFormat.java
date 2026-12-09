@@ -5,7 +5,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
 
 /**
- * 企微在线表格 — 单元格样式（接口仅支持文字样式，读取与写入共用）
+ * 企微在线表格 — 单元格样式（写入时使用，接口仅支持文字样式）
  *
  * @author hongfu_zhou@cacch.com
  */

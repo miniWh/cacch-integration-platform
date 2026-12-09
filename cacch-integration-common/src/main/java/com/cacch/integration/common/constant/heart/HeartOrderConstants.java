@@ -153,6 +153,16 @@ public final class HeartOrderConstants {
     public static final String SHEET_COL_ORDER_STATUS = "订单状态";
 
     /**
+     * 待建订单表格写入单元格默认字体
+     */
+    public static final String SHEET_DEFAULT_FONT = "宋体";
+
+    /**
+     * 待建订单表格写入单元格默认字号
+     */
+    public static final int SHEET_DEFAULT_FONT_SIZE = 10;
+
+    /**
      * 订单状态取值：待确认（写入待建订单时的默认状态）
      */
     public static final String ORDER_STATUS_PENDING_CONFIRM = "待确认";

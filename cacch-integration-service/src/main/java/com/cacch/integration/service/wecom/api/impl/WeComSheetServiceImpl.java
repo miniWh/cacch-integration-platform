@@ -69,10 +69,10 @@ public class WeComSheetServiceImpl implements IWeComSheetService {
 
     @Override
     public void updateRange(String accessToken, String docId, String sheetId, int startRow, int startColumn,
-                            List<List<String>> rows, List<WeComSheetCellFormat> cellFormats) {
+                            List<List<String>> rows, WeComSheetCellFormat cellFormat) {
         String action = "修改表格内容";
         WeComSheetBatchUpdateRequest request = buildUpdateRequest(docId, sheetId, startRow, startColumn, rows,
-                cellFormats, action);
+                cellFormat, action);
         try {
             assertWeComSuccess(weComSheetClient.batchUpdate(accessToken, request), action);
         } catch (BizException e) {
@@ -82,10 +82,10 @@ public class WeComSheetServiceImpl implements IWeComSheetService {
 
     /**
      * 组装修改请求并校验单次写入上限（行 <= 1000、列 <= 200、单元格 <= 10000）；
-     * 按列为单元格附带文字样式，样式为 null 的列不传
+     * 单元格统一附带文字样式，样式为 null 时不传
      */
     private WeComSheetBatchUpdateRequest buildUpdateRequest(String docId, String sheetId, int startRow, int startColumn,
-                                                            List<List<String>> rows, List<WeComSheetCellFormat> cellFormats,
+                                                            List<List<String>> rows, WeComSheetCellFormat cellFormat,
                                                             String action) {
         if (CollectionUtils.isEmpty(rows)) {
             throw new BizException(ResultCode.PARAM_INVALID, "企业微信在线表格" + action + "无待写入行");
@@ -108,10 +108,10 @@ public class WeComSheetServiceImpl implements IWeComSheetService {
         for (List<String> row : rows) {
             List<WeComSheetBatchUpdateRequest.CellData> cellList = new ArrayList<>(row == null ? 0 : row.size());
             if (row != null) {
-                for (int column = 0; column < row.size(); column++) {
+                for (String s : row) {
                     cellList.add(WeComSheetBatchUpdateRequest.CellData.builder()
-                            .cellValue(WeComSheetBatchUpdateRequest.CellValue.builder().text(row.get(column)).build())
-                            .cellFormat(cellFormats != null && column < cellFormats.size() ? cellFormats.get(column) : null)
+                            .cellValue(WeComSheetBatchUpdateRequest.CellValue.builder().text(s).build())
+                            .cellFormat(cellFormat)
                             .build());
                 }
             }

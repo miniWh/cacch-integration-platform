@@ -243,7 +243,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     /**
      * 将待写入记录按在线表格单次写入上限分批追加到指定起始行
      *
-     * <p>行宽取记录中命中表头的最大列编号 + 1，未赋值单元格写空字符串；
+     * <p>行宽取记录中命中表头的最大列编号 + 1，未赋值单元格写空字符串；单元格统一套用默认文字样式（宋体、10 号字）；
      * 在线表格行按需扩展，接口返回的行数不代表可写入上限，写入失败由在线表格接口报错。</p>
      *
      * @param sheet    待建订单子表布局
@@ -261,7 +261,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         }
         int rowsPerBatch = Math.max(1, Math.min(WeComSheetConstants.UPDATE_MAX_ROWS,
                 WeComSheetConstants.UPDATE_MAX_CELLS / Math.max(1, width)));
-        List<WeComSheetCellFormat> cellFormats = readTemplateCellFormats(sheet, startRow, width);
+        WeComSheetCellFormat cellFormat = buildDefaultCellFormat();
         int offset = 0;
         while (offset < records.size()) {
             List<Map<String, String>> batch = records.subList(offset, Math.min(offset + rowsPerBatch, records.size()));
@@ -274,32 +274,26 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 }
                 rows.add(List.of(row));
             }
-            weComSheetManager.updateRange(sheet.docId(), sheet.sheetId(), startRow + offset, 0, rows, cellFormats);
+            weComSheetManager.updateRange(sheet.docId(), sheet.sheetId(), startRow + offset, 0, rows, cellFormat);
             offset += batch.size();
         }
         return records.size();
     }
 
     /**
-     * 读取样式来源行各列的单元格样式，同一批写入的各行均套用该样式；读取失败仅记 WARN 并按仅文本写入
+     * 构建写入单元格的默认文字样式（宋体、10 号字）
      *
-     * <p>样式来源优先取最后一条非空数据行（通常为人工调整过样式的行）；子表仅有表头时退回写入起始行。
-     * 实测空白行即使预设了格式也读不到 cell_format，因此不从空白目标行取样式。</p>
+     * <p>在线表格接口仅支持设置文字样式，居中、边框、背景色无法通过接口设置。</p>
      *
-     * @param sheet    待建订单子表布局
-     * @param startRow 写入起始行编号，从 0 开始
-     * @param width    写入列数
-     * @return 按列的单元格样式列表；读取失败返回 null
+     * @return 默认单元格样式
      */
-    private List<WeComSheetCellFormat> readTemplateCellFormats(HeartSheetLayout sheet, int startRow, int width) {
-        int sourceRow = sheet.lastNonEmptyRow() >= 1 ? sheet.lastNonEmptyRow() : startRow;
-        try {
-            return weComSheetManager.getRangeCellFormats(sheet.docId(), sheet.sheetId(), sourceRow, width);
-        } catch (Exception e) {
-            log.warn("【{}】写入行样式读取失败, 按仅文本写入, sheetId={}, row={}, reason={}",
-                    HeartOrderLogConstants.LOG_BIZ, sheet.sheetId(), sourceRow, e.getMessage());
-            return null;
-        }
+    private WeComSheetCellFormat buildDefaultCellFormat() {
+        WeComSheetCellFormat.WeComSheetTextFormat textFormat = new WeComSheetCellFormat.WeComSheetTextFormat();
+        textFormat.setFont(HeartOrderConstants.SHEET_DEFAULT_FONT);
+        textFormat.setFontSize(HeartOrderConstants.SHEET_DEFAULT_FONT_SIZE);
+        WeComSheetCellFormat cellFormat = new WeComSheetCellFormat();
+        cellFormat.setTextFormat(textFormat);
+        return cellFormat;
     }
 
     /**

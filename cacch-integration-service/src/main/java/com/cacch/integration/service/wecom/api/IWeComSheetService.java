@@ -43,9 +43,9 @@ public interface IWeComSheetService {
      * @param startRow    起始行编号，从 0 开始
      * @param startColumn 起始列编号，从 0 开始
      * @param rows        待写入文本行，外层为行、内层为列
-     * @param cellFormats 按列的单元格样式（下标为列在 rows 内的偏移），可为 null；元素为 null 时该列不传样式
+     * @param cellFormat  写入单元格统一套用的样式，可为 null；为 null 时不传样式
      * @throws BizException 超过单次写入上限或写入失败
      */
     void updateRange(String accessToken, String docId, String sheetId, int startRow, int startColumn,
-                     List<List<String>> rows, List<WeComSheetCellFormat> cellFormats);
+                     List<List<String>> rows, WeComSheetCellFormat cellFormat);
 }

@@ -53,16 +53,13 @@ public class WeComSheetRangeDataResponse extends WeComBaseResponse {
     }
 
     /**
-     * 单元格数据（取值与文字样式）
+     * 单元格数据（仅映射取值，不含样式）
      */
     @Data
     public static class WeComCellData {
 
         @JsonProperty("cell_value")
         private WeComCellValue cellValue;
-
-        @JsonProperty("cell_format")
-        private WeComSheetCellFormat cellFormat;
     }
 
     /**
