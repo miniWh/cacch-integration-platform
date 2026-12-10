@@ -80,6 +80,40 @@ public class WeComSheetServiceImpl implements IWeComSheetService {
         }
     }
 
+    @Override
+    public void deleteRows(String accessToken, String docId, String sheetId, List<int[]> rowRanges) {
+        String action = "删除表格行";
+        if (CollectionUtils.isEmpty(rowRanges)) {
+            throw new BizException(ResultCode.PARAM_INVALID, "企业微信在线表格" + action + "无待删除行");
+        }
+        List<WeComSheetBatchUpdateRequest.UpdateRequest> requests = new ArrayList<>(rowRanges.size());
+        for (int[] range : rowRanges) {
+            if (range == null || range.length < 2 || range[0] < 0 || range[1] < 1) {
+                throw new BizException(ResultCode.PARAM_INVALID, "企业微信在线表格" + action + "行段参数非法");
+            }
+            requests.add(WeComSheetBatchUpdateRequest.UpdateRequest.builder()
+                    .deleteDimensionRequest(WeComSheetBatchUpdateRequest.DeleteDimensionRequest.builder()
+                            .sheetId(sheetId)
+                            .majorDimension(WeComSheetConstants.DIMENSION_ROWS)
+                            .startIndex(range[0])
+                            .endIndex(range[0] + range[1])
+                            .build())
+                    .build());
+        }
+        for (int start = 0; start < requests.size(); start += WeComSheetConstants.BATCH_UPDATE_MAX_REQUESTS) {
+            int end = Math.min(requests.size(), start + WeComSheetConstants.BATCH_UPDATE_MAX_REQUESTS);
+            WeComSheetBatchUpdateRequest request = WeComSheetBatchUpdateRequest.builder()
+                    .docid(docId)
+                    .requests(new ArrayList<>(requests.subList(start, end)))
+                    .build();
+            try {
+                assertWeComSuccess(weComSheetClient.batchUpdate(accessToken, request), action);
+            } catch (BizException e) {
+                throw handleFailure(docId, action, e);
+            }
+        }
+    }
+
     /**
      * 组装修改请求并校验单次写入上限（行 <= 1000、列 <= 200、单元格 <= 10000）；
      * 单元格统一附带文字样式，样式为 null 时不传

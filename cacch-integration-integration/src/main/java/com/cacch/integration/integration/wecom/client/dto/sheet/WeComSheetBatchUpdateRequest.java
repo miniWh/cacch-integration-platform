@@ -31,6 +31,12 @@ public class WeComSheetBatchUpdateRequest {
 
         @JsonProperty("update_range_request")
         private UpdateRangeRequest updateRangeRequest;
+
+        /**
+         * 删除行列请求（与 update_range_request 同级，二选一）
+         */
+        @JsonProperty("delete_dimension_request")
+        private DeleteDimensionRequest deleteDimensionRequest;
     }
 
     /**
@@ -106,5 +112,28 @@ public class WeComSheetBatchUpdateRequest {
     public static class CellValue {
 
         private String text;
+    }
+
+    /**
+     * 删除行列请求：按行/列下标区间物理删除，区间左闭右开、下标从 0 开始（含表头行）
+     */
+    @Builder
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public static class DeleteDimensionRequest {
+
+        @JsonProperty("sheet_id")
+        private String sheetId;
+
+        /**
+         * 维度：ROWS 删除行，COLUMNS 删除列
+         */
+        @JsonProperty("major_dimension")
+        private String majorDimension;
+
+        @JsonProperty("start_index")
+        private Integer startIndex;
+
+        @JsonProperty("end_index")
+        private Integer endIndex;
     }
 }

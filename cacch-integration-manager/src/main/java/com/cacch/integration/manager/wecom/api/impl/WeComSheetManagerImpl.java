@@ -18,6 +18,8 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClientException;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -49,6 +51,26 @@ public class WeComSheetManagerImpl implements IWeComSheetManager {
                             WeComSheetCellFormat cellFormat) {
         execute("修改表格内容", () -> {
             weComSheetService.updateRange(resolveAccessToken(), docId, sheetId, startRow, startColumn, rows, cellFormat);
+            return null;
+        });
+    }
+
+    @Override
+    public void deleteRows(String docId, String sheetId, List<int[]> rowRanges) {
+        execute("删除表格行", () -> {
+            // 自底向上删除：先删行号大的行段，前面的行段行号不受影响
+            List<int[]> sorted = new ArrayList<>(rowRanges == null ? List.of() : rowRanges);
+            sorted.sort(Comparator.comparingInt(range -> range[0]));
+            for (int index = 1; index < sorted.size(); index++) {
+                int[] previous = sorted.get(index - 1);
+                int[] current = sorted.get(index);
+                if (previous[0] + previous[1] > current[0]) {
+                    throw new BizException(ResultCode.PARAM_INVALID, "企业微信在线表格删除表格行行段重叠");
+                }
+            }
+            List<int[]> bottomUp = new ArrayList<>(sorted);
+            Collections.reverse(bottomUp);
+            weComSheetService.deleteRows(resolveAccessToken(), docId, sheetId, bottomUp);
             return null;
         });
     }

@@ -6,6 +6,7 @@ import com.cacch.integration.common.enums.wecom.WebhookAlertEnum;
 import com.cacch.integration.common.event.heart.HeartMailParseFailedEvent;
 import com.cacch.integration.common.event.heart.HeartMailSaveFailedEvent;
 import com.cacch.integration.common.event.heart.HeartPoBlockedEvent;
+import com.cacch.integration.common.event.heart.HeartPoSheetWriteFailedEvent;
 import com.cacch.integration.common.event.heart.HeartPoValidateFailedEvent;
 import com.cacch.integration.manager.wecom.api.IWeComWebhookManager;
 import lombok.RequiredArgsConstructor;
@@ -90,6 +91,21 @@ public class HeartFlowAlertListener {
                 .context("PO 规则校验")
                 .errorMessage(event.reason())
                 .dedupId(event.roundId() + ":" + event.poNo())
+                .build());
+    }
+
+    /**
+     * 待建订单表格回写失败告警
+     *
+     * @param event 表格回写失败事件
+     */
+    @EventListener
+    public void onPoSheetWriteFailed(HeartPoSheetWriteFailedEvent event) {
+        send(WebhookAlertCommand.builder(WebhookAlertEnum.HEART_PO_SHEET_WRITE_FAILED)
+                .subject(event.poNo() == null ? event.stage() : event.poNo())
+                .context("失败阶段: " + event.stage())
+                .errorMessage(event.reason())
+                .dedupId(event.roundId() + ":" + event.stage() + ":" + event.poNo())
                 .build());
     }
 

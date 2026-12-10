@@ -24,4 +24,14 @@ public final class WeComSheetConstants {
      * 修改表格内容单次请求单元格总数上限
      */
     public static final int UPDATE_MAX_CELLS = 10000;
+
+    /**
+     * 修改表格内容单次请求操作数上限（一次批量更新最多包含的操作个数）
+     */
+    public static final int BATCH_UPDATE_MAX_REQUESTS = 5;
+
+    /**
+     * 删除行列请求的维度取值：按行操作
+     */
+    public static final String DIMENSION_ROWS = "ROWS";
 }

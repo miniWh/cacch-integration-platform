@@ -1,5 +1,6 @@
 package com.cacch.integration.service.wecom.api;
 
+import com.cacch.integration.common.constant.wecom.WeComSheetConstants;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetCellFormat;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetPropertiesResponse;
@@ -48,4 +49,18 @@ public interface IWeComSheetService {
      */
     void updateRange(String accessToken, String docId, String sheetId, int startRow, int startColumn,
                      List<List<String>> rows, WeComSheetCellFormat cellFormat);
+
+    /**
+     * 删除在线表格行：每段以 {起始行, 行数} 表示，行编号从 0 开始（含表头行），各段不得重叠
+     *
+     * <p>单次批量更新操作数不超过 {@link WeComSheetConstants#BATCH_UPDATE_MAX_REQUESTS}，超出时自动拆分为多次请求；
+     * 调用方应按自底向上顺序传入行段，避免前段删除后行号偏移。</p>
+     *
+     * @param accessToken 企微 access_token
+     * @param docId       在线表格 docid
+     * @param sheetId     子表 ID
+     * @param rowRanges   待删除行段列表
+     * @throws BizException 行段参数非法或删除失败
+     */
+    void deleteRows(String accessToken, String docId, String sheetId, List<int[]> rowRanges);
 }

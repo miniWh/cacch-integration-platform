@@ -57,7 +57,11 @@ public class HeartCreditServiceImpl implements IHeartCreditService {
             log.info("【{}】信用余额查询终止：PO 不存在, poId={}", LOG_BIZ, poId);
             throw new BizException(ResultCode.PARAM_INVALID, "PO 不存在, poId=" + poId);
         }
-        BigDecimal balance = queryCreditBalance(po);
+        // 建单失败的 PO 重新处理时复用已获取的余额，避免重复调用 NC 接口
+        BigDecimal balance = po.getCustomerBalance() != null ? po.getCustomerBalance() : queryCreditBalance(po);
+        if (po.getCustomerBalance() != null) {
+            log.info("【{}】客户信用余额复用已有值, 跳过 NC 查询, poId={}, poNo={}", LOG_BIZ, poId, po.getPoNo());
+        }
         // 兼容进程中断后状态已推进到 CREDIT_RESOLVED 的重入场景，允许同状态覆盖刷新余额
         int rows = heartPoMapper.update(null, Wrappers.<HeartPoDO>lambdaUpdate()
                 .eq(HeartPoDO::getId, poId)

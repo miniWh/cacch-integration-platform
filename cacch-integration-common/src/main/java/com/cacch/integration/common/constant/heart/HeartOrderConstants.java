@@ -29,6 +29,11 @@ public final class HeartOrderConstants {
     public static final String SUBMIT_STATUS_FAILED = "FAILED";
 
     /**
+     * 提交状态：本次跳过（未到可处理状态或正由其他任务处理）
+     */
+    public static final String SUBMIT_STATUS_SKIPPED = "SKIPPED";
+
+    /**
      * 提交状态：部分成功（批量处理时存在失败项）
      */
     public static final String SUBMIT_STATUS_PARTIAL = "PARTIAL";
@@ -57,6 +62,11 @@ public final class HeartOrderConstants {
      * 在线表格子表标题：待建订单
      */
     public static final String SMART_SHEET_TITLE_PENDING_ORDER = "待建订单";
+
+    /**
+     * 在线表格子表标题：已建订单（建单成功数据自「待建订单」搬移至此，表头与「待建订单」一致）
+     */
+    public static final String SMART_SHEET_TITLE_CREATED_ORDER = "已建订单";
 
     /**
      * 在线表格子表标题：数据源（人工维护的配置项，含 USD汇率）
@@ -319,6 +329,16 @@ public final class HeartOrderConstants {
     public static final String SHEET_COL_FAIL_REASON = "失败原因";
 
     /**
+     * 待建订单表格列名：建单时间（建单成功时间，格式 {@link #ORDER_CREATED_TIME_PATTERN}）
+     */
+    public static final String SHEET_COL_ORDER_CREATED_TIME = "建单时间";
+
+    /**
+     * 建单时间写入在线表格的格式
+     */
+    public static final String ORDER_CREATED_TIME_PATTERN = "yyyy-MM-dd HH:mm";
+
+    /**
      * 失败原因单项结尾符：全角分号加换行
      */
     public static final String FAIL_REASON_LINE_SUFFIX = "；\n";
@@ -342,6 +362,21 @@ public final class HeartOrderConstants {
      * 订单状态取值：建单失败（任一列未解析到值，或同一 PO 其他明细行存在失败原因时写入）
      */
     public static final String ORDER_STATUS_CREATE_FAILED = "建单失败";
+
+    /**
+     * 订单状态取值：已确认（人工确认后由订单提交接口处理）
+     */
+    public static final String ORDER_STATUS_CONFIRMED = "已确认";
+
+    /**
+     * 订单状态取值：建单处理（订单提交接口处理中）
+     */
+    public static final String ORDER_STATUS_PROCESSING = "建单处理";
+
+    /**
+     * 订单状态取值：已建单（建单成功）
+     */
+    public static final String ORDER_STATUS_CREATED = "已建单";
 
     /**
      * 打托方式取值：打托

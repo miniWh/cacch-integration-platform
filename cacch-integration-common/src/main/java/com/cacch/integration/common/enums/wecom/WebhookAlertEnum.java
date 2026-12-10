@@ -124,6 +124,10 @@ public enum WebhookAlertEnum {
      */
     HEART_CAC_PO_ASSIGN_FAILED("heart", "Heart CAC PO号分配异常需人工处理", "CAC PO号分配", "heart-cac-po-assign", true),
     /**
+     * Heart 待建订单表格回写或搬移失败需人工介入
+     */
+    HEART_PO_SHEET_WRITE_FAILED("heart", "Heart 待建订单表格回写失败需人工介入", "待建订单表格回写", "heart-po-sheet-write", true),
+    /**
      * 人员增量 Pull 阶段异常
      */
     MDM_EMP_PULL("mdm", "人员增量 Pull 异常", "iHR增量Pull入队", "人员主数据拉取", true),

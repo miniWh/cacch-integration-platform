@@ -23,6 +23,7 @@ import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetCellFo
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetPropertiesResponse;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetProperty;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetRangeDataResponse;
+import com.cacch.integration.manager.heart.api.IHeartOrderCommitManager;
 import com.cacch.integration.manager.heart.api.IHeartOrderFlowManager;
 import com.cacch.integration.manager.wecom.api.IWeComSheetManager;
 import com.cacch.integration.manager.wecom.api.IWeComWebhookManager;
@@ -53,8 +54,9 @@ import java.util.Map;
 /**
  * Heart 客户 PO 订单流程编排实现
  *
- * <p>一次调用按「认领 → 取号 → 附件/港口 → BOM → 信用余额 → 建单」串行处理多条待处理 PO，
- * 单轮最多 {@code SUBMIT_MAX_PER_ROUND} 条，单条失败不影响其余记录。</p>
+ * <p>一次调用按「邮件拉取 → AI 解析 → 取号 → 写入待建订单」处理待解析邮件，
+ * 单轮最多处理 {@code HeartPoParseConstants.PARSE_MAX_PER_ROUND} 封，解析结果只写入在线表格、不落库，
+ * 单封失败不影响其余邮件。落库与建单由 {@link IHeartOrderCommitManager} 编排。</p>
  *
  * @author hongfu_zhou@cacch.com
  */
@@ -101,13 +103,13 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     private final IWeComWebhookManager weComWebhookManager;
 
     @Override
-    public HeartOrderBatchSubmitResult submitOrder(LocalDateTime startTime, LocalDateTime endTime) {
+    public HeartOrderBatchSubmitResult parseOrder(LocalDateTime startTime, LocalDateTime endTime) {
         HeartSheetLayout sheet = null;
         HeartFlowContext context = null;
         WebhookAlertEnum stage = WebhookAlertEnum.HEART_MAIL_PULL_TASK;
         try {
             context = new HeartFlowContext(newRoundId(), startTime, endTime);
-            log.info("【{}】收到 ESB Heart 订单提交请求, roundId={}, startTime={}, endTime={}",
+            log.info("【{}】收到 Heart 订单解析请求, roundId={}, startTime={}, endTime={}",
                     HeartOrderLogConstants.LOG_BIZ, context.getRoundId(), startTime, endTime);
             // 1. 先拉取邮件入库，避免无新邮件时调用无关接口
             pullMails(context);
@@ -130,7 +132,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             if (e instanceof BizException bizException) {
                 throw bizException;
             }
-            throw new BizException(ResultCode.INTEGRATION_ERROR, "Heart 订单提交流程异常: " + e.getMessage(), e);
+            throw new BizException(ResultCode.INTEGRATION_ERROR, "Heart 订单解析流程异常: " + e.getMessage(), e);
         }
     }
 
@@ -138,7 +140,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * 读取「待建订单」在线表格布局
      *
      * <p>读取顺序：子表属性（按标题精确定位）→ 首行表头列名 → 自底部定位最后非空行；
-     * 任一环节失败抛出业务异常，由 {@code submitOrder} 统一告警并阻塞后续流程。</p>
+     * 任一环节失败抛出业务异常，由 {@code parseOrder} 统一告警并阻塞后续流程。</p>
      *
      * @return 待建订单子表布局（docId、sheetId、行列数、表头列名、最后非空行）
      * @throws BizException 在线表格未配置、子表不存在或读取失败
@@ -1087,7 +1089,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     }
 
     /**
-     * 记录读取失败日志并构造业务异常，告警由 {@code submitOrder} 统一发送
+     * 记录读取失败日志并构造业务异常，告警由 {@code parseOrder} 统一发送
      *
      * @param docId  在线表格 docId
      * @param reason 失败原因

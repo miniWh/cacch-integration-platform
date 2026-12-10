@@ -192,6 +192,16 @@ public class HeartPoDO {
      */
     private LocalDateTime claimAt;
 
+    /**
+     * 在线表格订单状态（待确认/已确认/建单处理/已建单/建单失败）
+     */
+    private String orderStatus;
+
+    /**
+     * 建单成功时间（回写在线表格「建单时间」列）
+     */
+    private LocalDateTime orderCreatedAt;
+
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createdAt;
 
