@@ -229,6 +229,11 @@ public final class HeartOrderConstants {
     public static final String SHEET_COL_GROSS_MARGIN_RATE = "毛利率";
 
     /**
+     * 待建订单表格列名：结算单价
+     */
+    public static final String SHEET_COL_SETTLEMENT_UNIT_PRICE = "结算单价";
+
+    /**
      * 单套空箱重量（KG），由公式 3 ÷ 5 换算
      */
     public static final BigDecimal EMPTY_CARTON_WEIGHT_KG = new BigDecimal("0.6");
@@ -357,4 +362,14 @@ public final class HeartOrderConstants {
      * 百分比换算系数：比值 × 该值换算为百分比
      */
     public static final BigDecimal PERCENT_COEFFICIENT = new BigDecimal("100");
+
+    /**
+     * 结算单价计算系数：单价先乘该系数（公式中的 1.09）
+     */
+    public static final BigDecimal SETTLEMENT_UNIT_PRICE_COEFFICIENT_ONE = new BigDecimal("1.09");
+
+    /**
+     * 结算单价计算系数：再乘该系数（公式中的 0.97）
+     */
+    public static final BigDecimal SETTLEMENT_UNIT_PRICE_COEFFICIENT_TWO = new BigDecimal("0.97");
 }

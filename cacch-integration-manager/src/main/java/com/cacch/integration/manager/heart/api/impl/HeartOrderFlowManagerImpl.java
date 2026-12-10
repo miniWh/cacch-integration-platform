@@ -404,6 +404,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * 成本价 = 成本计算保留两位小数，成本计算为空时留空；
      * 毛利 = 总价 − L × 成本价 − 费用总计，保留两位小数，任一入参为空时留空，结果可为负；
      * 毛利率 = 毛利 ÷ 总价，写成百分比并保留两位小数，毛利为空或总价为空、为 0 时留空，结果可为负；
+     * 结算单价 = 单价 × 1.09 × 0.97，保留两位小数，单价为空时留空；
      * 目的港优先写勤策港口对象名称，未命中时沿用解析原文；体积按升数占比计算。</p>
      *
      * @param po                PO 解析结果
@@ -422,6 +423,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         putIfText(values, HeartOrderConstants.SHEET_COL_REMARK, remark);
         String unitPrice = formatDecimal(item.getUnitPrice(), 2);
         putIfText(values, HeartOrderConstants.SHEET_COL_UNIT_PRICE, unitPrice);
+        putIfText(values, HeartOrderConstants.SHEET_COL_SETTLEMENT_UNIT_PRICE, resolveSettlementUnitPrice(unitPrice));
         putIfText(values, HeartOrderConstants.SHEET_COL_VOLUME, resolveVolume(po, item));
         putIfText(values, HeartOrderConstants.SHEET_COL_PORT_OF_LOADING, po.getPortOfLoading());
         String packingType = resolvePackingType(remark);
@@ -1088,6 +1090,24 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 .multiply(HeartOrderConstants.PERCENT_COEFFICIENT)
                 .divide(new BigDecimal(totalPrice.trim()), 2, RoundingMode.HALF_UP)
                 .toPlainString() + "%";
+    }
+
+    /**
+     * 计算结算单价：单价 × 1.09 × 0.97，保留两位小数
+     *
+     * @param unitPrice 本次写入「单价」列的值
+     * @return 结算单价文本；单价为空时记 INFO 日志并返回 {@code null}，该行留空
+     */
+    private String resolveSettlementUnitPrice(String unitPrice) {
+        if (!StringUtils.hasText(unitPrice)) {
+            log.info("【{}】结算单价计算跳过, 单价为空, unitPrice={}", HeartOrderLogConstants.LOG_BIZ, unitPrice);
+            return null;
+        }
+        return new BigDecimal(unitPrice.trim())
+                .multiply(HeartOrderConstants.SETTLEMENT_UNIT_PRICE_COEFFICIENT_ONE)
+                .multiply(HeartOrderConstants.SETTLEMENT_UNIT_PRICE_COEFFICIENT_TWO)
+                .setScale(2, RoundingMode.HALF_UP)
+                .toPlainString();
     }
 
     /**
