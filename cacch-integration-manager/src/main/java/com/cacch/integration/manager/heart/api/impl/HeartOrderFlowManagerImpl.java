@@ -582,7 +582,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             CacPoSourceRow row = source.unusedRows().get(markedRows.size());
             try {
                 weComSheetManager.updateRange(docId, source.sheetId(), row.rowIndex(), source.statusColumn(),
-                        List.of(List.of(HeartOrderConstants.CAC_PO_SOURCE_STATUS_USED)), null);
+                        List.of(List.of(HeartOrderConstants.CAC_PO_SOURCE_STATUS_USED)), buildDefaultCellFormat());
             } catch (Exception e) {
                 log.info("【{}】CAC PO 源表状态回写终止, 本封邮件参与取号的 PO 均不取号并标记建单失败, mailContext={}, poNo={}, rowIndex={}",
                         HeartOrderLogConstants.LOG_BIZ, mailContext, group.poNo(), row.rowIndex());
@@ -714,7 +714,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         for (Integer rowIndex : markedRows) {
             try {
                 weComSheetManager.updateRange(docId, source.sheetId(), rowIndex, source.statusColumn(),
-                        List.of(List.of(HeartOrderConstants.CAC_PO_SOURCE_STATUS_UNUSED)), null);
+                        List.of(List.of(HeartOrderConstants.CAC_PO_SOURCE_STATUS_UNUSED)), buildDefaultCellFormat());
             } catch (Exception e) {
                 failedRows.add(rowIndex);
                 log.error("【{}】CAC PO 源表状态恢复失败, docId={}, sheetId={}, rowIndex={}",
