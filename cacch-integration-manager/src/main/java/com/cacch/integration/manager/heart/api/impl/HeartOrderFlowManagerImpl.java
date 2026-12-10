@@ -22,6 +22,7 @@ import com.cacch.integration.integration.heart.client.dto.HeartPoItemInfo;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetCellFormat;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetPropertiesResponse;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetProperty;
+import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetRangeDataResponse;
 import com.cacch.integration.manager.heart.api.IHeartOrderFlowManager;
 import com.cacch.integration.manager.wecom.api.IWeComSheetManager;
 import com.cacch.integration.manager.wecom.api.IWeComWebhookManager;
@@ -188,6 +189,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * 从最后非空行的下一行起追加写入，同一轮内多封邮件依次顺延；
      * PO 明细品名未命中固定数据时仅阻塞该 PO 并告警，同邮件其余 PO 照常写入；
      * 目的港按勤策港口对象查询结果写入，打托方式按本轮写入备注的值判断，创建时间取本轮写入时刻；
+     * USD 汇率在每轮开始时从「数据源」子表读取一次，本轮各行共用，汇率不可用时「USD毛利」列留空并告警；
      * 无有效待写入记录按解析失败处理（累计重试次数，超限转人工复核）；
      * 写入失败仅记日志并保持邮件原状态，下轮重试，不阻断同轮其余邮件。</p>
      *
@@ -199,6 +201,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     private RoundWriteStats parseAndWritePendingOrderRecords(HeartSheetLayout sheet, List<HeartMailDO> mails,
                                                              HeartFlowContext context) {
         String createdAt = LocalDateTime.now().format(CREATED_AT_FORMATTER);
+        String usdExchangeRate = readUsdExchangeRate(sheet.docId());
         int processedMails = 0;
         int totalRecords = 0;
         int written = 0;
@@ -208,7 +211,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             if (poInfos.isEmpty()) {
                 continue;
             }
-            List<Map<String, String>> records = buildWriteRecords(sheet, mail, poInfos, createdAt);
+            List<Map<String, String>> records = buildWriteRecords(sheet, mail, poInfos, createdAt, usdExchangeRate);
             if (records.isEmpty()) {
                 int itemCount = poInfos.stream().mapToInt(po -> po.getItems() == null ? 0 : po.getItems().size()).sum();
                 log.info("【{}】邮件无有效待写入记录, 标记解析失败, mailId={}, PO {} 条, 明细 {} 条",
@@ -302,14 +305,16 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * <p>PO 任一明细的产品名称未命中固定数据时，仅阻塞该 PO（记日志 + 告警），
      * 同邮件其余 PO 照常组装写入；每个 PO 组装前查询一次勤策目的港名称。</p>
      *
-     * @param sheet     待建订单子表布局
-     * @param mail      PO 所属邮件，用于日志与告警定位
-     * @param poInfos   AI 解析结果
-     * @param createdAt 本轮写入时刻（yyyy-MM-dd HH:mm:ss），写入「创建时间」列
+     * @param sheet           待建订单子表布局
+     * @param mail            PO 所属邮件，用于日志与告警定位
+     * @param poInfos         AI 解析结果
+     * @param createdAt       本轮写入时刻（yyyy-MM-dd HH:mm:ss），写入「创建时间」列
+     * @param usdExchangeRate 本轮读取的 USD 汇率，不可用时为 {@code null}，此时「USD毛利」列留空
      * @return 待写入记录列表（表头列名 → 文本值）
      */
     private List<Map<String, String>> buildWriteRecords(HeartSheetLayout sheet, HeartMailDO mail,
-                                                        List<HeartPoInfo> poInfos, String createdAt) {
+                                                        List<HeartPoInfo> poInfos, String createdAt,
+                                                        String usdExchangeRate) {
         List<Map<String, String>> records = new ArrayList<>();
         int recordNo = 0;
         int skipped = 0;
@@ -335,7 +340,8 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             String dischargePortName = resolveDischargePortName(po);
             for (HeartPoItemInfo item : items) {
                 recordNo++;
-                Map<String, String> record = buildWriteItem(sheet, po, item, recordNo, dischargePortName, createdAt);
+                Map<String, String> record = buildWriteItem(sheet, po, item, recordNo, dischargePortName, createdAt,
+                        usdExchangeRate);
                 if (record == null) {
                     skipped++;
                 } else {
@@ -357,11 +363,13 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * @param recordNo          记录序号
      * @param dischargePortName 勤策港口对象查询命中的目的港名称，未命中为 {@code null}
      * @param createdAt         本轮写入时刻（yyyy-MM-dd HH:mm:ss）
+     * @param usdExchangeRate   本轮读取的 USD 汇率，不可用时为 {@code null}，此时「USD毛利」列留空
      * @return 待写入记录；无任何可写列时返回 {@code null}
      */
     private Map<String, String> buildWriteItem(HeartSheetLayout sheet, HeartPoInfo po, HeartPoItemInfo item,
-                                               int recordNo, String dischargePortName, String createdAt) {
-        Map<String, String> titleValues = buildRecordValues(po, item, dischargePortName, createdAt);
+                                               int recordNo, String dischargePortName, String createdAt,
+                                               String usdExchangeRate) {
+        Map<String, String> titleValues = buildRecordValues(po, item, dischargePortName, createdAt, usdExchangeRate);
         Map<String, String> values = new LinkedHashMap<>();
         int skipped = 0;
         for (Map.Entry<String, String> entry : titleValues.entrySet()) {
@@ -405,16 +413,19 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * 毛利 = 总价 − L × 成本价 − 费用总计，保留两位小数，任一入参为空时留空，结果可为负；
      * 毛利率 = 毛利 ÷ 总价，写成百分比并保留两位小数，毛利为空或总价为空、为 0 时留空，结果可为负；
      * 结算单价 = 单价 × 1.09 × 0.97，保留两位小数，单价为空时留空；
+     * USD毛利 = 成本计算 ÷ USD汇率，保留两位小数，成本计算为空或 USD汇率不可用时留空，结果可为负；
      * 目的港优先写勤策港口对象名称，未命中时沿用解析原文；体积按升数占比计算。</p>
      *
      * @param po                PO 解析结果
      * @param item              明细行
      * @param dischargePortName 勤策港口对象查询命中的目的港名称，未命中为 {@code null}
      * @param createdAt         本轮写入时刻（yyyy-MM-dd HH:mm:ss）
+     * @param usdExchangeRate   本轮读取的 USD 汇率，不可用时为 {@code null}，此时「USD毛利」列留空
      * @return 按表格列顺序排列的字段值
      */
     private Map<String, String> buildRecordValues(HeartPoInfo po, HeartPoItemInfo item,
-                                                  String dischargePortName, String createdAt) {
+                                                  String dischargePortName, String createdAt,
+                                                  String usdExchangeRate) {
         Map<String, String> values = new LinkedHashMap<>();
         putIfText(values, HeartOrderConstants.SHEET_COL_PO, po.getPoNo());
         String container = resolveContainerLabel(po);
@@ -445,6 +456,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         putIfText(values, HeartOrderConstants.SHEET_COL_TOTAL_FEE, totalFee);
         String cost = resolveCost(totalPrice, totalFee, liters);
         putIfText(values, HeartOrderConstants.SHEET_COL_COST, cost);
+        putIfText(values, HeartOrderConstants.SHEET_COL_USD_GROSS_PROFIT, resolveUsdGrossProfit(cost, usdExchangeRate));
         String costPrice = resolveCostPrice(cost);
         putIfText(values, HeartOrderConstants.SHEET_COL_COST_PRICE, costPrice);
         String grossProfit = resolveGrossProfit(totalPrice, costPrice, liters, totalFee);
@@ -1108,6 +1120,141 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 .multiply(HeartOrderConstants.SETTLEMENT_UNIT_PRICE_COEFFICIENT_TWO)
                 .setScale(2, RoundingMode.HALF_UP)
                 .toPlainString();
+    }
+
+    /**
+     * 从「数据源」子表读取「USD汇率」的数据源值
+     *
+     * <p>按子表标题定位「数据源」子表并读取其前两列，首行按表头名定位「数据源」与「数据源值」列，
+     * 自第 2 行起查找「数据源」列值为「USD汇率」的行并取其「数据源值」。
+     * 子表不存在、读取异常、未找到配置行或取值不是大于 0 的数字时，记日志并发送企微告警后返回 {@code null}，
+     * 不阻断待建订单其余列的写入。</p>
+     *
+     * @param docId 在线表格 docId
+     * @return USD 汇率文本；不可用时返回 {@code null}
+     */
+    private String readUsdExchangeRate(String docId) {
+        try {
+            WeComSheetPropertiesResponse propertiesResponse = weComSheetManager.getSheetProperties(docId);
+            List<WeComSheetProperty> sheetList = propertiesResponse == null || propertiesResponse.getProperties() == null
+                    ? List.of() : propertiesResponse.getProperties();
+            WeComSheetProperty dataSourceSheet = sheetList.stream()
+                    .filter(sheet -> sheet.getTitle() != null
+                            && HeartOrderConstants.SMART_SHEET_TITLE_DATA_SOURCE.equals(sheet.getTitle().trim()))
+                    .findFirst()
+                    .orElse(null);
+            if (dataSourceSheet == null) {
+                throw new IllegalStateException(
+                        "未找到标题为「" + HeartOrderConstants.SMART_SHEET_TITLE_DATA_SOURCE + "」的子表");
+            }
+            int rowCount = dataSourceSheet.getRowCount() == null ? 0 : dataSourceSheet.getRowCount();
+            int readRows = Math.max(rowCount, HeartOrderConstants.DATA_SOURCE_MIN_READ_ROWS);
+            WeComSheetRangeDataResponse response = weComSheetManager.getSheetRangeData(docId,
+                    dataSourceSheet.getSheetId(), "A1:B" + readRows);
+            List<WeComSheetRangeDataResponse.WeComRowData> rows = response == null || response.getGridData() == null
+                    || response.getGridData().getRows() == null ? List.of() : response.getGridData().getRows();
+            if (rows.isEmpty() || rows.getFirst() == null || rows.getFirst().getValues() == null) {
+                throw new IllegalStateException("「数据源」子表首行为空, sheetId=" + dataSourceSheet.getSheetId());
+            }
+            List<WeComSheetRangeDataResponse.WeComCellData> headerCells = rows.getFirst().getValues();
+            int nameIndex = -1;
+            int valueIndex = -1;
+            for (int i = 0; i < headerCells.size(); i++) {
+                String title = cellText(headerCells, i);
+                if (nameIndex < 0 && HeartOrderConstants.DATA_SOURCE_SHEET_COL_NAME.equals(title)) {
+                    nameIndex = i;
+                } else if (valueIndex < 0 && HeartOrderConstants.DATA_SOURCE_SHEET_COL_VALUE.equals(title)) {
+                    valueIndex = i;
+                }
+            }
+            if (nameIndex < 0 || valueIndex < 0) {
+                throw new IllegalStateException("「数据源」子表首行未找到「"
+                        + HeartOrderConstants.DATA_SOURCE_SHEET_COL_NAME + "」或「"
+                        + HeartOrderConstants.DATA_SOURCE_SHEET_COL_VALUE + "」表头");
+            }
+            String usdExchangeRate = null;
+            for (int i = 1; i < rows.size(); i++) {
+                List<WeComSheetRangeDataResponse.WeComCellData> cells = rows.get(i) == null ? null : rows.get(i).getValues();
+                if (HeartOrderConstants.DATA_SOURCE_ITEM_USD_EXCHANGE_RATE.equals(cellText(cells, nameIndex))) {
+                    usdExchangeRate = cellText(cells, valueIndex);
+                    break;
+                }
+            }
+            if (!StringUtils.hasText(usdExchangeRate)) {
+                throw new IllegalStateException("「数据源」子表未配置「"
+                        + HeartOrderConstants.DATA_SOURCE_ITEM_USD_EXCHANGE_RATE + "」或其数据源值为空");
+            }
+            if (new BigDecimal(usdExchangeRate).signum() <= 0) {
+                throw new IllegalStateException("「USD汇率」数据源值不大于 0, value=" + usdExchangeRate);
+            }
+            log.info("【{}】USD汇率读取完成, docId={}, sheetId={}, usdExchangeRate={}",
+                    HeartOrderLogConstants.LOG_BIZ, docId, dataSourceSheet.getSheetId(), usdExchangeRate);
+            return usdExchangeRate;
+        } catch (Exception e) {
+            String reason = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            log.info("【{}】USD汇率读取终止, 本轮「USD毛利」列留空, docId={}, reason={}", HeartOrderLogConstants.LOG_BIZ, docId, reason);
+            log.error("【{}】USD汇率读取失败, docId={}", HeartOrderLogConstants.LOG_BIZ, docId, e);
+            alertUsdExchangeRateMissing(docId, reason);
+            return null;
+        }
+    }
+
+    /**
+     * 读取行内指定列单元格的文本
+     *
+     * @param cells 行内单元格列表，可为空
+     * @param index 列下标，从 0 开始
+     * @return 单元格文本（已去除首尾空白）；越界或无文本时返回 {@code null}
+     */
+    private String cellText(List<WeComSheetRangeDataResponse.WeComCellData> cells, int index) {
+        if (cells == null || index >= cells.size()) {
+            return null;
+        }
+        WeComSheetRangeDataResponse.WeComCellData cell = cells.get(index);
+        if (cell == null || cell.getCellValue() == null || cell.getCellValue().getText() == null) {
+            return null;
+        }
+        return cell.getCellValue().getText().trim();
+    }
+
+    /**
+     * 计算 USD毛利：成本计算 ÷ USD汇率，保留两位小数
+     *
+     * @param cost            本次写入「成本计算」列的值
+     * @param usdExchangeRate 本轮读取的 USD 汇率，不可用时为 {@code null}
+     * @return USD毛利文本；成本计算为空或 USD汇率不可用时记 INFO 日志并返回 {@code null}，该行留空
+     */
+    private String resolveUsdGrossProfit(String cost, String usdExchangeRate) {
+        if (!StringUtils.hasText(cost) || !StringUtils.hasText(usdExchangeRate)) {
+            log.info("【{}】USD毛利计算跳过, 成本计算为空或 USD汇率不可用, cost={}, usdExchangeRate={}",
+                    HeartOrderLogConstants.LOG_BIZ, cost, usdExchangeRate);
+            return null;
+        }
+        return new BigDecimal(cost.trim())
+                .divide(new BigDecimal(usdExchangeRate.trim()), 2, RoundingMode.HALF_UP)
+                .toPlainString();
+    }
+
+    /**
+     * USD汇率获取失败告警
+     *
+     * <p>按在线表格 docId 去重；告警发送异常仅记 ERROR，不影响待建订单其余列的写入。</p>
+     *
+     * @param docId  在线表格 docId，可为空
+     * @param reason 失败原因
+     */
+    private void alertUsdExchangeRateMissing(String docId, String reason) {
+        String dedupId = StringUtils.hasText(docId) ? docId : "unset";
+        try {
+            weComWebhookManager.sendAlert(WebhookAlertCommand.builder(WebhookAlertEnum.HEART_USD_EXCHANGE_RATE_MISSING)
+                    .context("docId=" + docId)
+                    .errorMessage(reason)
+                    .dedupId(dedupId)
+                    .build());
+        } catch (Exception e) {
+            log.error("【{}】USD汇率获取失败告警发送失败, docId={}, dedupId={}",
+                    HeartOrderLogConstants.LOG_BIZ, docId, dedupId, e);
+        }
     }
 
     /**

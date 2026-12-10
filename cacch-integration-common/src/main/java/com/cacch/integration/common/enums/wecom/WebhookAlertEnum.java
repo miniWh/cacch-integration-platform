@@ -116,6 +116,10 @@ public enum WebhookAlertEnum {
      */
     HEART_PO_SHEET_READ_FAILED("heart", "Heart 待建订单表格读取失败需人工介入", "待建订单表格读取", "heart-sheet-read", true),
     /**
+     * Heart USD汇率获取失败需人工介入
+     */
+    HEART_USD_EXCHANGE_RATE_MISSING("heart", "Heart USD汇率获取失败需人工介入", "USD毛利", "heart-usd-exchange-rate", true),
+    /**
      * 人员增量 Pull 阶段异常
      */
     MDM_EMP_PULL("mdm", "人员增量 Pull 异常", "iHR增量Pull入队", "人员主数据拉取", true),

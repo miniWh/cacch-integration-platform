@@ -59,6 +59,31 @@ public final class HeartOrderConstants {
     public static final String SMART_SHEET_TITLE_PENDING_ORDER = "待建订单";
 
     /**
+     * 在线表格子表标题：数据源（人工维护的配置项，含 USD汇率）
+     */
+    public static final String SMART_SHEET_TITLE_DATA_SOURCE = "数据源";
+
+    /**
+     * 「数据源」子表表头名：配置项描述
+     */
+    public static final String DATA_SOURCE_SHEET_COL_NAME = "数据源";
+
+    /**
+     * 「数据源」子表表头名：数据源值
+     */
+    public static final String DATA_SOURCE_SHEET_COL_VALUE = "数据源值";
+
+    /**
+     * 「数据源」子表配置项：USD汇率
+     */
+    public static final String DATA_SOURCE_ITEM_USD_EXCHANGE_RATE = "USD汇率";
+
+    /**
+     * 「数据源」子表最少读取行数（含表头行）
+     */
+    public static final int DATA_SOURCE_MIN_READ_ROWS = 50;
+
+    /**
      * 待建订单表格列名：PO
      */
     public static final String SHEET_COL_PO = "PO";
@@ -232,6 +257,11 @@ public final class HeartOrderConstants {
      * 待建订单表格列名：结算单价
      */
     public static final String SHEET_COL_SETTLEMENT_UNIT_PRICE = "结算单价";
+
+    /**
+     * 待建订单表格列名：USD毛利
+     */
+    public static final String SHEET_COL_USD_GROSS_PROFIT = "USD毛利";
 
     /**
      * 单套空箱重量（KG），由公式 3 ÷ 5 换算
