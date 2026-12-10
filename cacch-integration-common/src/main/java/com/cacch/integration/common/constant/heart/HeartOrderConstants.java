@@ -264,6 +264,11 @@ public final class HeartOrderConstants {
     public static final String SHEET_COL_USD_GROSS_PROFIT = "USD毛利";
 
     /**
+     * 待建订单表格列名：USD考核价
+     */
+    public static final String SHEET_COL_USD_ASSESSMENT_PRICE = "USD考核价";
+
+    /**
      * 单套空箱重量（KG），由公式 3 ÷ 5 换算
      */
     public static final BigDecimal EMPTY_CARTON_WEIGHT_KG = new BigDecimal("0.6");

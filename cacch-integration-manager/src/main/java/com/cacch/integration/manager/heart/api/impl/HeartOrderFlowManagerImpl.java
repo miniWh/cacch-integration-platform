@@ -414,6 +414,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * 毛利率 = 毛利 ÷ 总价，写成百分比并保留两位小数，毛利为空或总价为空、为 0 时留空，结果可为负；
      * 结算单价 = 单价 × 1.09 × 0.97，保留两位小数，单价为空时留空；
      * USD毛利 = 成本计算 ÷ USD汇率，保留两位小数，成本计算为空或 USD汇率不可用时留空，结果可为负；
+     * USD考核价 = 毛利 ÷ USD汇率，保留两位小数，毛利为空或 USD汇率不可用时留空，结果可为负；
      * 目的港优先写勤策港口对象名称，未命中时沿用解析原文；体积按升数占比计算。</p>
      *
      * @param po                PO 解析结果
@@ -456,11 +457,14 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         putIfText(values, HeartOrderConstants.SHEET_COL_TOTAL_FEE, totalFee);
         String cost = resolveCost(totalPrice, totalFee, liters);
         putIfText(values, HeartOrderConstants.SHEET_COL_COST, cost);
-        putIfText(values, HeartOrderConstants.SHEET_COL_USD_GROSS_PROFIT, resolveUsdGrossProfit(cost, usdExchangeRate));
+        putIfText(values, HeartOrderConstants.SHEET_COL_USD_GROSS_PROFIT,
+                resolveUsdValue(HeartOrderConstants.SHEET_COL_USD_GROSS_PROFIT, cost, usdExchangeRate));
         String costPrice = resolveCostPrice(cost);
         putIfText(values, HeartOrderConstants.SHEET_COL_COST_PRICE, costPrice);
         String grossProfit = resolveGrossProfit(totalPrice, costPrice, liters, totalFee);
         putIfText(values, HeartOrderConstants.SHEET_COL_GROSS_PROFIT, grossProfit);
+        putIfText(values, HeartOrderConstants.SHEET_COL_USD_ASSESSMENT_PRICE,
+                resolveUsdValue(HeartOrderConstants.SHEET_COL_USD_ASSESSMENT_PRICE, grossProfit, usdExchangeRate));
         putIfText(values, HeartOrderConstants.SHEET_COL_GROSS_MARGIN_RATE, resolveGrossMarginRate(grossProfit, totalPrice));
         String cartons = item.getCartons() == null ? null : String.valueOf(item.getCartons());
         HeartProductFixedDataEnum fixedData = HeartProductFixedDataEnum.match(item.getProductName());
@@ -1218,19 +1222,20 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     }
 
     /**
-     * 计算 USD毛利：成本计算 ÷ USD汇率，保留两位小数
+     * 按 USD 汇率折算：入参值 ÷ USD汇率，保留两位小数（USD毛利 = 成本计算 ÷ USD汇率，USD考核价 = 毛利 ÷ USD汇率）
      *
-     * @param cost            本次写入「成本计算」列的值
+     * @param columnTitle     结果写入的列名，用于日志定位
+     * @param value           参与计算的本次写入值（成本计算 / 毛利）
      * @param usdExchangeRate 本轮读取的 USD 汇率，不可用时为 {@code null}
-     * @return USD毛利文本；成本计算为空或 USD汇率不可用时记 INFO 日志并返回 {@code null}，该行留空
+     * @return 折算结果文本；入参值为空或 USD汇率不可用时记 INFO 日志并返回 {@code null}，该行留空
      */
-    private String resolveUsdGrossProfit(String cost, String usdExchangeRate) {
-        if (!StringUtils.hasText(cost) || !StringUtils.hasText(usdExchangeRate)) {
-            log.info("【{}】USD毛利计算跳过, 成本计算为空或 USD汇率不可用, cost={}, usdExchangeRate={}",
-                    HeartOrderLogConstants.LOG_BIZ, cost, usdExchangeRate);
+    private String resolveUsdValue(String columnTitle, String value, String usdExchangeRate) {
+        if (!StringUtils.hasText(value) || !StringUtils.hasText(usdExchangeRate)) {
+            log.info("【{}】{}计算跳过, 入参值为空或 USD汇率不可用, value={}, usdExchangeRate={}",
+                    HeartOrderLogConstants.LOG_BIZ, columnTitle, value, usdExchangeRate);
             return null;
         }
-        return new BigDecimal(cost.trim())
+        return new BigDecimal(value.trim())
                 .divide(new BigDecimal(usdExchangeRate.trim()), 2, RoundingMode.HALF_UP)
                 .toPlainString();
     }
