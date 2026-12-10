@@ -103,8 +103,13 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
                 List<HeartSheetOrderRow> poRows = entry.getValue();
                 if (!isSubmitCandidate(poRows)) {
                     if (!allStatus(poRows, HeartOrderConstants.ORDER_STATUS_CREATED)) {
-                        log.info("【{}】PO 订单状态不满足提交条件, 跳过, roundId={}, poNo={}, 明细行数={}, 订单状态={}",
-                                LOG_BIZ, roundId, poNo, poRows.size(), distinctStatuses(poRows));
+                        if (hasInconsistentStatus(poRows)) {
+                            log.info("【{}】同一 PO 明细订单状态不一致, 不提交, roundId={}, poNo={}, 明细行数={}, 行状态={}",
+                                    LOG_BIZ, roundId, poNo, poRows.size(), describeStatusByRow(poRows));
+                        } else {
+                            log.info("【{}】PO 订单状态不满足提交条件, 跳过, roundId={}, poNo={}, 明细行数={}, 订单状态={}",
+                                    LOG_BIZ, roundId, poNo, poRows.size(), distinctStatuses(poRows));
+                        }
                     }
                     continue;
                 }
@@ -256,7 +261,7 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
                 }
                 values.add(line);
             }
-            writeRows(sheet, run.get(0).rowIndex(), startCol, values);
+            writeRows(sheet, run.getFirst().rowIndex(), startCol, values);
         }
     }
 
@@ -340,7 +345,7 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
                 List<HeartSheetOrderRow> poRows = createdGroups.get(poNo);
                 Long poId = heartOrderCommitService.findPoId(poNo);
                 if (poId == null) {
-                    alertSheetWriteFailed(roundId, poNo, STAGE_MOVE, "表格订单状态为已建单, 但库内不存在该 PO");
+                    alertSheetWriteFailed(roundId, poNo, "表格订单状态为已建单, 但库内不存在该 PO");
                     continue;
                 }
                 String claimToken = createdClaims.get(poNo);
@@ -369,7 +374,7 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
                 }
             }
         } catch (Exception e) {
-            alertSheetWriteFailed(roundId, null, STAGE_MOVE, e.getMessage());
+            alertSheetWriteFailed(roundId, null, e.getMessage());
             return items;
         } finally {
             moveLock.unlock();
@@ -407,24 +412,23 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
         // 连续行合并为一段删除，服务层按起始行自底向上执行
         List<int[]> ranges = new ArrayList<>();
         for (List<HeartSheetOrderRow> run : splitContiguousRows(poRows)) {
-            ranges.add(new int[]{run.get(0).rowIndex(), run.size()});
+            ranges.add(new int[]{run.getFirst().rowIndex(), run.size()});
         }
         weComSheetManager.deleteRows(pendingSheet.docId(), pendingSheet.sheetId(), ranges);
         log.info("【{}】PO 已搬移至已建订单, poNo={}, 搬移行数={}", LOG_BIZ, poNo, poRows.size());
     }
 
     /**
-     * 表格处理失败告警
+     * 搬移阶段表格处理失败告警
      *
      * @param roundId 轮次标识
      * @param poNo    PO 号，整轮失败时为 {@code null}
-     * @param stage   失败阶段
      * @param reason  失败原因
      */
-    private void alertSheetWriteFailed(String roundId, String poNo, String stage, String reason) {
+    private void alertSheetWriteFailed(String roundId, String poNo, String reason) {
         log.error("【{}】Heart 订单表格处理失败需人工介入, roundId={}, poNo={}, stage={}, reason={}",
-                LOG_BIZ, roundId, poNo, stage, reason);
-        applicationEventPublisher.publishEvent(new HeartPoSheetWriteFailedEvent(roundId, poNo, stage, reason));
+                LOG_BIZ, roundId, poNo, STAGE_MOVE, reason);
+        applicationEventPublisher.publishEvent(new HeartPoSheetWriteFailedEvent(roundId, poNo, STAGE_MOVE, reason));
     }
 
     /**
@@ -600,6 +604,32 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
     private String distinctStatuses(List<HeartSheetOrderRow> poRows) {
         return poRows.stream().map(row -> row.cell(HeartOrderConstants.SHEET_COL_ORDER_STATUS))
                 .collect(Collectors.toSet()).toString();
+    }
+
+    /**
+     * 判断同一 PO 的明细行订单状态是否不一致
+     *
+     * @param poRows 同一 PO 的全部明细行
+     * @return 存在两种及以上状态返回 {@code true}（空值视为一种状态）
+     */
+    private boolean hasInconsistentStatus(List<HeartSheetOrderRow> poRows) {
+        return poRows.stream().map(row -> row.cell(HeartOrderConstants.SHEET_COL_ORDER_STATUS))
+                .collect(Collectors.toSet()).size() > 1;
+    }
+
+    /**
+     * 按表格行顺序拼接每一行的订单状态，用于日志定位
+     *
+     * @param poRows 同一 PO 的全部明细行
+     * @return 形如「第2行=已确认, 第3行=待确认」的状态明细
+     */
+    private String describeStatusByRow(List<HeartSheetOrderRow> poRows) {
+        return poRows.stream()
+                .map(row -> {
+                    String status = row.cell(HeartOrderConstants.SHEET_COL_ORDER_STATUS);
+                    return "第" + (row.rowIndex() + 1) + "行=" + (StringUtils.hasText(status) ? status : "空");
+                })
+                .collect(Collectors.joining(", "));
     }
 
     /**
