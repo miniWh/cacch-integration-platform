@@ -23,7 +23,7 @@ public interface IHeartPortService {
      *
      * @param poId PO 主键（t_integration_crm_heart_po.id）
      * @return 跳过原因，全部解析成功返回 {@code null}
-     * @throws BizException poId 为空（PARAM_MISSING）、PO 不存在（PARAM_INVALID）、
+     * @throws BizException poId 为空（PARAM_MISSING）、PO 不存在或处理状态早于 SERIAL_NUMBERED 无法推进（PARAM_INVALID）、
      *                      查询调用失败（INTEGRATION_ERROR）
      */
     String resolveAndSavePorts(Long poId);

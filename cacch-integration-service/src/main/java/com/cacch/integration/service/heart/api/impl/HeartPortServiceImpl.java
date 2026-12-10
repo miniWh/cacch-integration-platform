@@ -175,7 +175,11 @@ public class HeartPortServiceImpl implements IHeartPortService {
     /**
      * 三项对象 ID 均已回写后，将 PO 推进为 PORT_RESOLVED
      *
+     * <p>PO 处理状态已推进（建单失败后重试再次进入）时无需重复推进；处理状态早于 SERIAL_NUMBERED 时抛出业务异常，
+     * 避免状态未推进却按成功返回，导致后续步骤报出与根因不符的提示。</p>
+     *
      * @param poId PO 主键
+     * @throws BizException PO 处理状态早于 SERIAL_NUMBERED，无法推进到 PORT_RESOLVED
      */
     private void advanceToPortResolved(Long poId) {
         int rows = heartPoMapper.update(null, Wrappers.<HeartPoDO>lambdaUpdate()
@@ -185,6 +189,25 @@ public class HeartPortServiceImpl implements IHeartPortService {
                 .set(HeartPoDO::getUpdatedAt, LocalDateTime.now()));
         log.info("【{}】港口解析推进状态, poId={}, status={}, rows={}", HeartPortLogConstants.LOG_BIZ,
                 poId, HeartPoProcessStatusConstants.PORT_RESOLVED, rows);
+        if (rows > 0) {
+            return;
+        }
+        HeartPoDO latest = heartPoMapper.selectById(poId);
+        String status = latest == null ? null : latest.getProcessStatus();
+        List<String> advancedStatuses = List.of(
+                HeartPoProcessStatusConstants.PORT_RESOLVED,
+                HeartPoProcessStatusConstants.CREDIT_RESOLVED,
+                HeartPoProcessStatusConstants.CREATING,
+                HeartPoProcessStatusConstants.ORDER_CREATED,
+                HeartPoProcessStatusConstants.MANUAL_REVIEW);
+        if (status != null && advancedStatuses.contains(status)) {
+            log.info("【{}】港口解析状态已推进, 无需重复推进, poId={}, processStatus={}",
+                    HeartPortLogConstants.LOG_BIZ, poId, status);
+            return;
+        }
+        throw new BizException(ResultCode.PARAM_INVALID,
+                "PO 处理状态为 " + status + ", 预期 " + HeartPoProcessStatusConstants.SERIAL_NUMBERED
+                        + ", 无法推进到 " + HeartPoProcessStatusConstants.PORT_RESOLVED + ", poId=" + poId);
     }
 
     @Override

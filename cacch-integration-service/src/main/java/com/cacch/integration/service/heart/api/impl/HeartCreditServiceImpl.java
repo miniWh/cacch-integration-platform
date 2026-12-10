@@ -73,11 +73,12 @@ public class HeartCreditServiceImpl implements IHeartCreditService {
                 .set(HeartPoDO::getFailReason, null)
                 .set(HeartPoDO::getUpdatedAt, LocalDateTime.now()));
         if (rows == 0) {
-            log.info("【{}】信用余额回写终止：PO 状态已变更, poId={}, poNo={}, processStatus={}",
-                    LOG_BIZ, poId, po.getPoNo(), po.getProcessStatus());
-            throw new BizException(ResultCode.PARAM_INVALID,
-                    "PO 状态已变更, 无法推进 CREDIT_RESOLVED, poNo=" + po.getPoNo()
-                            + ", processStatus=" + po.getProcessStatus());
+            String expected = HeartPoProcessStatusConstants.PORT_RESOLVED + " 或 "
+                    + HeartPoProcessStatusConstants.CREDIT_RESOLVED;
+            log.info("【{}】信用余额回写终止：PO 处理状态不在预期范围, poId={}, poNo={}, processStatus={}, 预期状态={}",
+                    LOG_BIZ, poId, po.getPoNo(), po.getProcessStatus(), expected);
+            throw new BizException(ResultCode.PARAM_INVALID, "PO 处理状态为 " + po.getProcessStatus() + ", 预期 " + expected
+                    + ", 无法回写信用余额, poNo=" + po.getPoNo());
         }
         log.info("【{}】客户信用余额回写完成, poId={}, poNo={}, customerBalance={}",
                 LOG_BIZ, poId, po.getPoNo(), balance.toPlainString());

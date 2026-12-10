@@ -21,7 +21,7 @@ public interface IHeartCreditService {
      *
      * @param poId PO 主键（t_integration_crm_heart_po.id）
      * @return 跳过原因，回写成功返回 {@code null}
-     * @throws BizException poId 为空（PARAM_MISSING）、PO 不存在或状态已变更（PARAM_INVALID）、
+     * @throws BizException poId 为空（PARAM_MISSING）、PO 不存在或处理状态不在预期范围（PARAM_INVALID）、
      *                      NC 查询失败或无数据（INTEGRATION_ERROR）
      */
     String resolveAndSaveCredit(Long poId);

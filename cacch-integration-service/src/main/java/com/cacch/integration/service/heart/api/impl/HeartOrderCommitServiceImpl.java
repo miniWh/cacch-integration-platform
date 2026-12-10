@@ -149,24 +149,31 @@ public class HeartOrderCommitServiceImpl implements IHeartOrderCommitService {
             return fail(roundId, po, claimToken, "存在处理中的建单提交记录，上次建单结果未知，需人工核对", true);
         }
         HeartOrderCreateResult result;
+        // 记录当前执行步骤，步骤内抛出异常时在失败原因中标明，便于定位
+        String step = "港口解析";
         try {
             String reason = heartPortService.resolveAndSavePorts(poId);
             if (StringUtils.hasText(reason)) {
                 return fail(roundId, po, claimToken, "港口解析失败: " + reason, false);
             }
+            step = "信用余额获取";
             reason = heartCreditService.resolveAndSaveCredit(poId);
             if (StringUtils.hasText(reason)) {
                 return fail(roundId, po, claimToken, "信用余额获取失败: " + reason, false);
             }
+            step = "BOM 版本获取";
             reason = heartBomVersionService.resolveAndSaveBomVersions(poId);
             if (StringUtils.hasText(reason)) {
                 return fail(roundId, po, claimToken, "BOM 版本获取失败: " + reason, false);
             }
+            step = "附件获取";
             heartAttachmentService.resolveAndSaveAttachment(poId);
+            step = "CRM 建单";
             result = heartOrderCreateService.createOrder(poId);
         } catch (BizException e) {
-            log.error("【{}】建单前置补全失败, poId={}, poNo={}, error={}", LOG_BIZ, poId, po.getPoNo(), e.getMessage());
-            return fail(roundId, po, claimToken, e.getMessage(), false);
+            log.error("【{}】建单前置补全失败, poId={}, poNo={}, step={}, error={}",
+                    LOG_BIZ, poId, po.getPoNo(), step, e.getMessage());
+            return fail(roundId, po, claimToken, step + "失败: " + e.getMessage(), false);
         }
         if (result == null) {
             return fail(roundId, po, claimToken, "建单结果为空", false);
