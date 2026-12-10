@@ -224,6 +224,11 @@ public final class HeartOrderConstants {
     public static final String SHEET_COL_GROSS_PROFIT = "毛利";
 
     /**
+     * 待建订单表格列名：毛利率
+     */
+    public static final String SHEET_COL_GROSS_MARGIN_RATE = "毛利率";
+
+    /**
      * 单套空箱重量（KG），由公式 3 ÷ 5 换算
      */
     public static final BigDecimal EMPTY_CARTON_WEIGHT_KG = new BigDecimal("0.6");
@@ -347,4 +352,9 @@ public final class HeartOrderConstants {
      * 成本计算扣减比例：总价 × 该比例后从总价中扣减
      */
     public static final BigDecimal COST_DEDUCTION_RATE = new BigDecimal("0.0315");
+
+    /**
+     * 百分比换算系数：比值 × 该值换算为百分比
+     */
+    public static final BigDecimal PERCENT_COEFFICIENT = new BigDecimal("100");
 }
