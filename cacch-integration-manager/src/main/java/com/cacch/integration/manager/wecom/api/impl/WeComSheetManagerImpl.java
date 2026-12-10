@@ -51,9 +51,27 @@ public class WeComSheetManagerImpl implements IWeComSheetManager {
     public void updateRange(String docId, String sheetId, int startRow, int startColumn, List<List<String>> rows,
                             WeComSheetCellFormat cellFormat) {
         execute("修改表格内容", () -> {
-            weComSheetService.updateRange(resolveAccessToken(), docId, sheetId, startRow, startColumn, rows, cellFormat);
+            // 未显式指定样式时统一套用默认文字样式（宋体、10 号字）
+            WeComSheetCellFormat format = cellFormat == null ? buildDefaultCellFormat() : cellFormat;
+            weComSheetService.updateRange(resolveAccessToken(), docId, sheetId, startRow, startColumn, rows, format);
             return null;
         });
+    }
+
+    /**
+     * 构建写入单元格的默认文字样式（宋体、10 号字）
+     *
+     * <p>在线表格接口仅支持设置文字样式，居中、边框、背景色无法通过接口设置。</p>
+     *
+     * @return 默认单元格样式
+     */
+    private static WeComSheetCellFormat buildDefaultCellFormat() {
+        WeComSheetCellFormat.WeComSheetTextFormat textFormat = new WeComSheetCellFormat.WeComSheetTextFormat();
+        textFormat.setFont(WeComSheetConstants.DEFAULT_FONT);
+        textFormat.setFontSize(WeComSheetConstants.DEFAULT_FONT_SIZE);
+        WeComSheetCellFormat cellFormat = new WeComSheetCellFormat();
+        cellFormat.setTextFormat(textFormat);
+        return cellFormat;
     }
 
     @Override

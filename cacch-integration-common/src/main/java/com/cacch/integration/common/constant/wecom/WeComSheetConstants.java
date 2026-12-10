@@ -34,4 +34,14 @@ public final class WeComSheetConstants {
      * 删除行列请求的维度取值：按行操作
      */
     public static final String DIMENSION_ROWS = "ROWS";
+
+    /**
+     * 写入单元格默认字体
+     */
+    public static final String DEFAULT_FONT = "宋体";
+
+    /**
+     * 写入单元格默认字号
+     */
+    public static final int DEFAULT_FONT_SIZE = 10;
 }

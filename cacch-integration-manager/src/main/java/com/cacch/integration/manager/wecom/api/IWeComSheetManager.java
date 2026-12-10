@@ -41,7 +41,7 @@ public interface IWeComSheetManager {
      * @param startRow    起始行编号，从 0 开始
      * @param startColumn 起始列编号，从 0 开始
      * @param rows        待写入文本行，外层为行、内层为列
-     * @param cellFormat  写入单元格统一套用的样式，可为 null；为 null 时不传样式
+     * @param cellFormat  写入单元格统一套用的样式，可为 null；为 null 时套用默认文字样式（宋体、10 号字）
      */
     void updateRange(String docId, String sheetId, int startRow, int startColumn, List<List<String>> rows,
                      WeComSheetCellFormat cellFormat);

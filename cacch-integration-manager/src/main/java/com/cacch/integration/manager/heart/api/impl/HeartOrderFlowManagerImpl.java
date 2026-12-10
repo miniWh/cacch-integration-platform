@@ -20,7 +20,6 @@ import com.cacch.integration.common.result.ResultCode;
 import com.cacch.integration.entity.heart.HeartMailDO;
 import com.cacch.integration.integration.heart.client.dto.HeartPoInfo;
 import com.cacch.integration.integration.heart.client.dto.HeartPoItemInfo;
-import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetCellFormat;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetPropertiesResponse;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetProperty;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetRangeDataResponse;
@@ -297,7 +296,6 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         }
         int rowsPerBatch = Math.max(1, Math.min(WeComSheetConstants.UPDATE_MAX_ROWS,
                 WeComSheetConstants.UPDATE_MAX_CELLS / Math.max(1, width)));
-        WeComSheetCellFormat cellFormat = buildDefaultCellFormat();
         int offset = 0;
         while (offset < records.size()) {
             List<Map<String, String>> batch = records.subList(offset, Math.min(offset + rowsPerBatch, records.size()));
@@ -310,26 +308,11 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 }
                 rows.add(List.of(row));
             }
-            weComSheetManager.updateRange(sheet.docId(), sheet.sheetId(), startRow + offset, 0, rows, cellFormat);
+            // 样式传 null，由企微表格 Manager 统一套用默认文字样式（宋体、10 号字）
+            weComSheetManager.updateRange(sheet.docId(), sheet.sheetId(), startRow + offset, 0, rows, null);
             offset += batch.size();
         }
         return records.size();
-    }
-
-    /**
-     * 构建写入单元格的默认文字样式（宋体、10 号字）
-     *
-     * <p>在线表格接口仅支持设置文字样式，居中、边框、背景色无法通过接口设置。</p>
-     *
-     * @return 默认单元格样式
-     */
-    private WeComSheetCellFormat buildDefaultCellFormat() {
-        WeComSheetCellFormat.WeComSheetTextFormat textFormat = new WeComSheetCellFormat.WeComSheetTextFormat();
-        textFormat.setFont(HeartOrderConstants.SHEET_DEFAULT_FONT);
-        textFormat.setFontSize(HeartOrderConstants.SHEET_DEFAULT_FONT_SIZE);
-        WeComSheetCellFormat cellFormat = new WeComSheetCellFormat();
-        cellFormat.setTextFormat(textFormat);
-        return cellFormat;
     }
 
     /**
@@ -585,7 +568,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             CacPoSourceRow row = source.unusedRows().get(markedRows.size());
             try {
                 weComSheetManager.updateRange(docId, source.sheetId(), row.rowIndex(), source.statusColumn(),
-                        List.of(List.of(HeartOrderConstants.CAC_PO_SOURCE_STATUS_USED)), buildDefaultCellFormat());
+                        List.of(List.of(HeartOrderConstants.CAC_PO_SOURCE_STATUS_USED)), null);
             } catch (Exception e) {
                 log.info("【{}】CAC PO 源表状态回写终止, 本封邮件参与取号的 PO 均不取号并标记建单失败, mailContext={}, poNo={}, rowIndex={}",
                         HeartOrderLogConstants.LOG_BIZ, mailContext, group.poNo(), row.rowIndex());
@@ -717,7 +700,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         for (Integer rowIndex : markedRows) {
             try {
                 weComSheetManager.updateRange(docId, source.sheetId(), rowIndex, source.statusColumn(),
-                        List.of(List.of(HeartOrderConstants.CAC_PO_SOURCE_STATUS_UNUSED)), buildDefaultCellFormat());
+                        List.of(List.of(HeartOrderConstants.CAC_PO_SOURCE_STATUS_UNUSED)), null);
             } catch (Exception e) {
                 failedRows.add(rowIndex);
                 log.error("【{}】CAC PO 源表状态恢复失败, docId={}, sheetId={}, rowIndex={}",
