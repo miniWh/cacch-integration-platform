@@ -284,6 +284,16 @@ public final class HeartOrderConstants {
     public static final String SHEET_COL_ORDER_STATUS = "订单状态";
 
     /**
+     * 待建订单表格列名：失败原因（建单失败的全部原因，每项以分号加换行结尾）
+     */
+    public static final String SHEET_COL_FAIL_REASON = "失败原因";
+
+    /**
+     * 失败原因单项结尾符：全角分号加换行
+     */
+    public static final String FAIL_REASON_LINE_SUFFIX = "；\n";
+
+    /**
      * 待建订单表格写入单元格默认字体
      */
     public static final String SHEET_DEFAULT_FONT = "宋体";
@@ -297,6 +307,11 @@ public final class HeartOrderConstants {
      * 订单状态取值：待确认（写入待建订单时的默认状态）
      */
     public static final String ORDER_STATUS_PENDING_CONFIRM = "待确认";
+
+    /**
+     * 订单状态取值：建单失败（任一列未解析到值，或同一 PO 其他明细行存在失败原因时写入）
+     */
+    public static final String ORDER_STATUS_CREATE_FAILED = "建单失败";
 
     /**
      * 打托方式取值：打托

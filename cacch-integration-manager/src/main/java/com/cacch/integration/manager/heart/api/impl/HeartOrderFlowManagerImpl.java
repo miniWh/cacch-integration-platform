@@ -43,6 +43,8 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -70,6 +72,14 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * 「创建时间」列写入格式
      */
     private static final DateTimeFormatter CREATED_AT_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    /**
+     * 写入「待建订单」时须校验非空的列及其计算依赖列（备注允许为空，不在校验范围）
+     *
+     * <p>键为列名，值为该列计算所依赖的列；依赖列为 {@link HeartOrderConstants#DATA_SOURCE_ITEM_USD_EXCHANGE_RATE} 时，
+     * 表示该列依赖「数据源」子表的 USD汇率。表格中存在而值为空的列记为建单失败原因，依赖列为空时在原因中一并标注。</p>
+     */
+    private static final Map<String, List<String>> REQUIRED_COLUMN_DEPENDS = buildRequiredColumnDepends();
 
     /**
      * 阶段：邮件拉取入库
@@ -187,7 +197,8 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * <p>数据来源为已入库邮件，解析结果不落库；仅写入成功的邮件标记为已解析。
      * 每条明细一行、主表字段每行重复；按首行表头列名匹配写入，未匹配列与空值跳过；
      * 从最后非空行的下一行起追加写入，同一轮内多封邮件依次顺延；
-     * PO 明细品名未命中固定数据时仅阻塞该 PO 并告警，同邮件其余 PO 照常写入；
+     * 表格中任一必填列为空的明细行置为「建单失败」并在「失败原因」列写明全部原因，同一 PO 存在失败明细行时该 PO 全部明细行连带置为「建单失败」；
+     * 产品名称未命中固定数据的明细行照常写入并计入失败原因，同时发送企微告警；
      * 目的港按勤策港口对象查询结果写入，打托方式按本轮写入备注的值判断，创建时间取本轮写入时刻；
      * USD 汇率在每轮开始时从「数据源」子表读取一次，本轮各行共用，汇率不可用时「USD毛利」列留空并告警；
      * 无有效待写入记录按解析失败处理（累计重试次数，超限转人工复核）；
@@ -302,8 +313,9 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     /**
      * 将 AI 解析结果按明细展开为待写入记录
      *
-     * <p>PO 任一明细的产品名称未命中固定数据时，仅阻塞该 PO（记日志 + 告警），
-     * 同邮件其余 PO 照常组装写入；每个 PO 组装前查询一次勤策目的港名称。</p>
+     * <p>每个 PO 组装前查询一次勤策目的港名称；表格中任一必填列为空的明细行记为建单失败，
+     * 同一 PO 任一明细行建单失败时，该 PO 全部明细行连带置为「建单失败」并写明失败原因；
+     * 产品名称未命中固定数据时照常组装写入并计入失败原因，同时发送企微告警。</p>
      *
      * @param sheet           待建订单子表布局
      * @param mail            PO 所属邮件，用于日志与告警定位
@@ -318,7 +330,6 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         List<Map<String, String>> records = new ArrayList<>();
         int recordNo = 0;
         int skipped = 0;
-        int blockedPos = 0;
         for (HeartPoInfo po : poInfos) {
             List<HeartPoItemInfo> items = po.getItems() == null ? List.of() : po.getItems();
             if (items.isEmpty()) {
@@ -331,31 +342,44 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                     .distinct()
                     .toList();
             if (!unmatchedProductNames.isEmpty()) {
-                blockedPos++;
-                log.info("【{}】PO 明细品名未命中固定数据, 阻塞该 PO 不写入, mailId={}, poNo={}, 明细 {} 条, 未命中品名={}",
+                log.info("【{}】PO 明细品名未命中固定数据, 相关明细行标记建单失败, mailId={}, poNo={}, 明细 {} 条, 未命中品名={}",
                         HeartOrderLogConstants.LOG_BIZ, mail.getId(), po.getPoNo(), items.size(), unmatchedProductNames);
                 alertProductUnmatched(mail, po, unmatchedProductNames);
-                continue;
             }
             String dischargePortName = resolveDischargePortName(po);
+            List<WriteRecord> poRecords = new ArrayList<>();
+            int failedRows = 0;
             for (HeartPoItemInfo item : items) {
                 recordNo++;
-                Map<String, String> record = buildWriteItem(sheet, po, item, recordNo, dischargePortName, createdAt,
+                WriteRecord record = buildWriteItem(sheet, po, item, recordNo, dischargePortName, createdAt,
                         usdExchangeRate);
                 if (record == null) {
                     skipped++;
-                } else {
-                    records.add(record);
+                    continue;
                 }
+                if (!record.failReasons().isEmpty()) {
+                    failedRows++;
+                }
+                poRecords.add(record);
+            }
+            if (failedRows > 0) {
+                log.info("【{}】PO 存在建单失败明细行, 全部明细行连带置为建单失败, mailId={}, poNo={}, 明细 {} 条, 失败明细行 {} 条",
+                        HeartOrderLogConstants.LOG_BIZ, mail.getId(), po.getPoNo(), poRecords.size(), failedRows);
+            }
+            for (WriteRecord record : poRecords) {
+                applyOrderStatus(sheet, record, failedRows > 0);
+                records.add(record.values());
             }
         }
-        log.info("【{}】待写入记录组装完成, PO {} 条, 明细 {} 条, 有效记录 {} 条, 跳过 {} 条, 阻塞 PO {} 条",
-                HeartOrderLogConstants.LOG_BIZ, poInfos.size(), recordNo, records.size(), skipped, blockedPos);
+        log.info("【{}】待写入记录组装完成, PO {} 条, 明细 {} 条, 有效记录 {} 条, 跳过 {} 条",
+                HeartOrderLogConstants.LOG_BIZ, poInfos.size(), recordNo, records.size(), skipped);
         return records;
     }
 
     /**
      * 组装单条待写入记录（表头列名 → 文本值），在线表格所有列均按文本写入
+     *
+     * <p>表格中存在而值为空的必填列记入建单失败原因。</p>
      *
      * @param sheet             待建订单子表布局
      * @param po                PO 解析结果
@@ -364,11 +388,11 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * @param dischargePortName 勤策港口对象查询命中的目的港名称，未命中为 {@code null}
      * @param createdAt         本轮写入时刻（yyyy-MM-dd HH:mm:ss）
      * @param usdExchangeRate   本轮读取的 USD 汇率，不可用时为 {@code null}，此时「USD毛利」列留空
-     * @return 待写入记录；无任何可写列时返回 {@code null}
+     * @return 待写入记录及其建单失败原因；无任何可写列时返回 {@code null}
      */
-    private Map<String, String> buildWriteItem(HeartSheetLayout sheet, HeartPoInfo po, HeartPoItemInfo item,
-                                               int recordNo, String dischargePortName, String createdAt,
-                                               String usdExchangeRate) {
+    private WriteRecord buildWriteItem(HeartSheetLayout sheet, HeartPoInfo po, HeartPoItemInfo item,
+                                       int recordNo, String dischargePortName, String createdAt,
+                                       String usdExchangeRate) {
         Map<String, String> titleValues = buildRecordValues(po, item, dischargePortName, createdAt, usdExchangeRate);
         Map<String, String> values = new LinkedHashMap<>();
         int skipped = 0;
@@ -390,7 +414,89 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         }
         log.info("【{}】待写入记录, 序号={}, poNo={}, lineNo={}, 字段数={}, 未匹配列数={}",
                 HeartOrderLogConstants.LOG_BIZ, recordNo, po.getPoNo(), item.getLineNo(), values.size(), skipped);
-        return values;
+        return new WriteRecord(values, collectFailReasons(sheet, item, values, usdExchangeRate));
+    }
+
+    /**
+     * 收集单条记录的建单失败原因（列名 → 原因）
+     *
+     * <p>表格中存在而值为空的必填列逐列记录原因；计算列为空且其依赖列为空（含 USD汇率不可用）时，在原因中标注依赖列；
+     * 产品名称有值但未命中固定数据时记录未命中原因。</p>
+     *
+     * @param sheet           待建订单子表布局，用于判断列是否存在
+     * @param item            明细行
+     * @param values          本条记录已写入的字段值（表头列名 → 文本值）
+     * @param usdExchangeRate 本轮读取的 USD 汇率，不可用时为 {@code null}
+     * @return 失败原因（列名 → 原因），无失败时为空
+     */
+    private Map<String, String> collectFailReasons(HeartSheetLayout sheet, HeartPoItemInfo item,
+                                                   Map<String, String> values, String usdExchangeRate) {
+        // 依赖列取值：记录字段值 + 本轮 USD汇率（非表格列，仅用于依赖判断）
+        Map<String, String> dependencyValues = new HashMap<>(values);
+        if (StringUtils.hasText(usdExchangeRate)) {
+            dependencyValues.put(HeartOrderConstants.DATA_SOURCE_ITEM_USD_EXCHANGE_RATE, usdExchangeRate);
+        }
+        Map<String, String> failReasons = new LinkedHashMap<>();
+        for (Map.Entry<String, List<String>> column : REQUIRED_COLUMN_DEPENDS.entrySet()) {
+            String title = column.getKey();
+            if (sheet.columnIndex(title) < 0 || values.containsKey(title)) {
+                continue;
+            }
+            StringBuilder reason = new StringBuilder("「").append(title).append("」为空");
+            List<String> blankDepends = column.getValue().stream()
+                    .filter(depend -> !dependencyValues.containsKey(depend))
+                    .toList();
+            if (!blankDepends.isEmpty()) {
+                reason.append("（依赖的");
+                blankDepends.forEach(depend -> reason.append("「").append(depend).append("」"));
+                reason.append("为空）");
+            }
+            failReasons.put(title, reason.toString());
+        }
+        if (values.containsKey(HeartOrderConstants.SHEET_COL_PRODUCT_NAME)
+                && HeartProductFixedDataEnum.match(item.getProductName()) == null) {
+            failReasons.put(HeartOrderConstants.SHEET_COL_PRODUCT_NAME, "「" + HeartOrderConstants.SHEET_COL_PRODUCT_NAME
+                    + "」未命中固定数据：" + item.getProductName());
+        }
+        return failReasons;
+    }
+
+    /**
+     * 按失败原因写入「订单状态」与「失败原因」列
+     *
+     * <p>无失败原因时保持默认状态「待确认」；否则状态置为「建单失败」，失败原因按表格列顺序排列、
+     * 每项以分号加换行结尾；本行自身无失败原因但同一 PO 其他明细行失败时，追加连带说明。
+     * 「订单状态」「失败原因」列不在表格中时对应内容不写入，并记 INFO 日志。</p>
+     *
+     * @param sheet    待建订单子表布局，用于按列顺序排列失败原因
+     * @param record   待写入记录
+     * @param poFailed 同一 PO 是否存在建单失败的明细行
+     */
+    private void applyOrderStatus(HeartSheetLayout sheet, WriteRecord record, boolean poFailed) {
+        Map<String, String> failReasons = record.failReasons();
+        if (failReasons.isEmpty() && !poFailed) {
+            return;
+        }
+        Map<String, String> values = record.values();
+        if (values.containsKey(HeartOrderConstants.SHEET_COL_ORDER_STATUS)) {
+            values.put(HeartOrderConstants.SHEET_COL_ORDER_STATUS, HeartOrderConstants.ORDER_STATUS_CREATE_FAILED);
+        }
+        List<Map.Entry<String, String>> orderedReasons = new ArrayList<>(failReasons.entrySet());
+        orderedReasons.sort(Comparator.comparingInt(entry -> sheet.columnIndex(entry.getKey())));
+        StringBuilder failReasonText = new StringBuilder();
+        for (Map.Entry<String, String> entry : orderedReasons) {
+            failReasonText.append(entry.getValue()).append(HeartOrderConstants.FAIL_REASON_LINE_SUFFIX);
+        }
+        if (failReasons.isEmpty()) {
+            failReasonText.append("同一 PO 其他明细行解析失败，本行连带置为建单失败")
+                    .append(HeartOrderConstants.FAIL_REASON_LINE_SUFFIX);
+        }
+        if (sheet.columnIndex(HeartOrderConstants.SHEET_COL_FAIL_REASON) >= 0) {
+            values.put(HeartOrderConstants.SHEET_COL_FAIL_REASON, failReasonText.toString());
+        } else {
+            log.info("【{}】未找到表头列, 失败原因未写入, title={}, poFailed={}",
+                    HeartOrderLogConstants.LOG_BIZ, HeartOrderConstants.SHEET_COL_FAIL_REASON, failReasonText);
+        }
     }
 
     /**
@@ -778,10 +884,10 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     /**
      * PO 明细品名未命中固定数据告警
      *
-     * <p>仅阻塞当前 PO 并通知人工处理；告警发送失败仅记 ERROR，不影响同邮件其余 PO 写入。</p>
+     * <p>相关明细行照常写入并标记建单失败，同时通知人工处理；告警发送失败仅记 ERROR，不影响同邮件其余 PO 写入。</p>
      *
      * @param mail                  PO 所属邮件
-     * @param po                    被阻塞的 PO
+     * @param po                    存在未命中品名明细行的 PO
      * @param unmatchedProductNames 未命中的产品名称（已去重）
      */
     private void alertProductUnmatched(HeartMailDO mail, HeartPoInfo po, List<String> unmatchedProductNames) {
@@ -790,7 +896,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             weComWebhookManager.sendAlert(WebhookAlertCommand.builder(WebhookAlertEnum.HEART_PO_FLOW_TASK)
                     .context("mailId=" + mail.getId() + ", poNo=" + po.getPoNo()
                             + ", 未命中品名=" + unmatchedProductNames)
-                    .errorMessage("PO 明细品名未命中固定数据, 已阻塞该 PO 不写入待建订单, 请核对解析结果或维护 HeartProductFixedDataEnum")
+                    .errorMessage("PO 明细品名未命中固定数据, 相关明细行已写入待建订单并标记建单失败, 请核对解析结果或维护 HeartProductFixedDataEnum")
                     .dedupId(dedupId)
                     .build());
         } catch (Exception e) {
@@ -1260,6 +1366,69 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             log.error("【{}】USD汇率获取失败告警发送失败, docId={}, dedupId={}",
                     HeartOrderLogConstants.LOG_BIZ, docId, dedupId, e);
         }
+    }
+
+    /**
+     * 构建须校验非空的列及其计算依赖列
+     *
+     * @return 列名 → 计算依赖列（无依赖时为空列表）
+     */
+    private static Map<String, List<String>> buildRequiredColumnDepends() {
+        Map<String, List<String>> depends = new LinkedHashMap<>();
+        depends.put(HeartOrderConstants.SHEET_COL_PO, List.of());
+        depends.put(HeartOrderConstants.SHEET_COL_CONTAINER, List.of());
+        depends.put(HeartOrderConstants.SHEET_COL_UNIT_PRICE, List.of());
+        depends.put(HeartOrderConstants.SHEET_COL_SETTLEMENT_UNIT_PRICE, List.of(HeartOrderConstants.SHEET_COL_UNIT_PRICE));
+        depends.put(HeartOrderConstants.SHEET_COL_VOLUME, List.of(HeartOrderConstants.SHEET_COL_CONTAINER, HeartOrderConstants.SHEET_COL_LITERS));
+        depends.put(HeartOrderConstants.SHEET_COL_PORT_OF_LOADING, List.of());
+        depends.put(HeartOrderConstants.SHEET_COL_PACKING_TYPE, List.of());
+        depends.put(HeartOrderConstants.SHEET_COL_UNIT_PRICE_NO_PALLET, List.of(HeartOrderConstants.SHEET_COL_UNIT_PRICE));
+        depends.put(HeartOrderConstants.SHEET_COL_ETD, List.of());
+        depends.put(HeartOrderConstants.SHEET_COL_LITERS, List.of());
+        depends.put(HeartOrderConstants.SHEET_COL_LUMP_SUM_FEE, List.of(HeartOrderConstants.SHEET_COL_PORT_OF_LOADING,
+                HeartOrderConstants.SHEET_COL_CONTAINER, HeartOrderConstants.SHEET_COL_LITERS));
+        depends.put(HeartOrderConstants.SHEET_COL_AMOUNT, List.of());
+        depends.put(HeartOrderConstants.SHEET_COL_SINOSURE, List.of(HeartOrderConstants.SHEET_COL_AMOUNT,
+                HeartOrderConstants.SHEET_COL_UNIT_PRICE_NO_PALLET, HeartOrderConstants.SHEET_COL_LITERS));
+        depends.put(HeartOrderConstants.SHEET_COL_OTHER_FEE, List.of(HeartOrderConstants.SHEET_COL_SINOSURE));
+        depends.put(HeartOrderConstants.SHEET_COL_TOTAL_FEE, List.of(HeartOrderConstants.SHEET_COL_LUMP_SUM_FEE,
+                HeartOrderConstants.SHEET_COL_SINOSURE, HeartOrderConstants.SHEET_COL_OTHER_FEE));
+        depends.put(HeartOrderConstants.SHEET_COL_COST, List.of(HeartOrderConstants.SHEET_COL_AMOUNT,
+                HeartOrderConstants.SHEET_COL_TOTAL_FEE, HeartOrderConstants.SHEET_COL_LITERS));
+        depends.put(HeartOrderConstants.SHEET_COL_USD_GROSS_PROFIT, List.of(HeartOrderConstants.SHEET_COL_COST,
+                HeartOrderConstants.DATA_SOURCE_ITEM_USD_EXCHANGE_RATE));
+        depends.put(HeartOrderConstants.SHEET_COL_COST_PRICE, List.of(HeartOrderConstants.SHEET_COL_COST));
+        depends.put(HeartOrderConstants.SHEET_COL_GROSS_PROFIT, List.of(HeartOrderConstants.SHEET_COL_AMOUNT,
+                HeartOrderConstants.SHEET_COL_COST_PRICE, HeartOrderConstants.SHEET_COL_LITERS, HeartOrderConstants.SHEET_COL_TOTAL_FEE));
+        depends.put(HeartOrderConstants.SHEET_COL_USD_ASSESSMENT_PRICE, List.of(HeartOrderConstants.SHEET_COL_GROSS_PROFIT,
+                HeartOrderConstants.DATA_SOURCE_ITEM_USD_EXCHANGE_RATE));
+        depends.put(HeartOrderConstants.SHEET_COL_GROSS_MARGIN_RATE, List.of(HeartOrderConstants.SHEET_COL_GROSS_PROFIT,
+                HeartOrderConstants.SHEET_COL_AMOUNT));
+        depends.put(HeartOrderConstants.SHEET_COL_SPEC, List.of());
+        depends.put(HeartOrderConstants.SHEET_COL_CARTON_GROSS_WEIGHT, List.of());
+        depends.put(HeartOrderConstants.SHEET_COL_DENSITY, List.of());
+        depends.put(HeartOrderConstants.SHEET_COL_NET_WEIGHT, List.of(HeartOrderConstants.SHEET_COL_LITERS, HeartOrderConstants.SHEET_COL_DENSITY));
+        depends.put(HeartOrderConstants.SHEET_COL_EMPTY_CARTONS, List.of());
+        depends.put(HeartOrderConstants.SHEET_COL_NET_WEIGHT_WITH_CARTON, List.of(HeartOrderConstants.SHEET_COL_NET_WEIGHT,
+                HeartOrderConstants.SHEET_COL_EMPTY_CARTONS));
+        depends.put(HeartOrderConstants.SHEET_COL_GROSS_WEIGHT, List.of(HeartOrderConstants.SHEET_COL_CARTON_GROSS_WEIGHT,
+                HeartOrderConstants.SHEET_COL_CARTONS));
+        depends.put(HeartOrderConstants.SHEET_COL_GROSS_WEIGHT_WITH_CARTON, List.of(HeartOrderConstants.SHEET_COL_GROSS_WEIGHT,
+                HeartOrderConstants.SHEET_COL_EMPTY_CARTONS));
+        depends.put(HeartOrderConstants.SHEET_COL_SHIPPING_LINE, List.of());
+        depends.put(HeartOrderConstants.SHEET_COL_CARTONS, List.of());
+        depends.put(HeartOrderConstants.SHEET_COL_PORT_OF_DISCHARGE, List.of());
+        depends.put(HeartOrderConstants.SHEET_COL_PRODUCT_NAME, List.of());
+        return Map.copyOf(depends);
+    }
+
+    /**
+     * 单条待写入记录及其建单失败原因
+     *
+     * @param values      待写入字段值（表头列名 → 文本值）
+     * @param failReasons 建单失败原因（列名 → 原因），无失败时为空
+     */
+    private record WriteRecord(Map<String, String> values, Map<String, String> failReasons) {
     }
 
     /**
