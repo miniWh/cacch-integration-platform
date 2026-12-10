@@ -199,6 +199,9 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * 从最后非空行的下一行起追加写入，同一轮内多封邮件依次顺延；
      * 表格中任一必填列为空的明细行置为「建单失败」并在「失败原因」列写明全部原因，同一 PO 存在失败明细行时该 PO 全部明细行连带置为「建单失败」；
      * 产品名称未命中固定数据的明细行照常写入并计入失败原因，同时发送企微告警；
+     * 解析正常的 PO 在写入前从「CAC PO源」子表按行序取一个「未使用」的 CAC PO 号，先把源表状态标记为「已使用」，
+     * 再把号码写入该 PO 全部明细行的「CAC PO」列；取号失败的 PO 不取号、照常写入并置为「建单失败」，
+     * 在「失败原因」列标注待人工分配并发送企微告警；待建订单写入失败时恢复本次标记的号码；
      * 目的港按勤策港口对象查询结果写入，打托方式按本轮写入备注的值判断，创建时间取本轮写入时刻；
      * USD 汇率在每轮开始时从「数据源」子表读取一次，本轮各行共用，汇率不可用时「USD毛利」列留空并告警；
      * 无有效待写入记录按解析失败处理（累计重试次数，超限转人工复核）；
@@ -222,7 +225,13 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             if (poInfos.isEmpty()) {
                 continue;
             }
-            List<Map<String, String>> records = buildWriteRecords(sheet, mail, poInfos, createdAt, usdExchangeRate);
+            List<PoWriteRecords> poGroups = buildWriteRecords(sheet, mail, poInfos, createdAt, usdExchangeRate);
+            List<Map<String, String>> records = new ArrayList<>();
+            for (PoWriteRecords group : poGroups) {
+                for (WriteRecord record : group.records()) {
+                    records.add(record.values());
+                }
+            }
             if (records.isEmpty()) {
                 int itemCount = poInfos.stream().mapToInt(po -> po.getItems() == null ? 0 : po.getItems().size()).sum();
                 log.info("【{}】邮件无有效待写入记录, 标记解析失败, mailId={}, PO {} 条, 明细 {} 条",
@@ -231,12 +240,20 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                         "解析结果无有效待写入记录, PO " + poInfos.size() + " 条, 明细 " + itemCount + " 条");
                 continue;
             }
+            // 先把源表号码标记为「已使用」再写待建订单，写入失败时恢复本次标记的号码
+            CacPoAssignment cacPoAssignment = assignCacPoNumbers(sheet, mail, poGroups);
             int writtenCount;
             try {
                 writtenCount = writeRecords(sheet, nextRow, records);
             } catch (Exception e) {
                 log.error("【{}】待建订单写入失败, 跳过该邮件, mailId={}, 起始行={}, 待写入 {} 行",
                         HeartOrderLogConstants.LOG_BIZ, mail.getId(), nextRow, records.size(), e);
+                List<Integer> unrestoredRows = restoreCacPoNumbers(sheet.docId(), cacPoAssignment.source(),
+                        cacPoAssignment.markedRows());
+                if (!unrestoredRows.isEmpty()) {
+                    alertCacPoAssignFailed(sheet.docId(), "mailId=" + mail.getId(),
+                            "待建订单写入失败, 已标记的 CAC PO 号恢复为「未使用」失败, 请人工核对, 源表行=" + unrestoredRows);
+                }
                 continue;
             }
             heartPoParseService.markMailParsed(mail.getId());
@@ -322,12 +339,12 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * @param poInfos         AI 解析结果
      * @param createdAt       本轮写入时刻（yyyy-MM-dd HH:mm:ss），写入「创建时间」列
      * @param usdExchangeRate 本轮读取的 USD 汇率，不可用时为 {@code null}，此时「USD毛利」列留空
-     * @return 待写入记录列表（表头列名 → 文本值）
+     * @return 按 PO 分组的待写入记录（含建单失败原因）
      */
-    private List<Map<String, String>> buildWriteRecords(HeartSheetLayout sheet, HeartMailDO mail,
-                                                        List<HeartPoInfo> poInfos, String createdAt,
-                                                        String usdExchangeRate) {
-        List<Map<String, String>> records = new ArrayList<>();
+    private List<PoWriteRecords> buildWriteRecords(HeartSheetLayout sheet, HeartMailDO mail,
+                                                   List<HeartPoInfo> poInfos, String createdAt,
+                                                   String usdExchangeRate) {
+        List<PoWriteRecords> poGroups = new ArrayList<>();
         int recordNo = 0;
         int skipped = 0;
         for (HeartPoInfo po : poInfos) {
@@ -368,12 +385,13 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             }
             for (WriteRecord record : poRecords) {
                 applyOrderStatus(sheet, record, failedRows > 0);
-                records.add(record.values());
             }
+            poGroups.add(new PoWriteRecords(po.getPoNo(), poRecords));
         }
+        int recordCount = poGroups.stream().mapToInt(group -> group.records().size()).sum();
         log.info("【{}】待写入记录组装完成, PO {} 条, 明细 {} 条, 有效记录 {} 条, 跳过 {} 条",
-                HeartOrderLogConstants.LOG_BIZ, poInfos.size(), recordNo, records.size(), skipped);
-        return records;
+                HeartOrderLogConstants.LOG_BIZ, poInfos.size(), recordNo, recordCount, skipped);
+        return poGroups;
     }
 
     /**
@@ -496,6 +514,236 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         } else {
             log.info("【{}】未找到表头列, 失败原因未写入, title={}, poFailed={}",
                     HeartOrderLogConstants.LOG_BIZ, HeartOrderConstants.SHEET_COL_FAIL_REASON, failReasonText);
+        }
+    }
+
+    /**
+     * 为解析正常的 PO 分配 CAC PO 号
+     *
+     * <p>仅无建单失败原因的 PO 参与取号：每封邮件从「CAC PO源」子表按行序取「未使用」的号码，
+     * 先将源表该行「状态」改为「已使用」，再把号码写入该 PO 全部明细行的「CAC PO」列。
+     * 取号失败的 PO 不取号、照常写入并置为「建单失败」，在「失败原因」列标注待人工分配并发送企微告警；
+     * 待建订单无「CAC PO」列或源表读取失败时不标记源表；源表状态回写失败时恢复本次已标记的号码，
+     * 本封邮件参与取号的 PO 一并置为建单失败；源表无可用号码时其余 PO 按无可用号码处理。</p>
+     *
+     * @param sheet    待建订单子表布局
+     * @param mail     PO 所属邮件，用于日志与告警定位
+     * @param poGroups 按 PO 分组的待写入记录
+     * @return 「CAC PO源」子表信息及本次已标记为「已使用」的行，用于待建订单写入失败时恢复
+     */
+    private CacPoAssignment assignCacPoNumbers(HeartSheetLayout sheet, HeartMailDO mail,
+                                               List<PoWriteRecords> poGroups) {
+        List<PoWriteRecords> normalGroups = poGroups.stream()
+                .filter(group -> !group.records().isEmpty() && !group.failed())
+                .toList();
+        if (normalGroups.isEmpty()) {
+            return new CacPoAssignment(null, List.of());
+        }
+        String docId = sheet.docId();
+        String mailContext = "mailId=" + mail.getId() + ", poNos=" + normalGroups.stream().map(PoWriteRecords::poNo).toList();
+        if (sheet.columnIndex(HeartOrderConstants.SHEET_COL_CAC_PO) < 0) {
+            String reason = "「" + HeartOrderConstants.SHEET_COL_CAC_PO + "」列未识别，待人工分配";
+            log.info("【{}】待建订单未找到「{}」列, 不取号, 相关 PO 标记建单失败, mailContext={}",
+                    HeartOrderLogConstants.LOG_BIZ, HeartOrderConstants.SHEET_COL_CAC_PO, mailContext);
+            markCacPoAssignFailed(sheet, normalGroups, reason);
+            alertCacPoAssignFailed(docId, mailContext, "待建订单未找到「" + HeartOrderConstants.SHEET_COL_CAC_PO
+                    + "」列, 未取号, 相关 PO 已写入待建订单并标记建单失败, 请人工分配 CAC PO 号");
+            return new CacPoAssignment(null, List.of());
+        }
+        CacPoSourceSheet source;
+        try {
+            source = readCacPoSource(docId);
+        } catch (Exception e) {
+            String errorReason = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            String reason = "「" + HeartOrderConstants.SHEET_COL_CAC_PO + "」源表读取失败，待人工分配";
+            log.info("【{}】CAC PO 源表读取终止, 相关 PO 不取号并标记建单失败, mailContext={}, reason={}",
+                    HeartOrderLogConstants.LOG_BIZ, mailContext, errorReason);
+            log.error("【{}】CAC PO 源表读取失败, docId={}, mailContext={}",
+                    HeartOrderLogConstants.LOG_BIZ, docId, mailContext, e);
+            markCacPoAssignFailed(sheet, normalGroups, reason);
+            alertCacPoAssignFailed(docId, mailContext, "「" + HeartOrderConstants.SMART_SHEET_TITLE_CAC_PO_SOURCE
+                    + "」子表读取失败, 相关 PO 已写入待建订单并标记建单失败, 请人工分配 CAC PO 号, reason=" + errorReason);
+            return new CacPoAssignment(null, List.of());
+        }
+        String noNumberReason = "「" + HeartOrderConstants.SHEET_COL_CAC_PO + "」源表无可用号码，待人工分配";
+        String writeBackReason = "「" + HeartOrderConstants.SHEET_COL_CAC_PO + "」源表状态回写失败，待人工分配";
+        List<Integer> markedRows = new ArrayList<>();
+        boolean shortOfNumber = false;
+        for (int i = 0; i < normalGroups.size(); i++) {
+            PoWriteRecords group = normalGroups.get(i);
+            if (markedRows.size() >= source.unusedRows().size()) {
+                log.info("【{}】CAC PO 源表无可用号码, PO 不取号并标记建单失败, mailContext={}", HeartOrderLogConstants.LOG_BIZ, mailContext);
+                markCacPoAssignFailed(sheet, List.of(group), noNumberReason);
+                shortOfNumber = true;
+                continue;
+            }
+            CacPoSourceRow row = source.unusedRows().get(markedRows.size());
+            try {
+                weComSheetManager.updateRange(docId, source.sheetId(), row.rowIndex(), source.statusColumn(),
+                        List.of(List.of(HeartOrderConstants.CAC_PO_SOURCE_STATUS_USED)), null);
+            } catch (Exception e) {
+                log.info("【{}】CAC PO 源表状态回写终止, 本封邮件参与取号的 PO 均不取号并标记建单失败, mailContext={}, poNo={}, rowIndex={}",
+                        HeartOrderLogConstants.LOG_BIZ, mailContext, group.poNo(), row.rowIndex());
+                log.error("【{}】CAC PO 源表状态回写失败, docId={}, sheetId={}, rowIndex={}, mailContext={}",
+                        HeartOrderLogConstants.LOG_BIZ, docId, source.sheetId(), row.rowIndex(), mailContext, e);
+                List<Integer> unrestoredRows = restoreCacPoNumbers(docId, source, markedRows);
+                for (PoWriteRecords pending : normalGroups) {
+                    for (WriteRecord record : pending.records()) {
+                        record.values().remove(HeartOrderConstants.SHEET_COL_CAC_PO);
+                    }
+                }
+                markCacPoAssignFailed(sheet, normalGroups, writeBackReason);
+                alertCacPoAssignFailed(docId, mailContext, "「" + HeartOrderConstants.SMART_SHEET_TITLE_CAC_PO_SOURCE
+                        + "」子表状态回写失败, 本封邮件参与取号的 PO 均未取号并已标记建单失败, 请人工分配 CAC PO 号, reason="
+                        + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage())
+                        + (unrestoredRows.isEmpty() ? "" : ", 恢复为「未使用」失败的源表行=" + unrestoredRows));
+                return new CacPoAssignment(null, List.of());
+            }
+            markedRows.add(row.rowIndex());
+            for (WriteRecord record : group.records()) {
+                record.values().put(HeartOrderConstants.SHEET_COL_CAC_PO, row.cacPo());
+            }
+            log.info("【{}】CAC PO 号分配完成, mailId={}, poNo={}, cacPo={}, 源表行={}, 写入明细 {} 行",
+                    HeartOrderLogConstants.LOG_BIZ, mail.getId(), group.poNo(), row.cacPo(), row.rowIndex(),
+                    group.records().size());
+        }
+        if (shortOfNumber) {
+            alertCacPoAssignFailed(docId, mailContext, "「" + HeartOrderConstants.SMART_SHEET_TITLE_CAC_PO_SOURCE
+                    + "」子表无可用号码, 部分 PO 未取号并已写入待建订单且标记建单失败, 请补充号码后人工分配 CAC PO 号");
+        }
+        return new CacPoAssignment(source, List.copyOf(markedRows));
+    }
+
+    /**
+     * 将取号失败 PO 的全部明细行置为「建单失败」并追加 CAC PO 分配失败原因
+     *
+     * @param sheet  待建订单子表布局，用于按列顺序排列失败原因
+     * @param groups 取号失败的 PO
+     * @param reason 写入「失败原因」列的 CAC PO 分配失败原因
+     */
+    private void markCacPoAssignFailed(HeartSheetLayout sheet, List<PoWriteRecords> groups, String reason) {
+        for (PoWriteRecords group : groups) {
+            for (WriteRecord record : group.records()) {
+                record.failReasons().put(HeartOrderConstants.SHEET_COL_CAC_PO, reason);
+                applyOrderStatus(sheet, record, true);
+            }
+        }
+    }
+
+    /**
+     * 读取「CAC PO源」子表中状态为「未使用」的号码
+     *
+     * <p>按子表标题定位「CAC PO源」子表并读取其前两列，首行按表头名定位「CAC PO」与「状态」列，
+     * 自第 2 行起按行序收集「状态」为「未使用」且号码非空的行；读取行数与「数据源」子表一致，
+     * 不少于 {@link HeartOrderConstants#DATA_SOURCE_MIN_READ_ROWS} 行（含表头行）。</p>
+     *
+     * @param docId 在线表格 docId
+     * @return 「CAC PO源」子表信息及状态为「未使用」的号码行（按行序）
+     * @throws IllegalStateException 子表不存在、首行为空或首行未识别「CAC PO」「状态」表头
+     */
+    private CacPoSourceSheet readCacPoSource(String docId) {
+        WeComSheetPropertiesResponse propertiesResponse = weComSheetManager.getSheetProperties(docId);
+        List<WeComSheetProperty> sheetList = propertiesResponse == null || propertiesResponse.getProperties() == null
+                ? List.of() : propertiesResponse.getProperties();
+        WeComSheetProperty sourceSheet = sheetList.stream()
+                .filter(sheet -> sheet.getTitle() != null
+                        && HeartOrderConstants.SMART_SHEET_TITLE_CAC_PO_SOURCE.equals(sheet.getTitle().trim()))
+                .findFirst()
+                .orElse(null);
+        if (sourceSheet == null) {
+            throw new IllegalStateException(
+                    "未找到标题为「" + HeartOrderConstants.SMART_SHEET_TITLE_CAC_PO_SOURCE + "」的子表");
+        }
+        int rowCount = sourceSheet.getRowCount() == null ? 0 : sourceSheet.getRowCount();
+        int readRows = Math.max(rowCount, HeartOrderConstants.DATA_SOURCE_MIN_READ_ROWS);
+        WeComSheetRangeDataResponse response = weComSheetManager.getSheetRangeData(docId,
+                sourceSheet.getSheetId(), "A1:B" + readRows);
+        List<WeComSheetRangeDataResponse.WeComRowData> rows = response == null || response.getGridData() == null
+                || response.getGridData().getRows() == null ? List.of() : response.getGridData().getRows();
+        if (rows.isEmpty() || rows.getFirst() == null || rows.getFirst().getValues() == null) {
+            throw new IllegalStateException("「" + HeartOrderConstants.SMART_SHEET_TITLE_CAC_PO_SOURCE
+                    + "」子表首行为空, sheetId=" + sourceSheet.getSheetId());
+        }
+        List<WeComSheetRangeDataResponse.WeComCellData> headerCells = rows.getFirst().getValues();
+        int cacPoIndex = -1;
+        int statusIndex = -1;
+        for (int i = 0; i < headerCells.size(); i++) {
+            String title = cellText(headerCells, i);
+            if (cacPoIndex < 0 && HeartOrderConstants.CAC_PO_SOURCE_SHEET_COL_CAC_PO.equals(title)) {
+                cacPoIndex = i;
+            } else if (statusIndex < 0 && HeartOrderConstants.CAC_PO_SOURCE_SHEET_COL_STATUS.equals(title)) {
+                statusIndex = i;
+            }
+        }
+        if (cacPoIndex < 0 || statusIndex < 0) {
+            throw new IllegalStateException("「" + HeartOrderConstants.SMART_SHEET_TITLE_CAC_PO_SOURCE + "」子表首行未找到「"
+                    + HeartOrderConstants.CAC_PO_SOURCE_SHEET_COL_CAC_PO + "」或「"
+                    + HeartOrderConstants.CAC_PO_SOURCE_SHEET_COL_STATUS + "」表头");
+        }
+        List<CacPoSourceRow> unusedRows = new ArrayList<>();
+        for (int i = 1; i < rows.size(); i++) {
+            List<WeComSheetRangeDataResponse.WeComCellData> cells = rows.get(i) == null ? null : rows.get(i).getValues();
+            if (!HeartOrderConstants.CAC_PO_SOURCE_STATUS_UNUSED.equals(cellText(cells, statusIndex))) {
+                continue;
+            }
+            String cacPo = cellText(cells, cacPoIndex);
+            if (StringUtils.hasText(cacPo)) {
+                unusedRows.add(new CacPoSourceRow(i, cacPo));
+            }
+        }
+        log.info("【{}】CAC PO 源表读取完成, docId={}, sheetId={}, 读取 {} 行, 未使用号码 {} 个",
+                HeartOrderLogConstants.LOG_BIZ, docId, sourceSheet.getSheetId(), rows.size(), unusedRows.size());
+        return new CacPoSourceSheet(sourceSheet.getSheetId(), statusIndex, unusedRows);
+    }
+
+    /**
+     * 将本次标记为「已使用」的「CAC PO源」号码恢复为「未使用」
+     *
+     * @param docId      在线表格 docId
+     * @param source     「CAC PO源」子表信息；为 {@code null} 表示本次未标记任何号码
+     * @param markedRows 已标记为「已使用」的行下标（从 0 开始，含表头行计数）
+     * @return 恢复失败的行下标；全部恢复成功或无需恢复时为空
+     */
+    private List<Integer> restoreCacPoNumbers(String docId, CacPoSourceSheet source, List<Integer> markedRows) {
+        List<Integer> failedRows = new ArrayList<>();
+        if (source == null || markedRows.isEmpty()) {
+            return failedRows;
+        }
+        for (Integer rowIndex : markedRows) {
+            try {
+                weComSheetManager.updateRange(docId, source.sheetId(), rowIndex, source.statusColumn(),
+                        List.of(List.of(HeartOrderConstants.CAC_PO_SOURCE_STATUS_UNUSED)), null);
+            } catch (Exception e) {
+                failedRows.add(rowIndex);
+                log.error("【{}】CAC PO 源表状态恢复失败, docId={}, sheetId={}, rowIndex={}",
+                        HeartOrderLogConstants.LOG_BIZ, docId, source.sheetId(), rowIndex, e);
+            }
+        }
+        log.info("【{}】CAC PO 源表状态恢复完成, 标记 {} 行, 成功 {} 行, 失败 {} 行",
+                HeartOrderLogConstants.LOG_BIZ, markedRows.size(), markedRows.size() - failedRows.size(), failedRows.size());
+        return failedRows;
+    }
+
+    /**
+     * CAC PO 号分配异常告警
+     *
+     * <p>按在线表格 docId 去重；告警发送异常仅记 ERROR，不影响待建订单写入。</p>
+     *
+     * @param docId        在线表格 docId，可为空
+     * @param context      告警附加上下文（邮件、PO 等定位信息）
+     * @param errorMessage 异常说明
+     */
+    private void alertCacPoAssignFailed(String docId, String context, String errorMessage) {
+        String dedupId = StringUtils.hasText(docId) ? docId : "unset";
+        try {
+            weComWebhookManager.sendAlert(WebhookAlertCommand.builder(WebhookAlertEnum.HEART_CAC_PO_ASSIGN_FAILED)
+                    .context(context)
+                    .errorMessage(errorMessage)
+                    .dedupId(dedupId)
+                    .build());
+        } catch (Exception e) {
+            log.error("【{}】CAC PO 号分配异常告警发送失败, docId={}, context={}, dedupId={}",
+                    HeartOrderLogConstants.LOG_BIZ, docId, context, dedupId, e);
         }
     }
 
@@ -1429,6 +1677,52 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * @param failReasons 建单失败原因（列名 → 原因），无失败时为空
      */
     private record WriteRecord(Map<String, String> values, Map<String, String> failReasons) {
+    }
+
+    /**
+     * 单个 PO 的待写入记录
+     *
+     * @param poNo    PO 号
+     * @param records 该 PO 全部明细行的待写入记录
+     */
+    private record PoWriteRecords(String poNo, List<WriteRecord> records) {
+
+        /**
+         * 判断该 PO 是否存在建单失败的明细行
+         *
+         * @return 任一明细行存在失败原因时为 {@code true}
+         */
+        boolean failed() {
+            return records.stream().anyMatch(record -> !record.failReasons().isEmpty());
+        }
+    }
+
+    /**
+     * 「CAC PO源」子表中一个状态为「未使用」的号码
+     *
+     * @param rowIndex 行下标（从 0 开始，首行表头为 0）
+     * @param cacPo    CAC PO 号
+     */
+    private record CacPoSourceRow(int rowIndex, String cacPo) {
+    }
+
+    /**
+     * 「CAC PO源」子表读取结果
+     *
+     * @param sheetId      子表 ID
+     * @param statusColumn 「状态」列下标（从 0 开始）
+     * @param unusedRows   状态为「未使用」的号码行（按行序）
+     */
+    private record CacPoSourceSheet(String sheetId, int statusColumn, List<CacPoSourceRow> unusedRows) {
+    }
+
+    /**
+     * 本次 CAC PO 号分配结果
+     *
+     * @param source     「CAC PO源」子表信息；未读取源表时为 {@code null}
+     * @param markedRows 本次已标记为「已使用」的行下标（从 0 开始），用于待建订单写入失败时恢复
+     */
+    private record CacPoAssignment(CacPoSourceSheet source, List<Integer> markedRows) {
     }
 
     /**

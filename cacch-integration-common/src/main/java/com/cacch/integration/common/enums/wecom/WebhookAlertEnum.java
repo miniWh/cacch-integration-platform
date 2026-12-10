@@ -120,6 +120,10 @@ public enum WebhookAlertEnum {
      */
     HEART_USD_EXCHANGE_RATE_MISSING("heart", "Heart USD汇率获取失败需人工介入", "USD毛利", "heart-usd-exchange-rate", true),
     /**
+     * Heart CAC PO 号分配异常需人工处理
+     */
+    HEART_CAC_PO_ASSIGN_FAILED("heart", "Heart CAC PO号分配异常需人工处理", "CAC PO号分配", "heart-cac-po-assign", true),
+    /**
      * 人员增量 Pull 阶段异常
      */
     MDM_EMP_PULL("mdm", "人员增量 Pull 异常", "iHR增量Pull入队", "人员主数据拉取", true),

@@ -84,9 +84,39 @@ public final class HeartOrderConstants {
     public static final int DATA_SOURCE_MIN_READ_ROWS = 50;
 
     /**
+     * 在线表格子表标题：CAC PO源（人工维护的 CAC PO 号池）
+     */
+    public static final String SMART_SHEET_TITLE_CAC_PO_SOURCE = "CAC PO源";
+
+    /**
+     * 「CAC PO源」子表表头名：CAC PO
+     */
+    public static final String CAC_PO_SOURCE_SHEET_COL_CAC_PO = "CAC PO";
+
+    /**
+     * 「CAC PO源」子表表头名：状态
+     */
+    public static final String CAC_PO_SOURCE_SHEET_COL_STATUS = "状态";
+
+    /**
+     * 「CAC PO源」子表状态：未使用
+     */
+    public static final String CAC_PO_SOURCE_STATUS_UNUSED = "未使用";
+
+    /**
+     * 「CAC PO源」子表状态：已使用
+     */
+    public static final String CAC_PO_SOURCE_STATUS_USED = "已使用";
+
+    /**
      * 待建订单表格列名：PO
      */
     public static final String SHEET_COL_PO = "PO";
+
+    /**
+     * 待建订单表格列名：CAC PO（取自「CAC PO源」子表）
+     */
+    public static final String SHEET_COL_CAC_PO = "CAC PO";
 
     /**
      * 待建订单表格列名：大小柜
