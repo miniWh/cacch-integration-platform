@@ -1,5 +1,6 @@
 package com.cacch.integration.manager.wecom.api;
 
+import com.cacch.integration.common.dto.wecom.WeComSheetData;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetPropertiesResponse;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetCellFormat;
@@ -58,23 +59,17 @@ public interface IWeComSheetManager {
     void deleteRows(String docId, String sheetId, List<int[]> rowRanges);
 
     /**
-     * 读取子表首行表头列名（下标即列编号，空表头为空字符串）
+     * 一次性读取子表整表数据，并在本地解析表头列名与最后非空行
+     *
+     * <p>按企微单次读取上限（行数、列数、单元格数）自上而下分块读取，避免表头、非空行定位、
+     * 数据行分别发起多次请求；单元格文本优先取值，其次取链接文本。</p>
      *
      * @param docId       在线表格 docid
      * @param sheetId     子表 ID
+     * @param rowCount    接口返回的子表行数
      * @param columnCount 子表总列数
-     * @return 表头列名列表
+     * @return 整表读取结果（表头列名、数据行、最后非空行）
+     * @throws BizException 读取失败
      */
-    List<String> getHeaderTitles(String docId, String sheetId, int columnCount);
-
-    /**
-     * 定位子表最后一个非空行：自底部向上分块读取，跳过表头行（第 0 行）
-     *
-     * @param docId       在线表格 docid
-     * @param sheetId     子表 ID
-     * @param rowCount    接口返回的子表行数（仅在该范围内扫描）
-     * @param columnCount 子表总列数
-     * @return 最后非空行编号（从 0 开始）；仅有表头时返回 0
-     */
-    int resolveLastNonEmptyRow(String docId, String sheetId, int rowCount, int columnCount);
+    WeComSheetData readWholeSheet(String docId, String sheetId, int rowCount, int columnCount);
 }

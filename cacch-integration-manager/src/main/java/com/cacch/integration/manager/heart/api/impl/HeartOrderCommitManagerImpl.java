@@ -9,15 +9,12 @@ import com.cacch.integration.common.dto.heart.HeartOrderCreateResult;
 import com.cacch.integration.common.dto.heart.HeartOrderItemSubmitResult;
 import com.cacch.integration.common.dto.heart.HeartSheetLayout;
 import com.cacch.integration.common.dto.heart.HeartSheetOrderRow;
+import com.cacch.integration.common.dto.wecom.WeComSheetData;
 import com.cacch.integration.common.event.heart.HeartPoSheetWriteFailedEvent;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.common.result.ResultCode;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetPropertiesResponse;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetProperty;
-import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetRangeDataResponse;
-import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetRangeDataResponse.WeComCellData;
-import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetRangeDataResponse.WeComCellValue;
-import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetRangeDataResponse.WeComRowData;
 import com.cacch.integration.manager.heart.api.IHeartOrderCommitManager;
 import com.cacch.integration.manager.wecom.api.IWeComSheetManager;
 import com.cacch.integration.service.heart.api.IHeartOrderCommitService;
@@ -97,8 +94,9 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
         // 本轮建单成功的 PO 及其认领令牌：搬移完成前保持认领，避免被其他任务重复处理
         Map<String, String> createdClaims = new LinkedHashMap<>();
         try {
-            HeartSheetLayout sheet = readSheet(HeartOrderConstants.SMART_SHEET_TITLE_PENDING_ORDER);
-            for (Map.Entry<String, List<HeartSheetOrderRow>> entry : groupByPo(readRows(sheet, sheet.columnCount())).entrySet()) {
+            SheetView view = readSheet(HeartOrderConstants.SMART_SHEET_TITLE_PENDING_ORDER);
+            HeartSheetLayout sheet = view.layout();
+            for (Map.Entry<String, List<HeartSheetOrderRow>> entry : groupByPo(view.rows()).entrySet()) {
                 String poNo = entry.getKey();
                 List<HeartSheetOrderRow> poRows = entry.getValue();
                 if (!isSubmitCandidate(poRows)) {
@@ -316,10 +314,11 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
             return items;
         }
         try {
-            HeartSheetLayout pendingSheet = readSheet(HeartOrderConstants.SMART_SHEET_TITLE_PENDING_ORDER);
+            SheetView pendingView = readSheet(HeartOrderConstants.SMART_SHEET_TITLE_PENDING_ORDER);
+            HeartSheetLayout pendingSheet = pendingView.layout();
             Map<String, List<HeartSheetOrderRow>> createdGroups = new LinkedHashMap<>();
             for (Map.Entry<String, List<HeartSheetOrderRow>> entry
-                    : groupByPo(readRows(pendingSheet, pendingSheet.columnCount())).entrySet()) {
+                    : groupByPo(pendingView.rows()).entrySet()) {
                 if (allStatus(entry.getValue(), HeartOrderConstants.ORDER_STATUS_CREATED)) {
                     createdGroups.put(entry.getKey(), entry.getValue());
                 }
@@ -328,13 +327,13 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
                 log.info("【{}】待建订单无已建单数据, 无需搬移, roundId={}", LOG_BIZ, roundId);
                 return items;
             }
-            HeartSheetLayout createdSheet = readSheet(HeartOrderConstants.SMART_SHEET_TITLE_CREATED_ORDER);
-            int createdPoCol = createdSheet.columnIndex(HeartOrderConstants.SHEET_COL_PO);
-            if (createdPoCol < 0) {
+            SheetView createdView = readSheet(HeartOrderConstants.SMART_SHEET_TITLE_CREATED_ORDER);
+            HeartSheetLayout createdSheet = createdView.layout();
+            if (createdSheet.columnIndex(HeartOrderConstants.SHEET_COL_PO) < 0) {
                 throw new BizException(ResultCode.INTEGRATION_ERROR, "已建订单子表缺少「PO」列");
             }
             Set<String> existingPoNos = new HashSet<>();
-            for (HeartSheetOrderRow row : readRows(createdSheet, createdPoCol + 1)) {
+            for (HeartSheetOrderRow row : createdView.rows()) {
                 existingPoNos.add(row.cell(HeartOrderConstants.SHEET_COL_PO));
             }
             int nextRow = createdSheet.lastNonEmptyRow() + 1;
@@ -432,13 +431,13 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
     }
 
     /**
-     * 按子表标题读取在线表格子表布局
+     * 按子表标题一次性读取在线表格子表：整表读取后本地解析表头、最后非空行与数据行
      *
      * @param title 子表标题
-     * @return 子表布局（文档 ID、子表 ID、表头、最后非空行）
+     * @return 子表布局与数据行
      * @throws BizException 文档未配置、子表不存在或读取失败时抛出
      */
-    private HeartSheetLayout readSheet(String title) {
+    private SheetView readSheet(String title) {
         String docId = heartProperties.getSmartSheet() == null ? null : heartProperties.getSmartSheet().getDocId();
         if (!StringUtils.hasText(docId)) {
             throw new BizException(ResultCode.INTEGRATION_ERROR, "未配置 heart.smart-sheet.doc-id");
@@ -458,12 +457,13 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
                 throw new BizException(ResultCode.INTEGRATION_ERROR,
                         "子表列数为 0, title=" + title + ", sheetId=" + targetSheet.getSheetId());
             }
-            List<String> titles = weComSheetManager.getHeaderTitles(docId, targetSheet.getSheetId(), columnCount);
-            int lastNonEmptyRow = weComSheetManager.resolveLastNonEmptyRow(
+            WeComSheetData data = weComSheetManager.readWholeSheet(
                     docId, targetSheet.getSheetId(), rowCount, columnCount);
+            HeartSheetLayout layout = new HeartSheetLayout(docId, targetSheet.getSheetId(), rowCount, columnCount,
+                    data.titles(), data.lastNonEmptyRow());
             log.info("【{}】订单表格子表读取完成, title={}, sheetId={}, 行数={}, 列数={}, 最后非空行={}",
-                    LOG_BIZ, title, targetSheet.getSheetId(), rowCount, columnCount, lastNonEmptyRow);
-            return new HeartSheetLayout(docId, targetSheet.getSheetId(), rowCount, columnCount, titles, lastNonEmptyRow);
+                    LOG_BIZ, title, targetSheet.getSheetId(), rowCount, columnCount, layout.lastNonEmptyRow());
+            return new SheetView(layout, toSheetRows(layout, data.rows()));
         } catch (BizException e) {
             log.error("【{}】订单表格子表读取失败, title={}, error={}", LOG_BIZ, title, e.getMessage());
             throw e;
@@ -474,66 +474,40 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
     }
 
     /**
-     * 读取子表数据行（不含表头），按企微在线表格单次读取上限分块
+     * 将整表读取的数据行映射为按表头命名的数据行，全空行跳过
      *
-     * @param sheet 子表布局
-     * @param width 读取列数，从第一列起
-     * @return 数据行，行号为 0 基（含表头行），全空行已跳过
-     * @throws BizException 子表缺少「PO」列时抛出
+     * @param sheet    子表布局
+     * @param dataRows 整表读取的数据行（不含表头）
+     * @return 数据行，行号为 0 基（含表头行）
      */
-    private List<HeartSheetOrderRow> readRows(HeartSheetLayout sheet, int width) {
+    private static List<HeartSheetOrderRow> toSheetRows(HeartSheetLayout sheet, List<List<String>> dataRows) {
         List<HeartSheetOrderRow> rows = new ArrayList<>();
-        if (sheet.lastNonEmptyRow() < 1) {
-            log.info("【{}】订单表格子表无数据行, sheetId={}", LOG_BIZ, sheet.sheetId());
-            return rows;
-        }
-        int columnCount = Math.max(1, Math.min(width, Math.min(sheet.columnCount(), WeComSheetConstants.UPDATE_MAX_COLUMNS)));
-        int endCol = columnCount - 1;
-        int chunk = Math.max(1, Math.min(WeComSheetConstants.UPDATE_MAX_ROWS,
-                WeComSheetConstants.UPDATE_MAX_CELLS / columnCount));
-        for (int start = 1; start <= sheet.lastNonEmptyRow(); start += chunk) {
-            int end = Math.min(start + chunk - 1, sheet.lastNonEmptyRow());
-            // 读取范围为 A1 格式（1 基）：表头为第 1 行，数据从第 2 行开始
-            String range = toColumnName(0) + (start + 1) + ":" + toColumnName(endCol) + (end + 1);
-            WeComSheetRangeDataResponse response = weComSheetManager.getSheetRangeData(sheet.docId(), sheet.sheetId(), range);
-            List<WeComRowData> dataRows = response == null || response.getGridData() == null
-                    || response.getGridData().getRows() == null ? List.of() : response.getGridData().getRows();
-            for (int i = 0; i < dataRows.size(); i++) {
-                WeComRowData dataRow = dataRows.get(i);
-                List<WeComCellData> cells = dataRow == null || dataRow.getValues() == null
-                        ? List.of() : dataRow.getValues();
-                Map<String, String> cellsByTitle = new LinkedHashMap<>();
-                boolean nonEmpty = false;
-                for (int c = 0; c < cells.size() && c <= endCol; c++) {
-                    String text = cellText(cells.get(c));
-                    if (StringUtils.hasText(text)) {
-                        nonEmpty = true;
-                    }
-                    cellsByTitle.put(sheet.titles().get(c), text);
+        for (int i = 0; i < dataRows.size(); i++) {
+            List<String> values = dataRows.get(i);
+            Map<String, String> cellsByTitle = new LinkedHashMap<>();
+            boolean nonEmpty = false;
+            for (int c = 0; c < values.size() && c < sheet.titles().size(); c++) {
+                String text = values.get(c);
+                if (StringUtils.hasText(text)) {
+                    nonEmpty = true;
                 }
-                if (nonEmpty) {
-                    rows.add(new HeartSheetOrderRow(start + i, cellsByTitle));
-                }
+                cellsByTitle.put(sheet.titles().get(c), text);
+            }
+            if (nonEmpty) {
+                // 数据行下标 i 对应表格第 2 行起，行号统一为 0 基（含表头行）
+                rows.add(new HeartSheetOrderRow(i + 1, cellsByTitle));
             }
         }
         return rows;
     }
 
     /**
-     * 取单元格文本：优先单元格值，其次链接文本
+     * 子表读取结果
      *
-     * @param cell 单元格数据
-     * @return 单元格文本，空单元格返回 {@code null}
+     * @param layout 子表布局
+     * @param rows   数据行，行号为 0 基（含表头行）
      */
-    private String cellText(WeComCellData cell) {
-        WeComCellValue value = cell == null ? null : cell.getCellValue();
-        if (value == null) {
-            return null;
-        }
-        if (StringUtils.hasText(value.getText())) {
-            return value.getText().trim();
-        }
-        return value.getLink() == null ? null : value.getLink().getText();
+    private record SheetView(HeartSheetLayout layout, List<HeartSheetOrderRow> rows) {
     }
 
     /**
@@ -645,22 +619,6 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
             }
         }
         createdClaims.clear();
-    }
-
-    /**
-     * 列号转 A1 格式列名（0 基：0 → A，26 → AA）
-     *
-     * @param column 列号
-     * @return 列名
-     */
-    private String toColumnName(int column) {
-        StringBuilder builder = new StringBuilder();
-        int remaining = column;
-        while (remaining >= 0) {
-            builder.insert(0, (char) ('A' + remaining % 26));
-            remaining = remaining / 26 - 1;
-        }
-        return builder.toString();
     }
 
     /**

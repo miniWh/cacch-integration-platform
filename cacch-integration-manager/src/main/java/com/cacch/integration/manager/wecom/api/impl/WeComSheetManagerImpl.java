@@ -3,6 +3,7 @@ package com.cacch.integration.manager.wecom.api.impl;
 import com.cacch.integration.common.config.wecom.WeComAppConfig;
 import com.cacch.integration.common.config.wecom.WeComProperties;
 import com.cacch.integration.common.constant.wecom.WeComSheetConstants;
+import com.cacch.integration.common.dto.wecom.WeComSheetData;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.common.result.ResultCode;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetCellFormat;
@@ -76,42 +77,81 @@ public class WeComSheetManagerImpl implements IWeComSheetManager {
     }
 
     @Override
-    public int resolveLastNonEmptyRow(String docId, String sheetId, int rowCount, int columnCount) {
-        int columns = Math.max(1, columnCount);
-        int chunkRows = Math.max(1, Math.min(WeComSheetConstants.UPDATE_MAX_ROWS, WeComSheetConstants.UPDATE_MAX_CELLS / columns));
-        int end = Math.max(1, rowCount);
-        while (end > 1) {
-            int start = Math.max(1, end - chunkRows);
-            String range = toColumnName(0) + (start + 1) + ":" + toColumnName(columns - 1) + end;
-            WeComSheetRangeDataResponse response = getSheetRangeData(docId, sheetId, range);
-            List<WeComSheetRangeDataResponse.WeComRowData> rows = extractRows(response);
-            for (int i = rows.size() - 1; i >= 0; i--) {
-                if (isNonEmptyRow(rows.get(i))) {
-                    log.info("【WeComSheet】定位最后非空行, sheetId={}, row={}", sheetId, start + i);
-                    return start + i;
-                }
+    public WeComSheetData readWholeSheet(String docId, String sheetId, int rowCount, int columnCount) {
+        int columns = Math.max(1, Math.min(columnCount, WeComSheetConstants.UPDATE_MAX_COLUMNS));
+        int totalRows = Math.max(1, rowCount);
+        int chunkRows = Math.max(1, Math.min(WeComSheetConstants.UPDATE_MAX_ROWS,
+                WeComSheetConstants.UPDATE_MAX_CELLS / columns));
+        List<List<String>> allRows = new ArrayList<>(totalRows);
+        int requestCount = 0;
+        for (int start = 0; start < totalRows; start += chunkRows) {
+            int end = Math.min(start + chunkRows, totalRows) - 1;
+            String range = toColumnName(0) + (start + 1) + ":" + toColumnName(columns - 1) + (end + 1);
+            List<WeComSheetRangeDataResponse.WeComRowData> rows = extractRows(getSheetRangeData(docId, sheetId, range));
+            requestCount++;
+            for (int i = 0; i <= end - start; i++) {
+                // 接口可能省略末尾空行，缺失行按空行补齐，保证后续分块的行号不错位
+                allRows.add(i < rows.size() ? toCellTexts(rows.get(i), columns) : emptyRow(columns));
             }
-            end = start;
         }
-        log.info("【WeComSheet】子表无数据行, sheetId={}", sheetId);
-        return 0;
+        int lastNonEmptyRow = 0;
+        for (int i = allRows.size() - 1; i >= 1; i--) {
+            if (hasTextRow(allRows.get(i))) {
+                lastNonEmptyRow = i;
+                break;
+            }
+        }
+        List<List<String>> dataRows = allRows.size() <= 1
+                ? List.of() : new ArrayList<>(allRows.subList(1, allRows.size()));
+        log.info("【WeComSheet】整表读取完成, sheetId={}, 行数={}, 列数={}, 请求次数={}, 最后非空行={}",
+                sheetId, allRows.size(), columns, requestCount, lastNonEmptyRow);
+        return new WeComSheetData(lastNonEmptyRow, allRows.getFirst(), dataRows);
     }
 
-    @Override
-    public List<String> getHeaderTitles(String docId, String sheetId, int columnCount) {
-        int columns = Math.max(1, columnCount);
-        String range = toColumnName(0) + "1:" + toColumnName(columns - 1) + "1";
-        List<WeComSheetRangeDataResponse.WeComRowData> rows = extractRows(getSheetRangeData(docId, sheetId, range));
-        List<WeComSheetRangeDataResponse.WeComCellData> cells =
-                rows.isEmpty() || rows.getFirst().getValues() == null ? List.of() : rows.getFirst().getValues();
-        List<String> titles = new ArrayList<>(columns);
-        for (int i = 0; i < columns; i++) {
-            String text = i < cells.size() && cells.get(i) != null && cells.get(i).getCellValue() != null
-                    ? cells.get(i).getCellValue().getText() : null;
-            titles.add(StringUtils.hasText(text) ? text.trim() : "");
+    /**
+     * 提取一行单元格文本：长度固定为列数，空单元格为 {@code null}
+     */
+    private static List<String> toCellTexts(WeComSheetRangeDataResponse.WeComRowData row, int columns) {
+        List<WeComSheetRangeDataResponse.WeComCellData> cells = row == null || row.getValues() == null
+                ? List.of() : row.getValues();
+        List<String> texts = new ArrayList<>(columns);
+        for (int c = 0; c < columns; c++) {
+            texts.add(c < cells.size() ? cellText(cells.get(c)) : null);
         }
-        log.info("【WeComSheet】表头读取完成, sheetId={}, 列数={}", sheetId, titles.size());
-        return titles;
+        return texts;
+    }
+
+    /**
+     * 构造一行空文本
+     */
+    private static List<String> emptyRow(int columns) {
+        return new ArrayList<>(Collections.nCopies(columns, null));
+    }
+
+    /**
+     * 判断一行是否存在非空文本
+     */
+    private static boolean hasTextRow(List<String> texts) {
+        for (String text : texts) {
+            if (StringUtils.hasText(text)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 取单元格文本：优先单元格值，其次链接文本
+     */
+    private static String cellText(WeComSheetRangeDataResponse.WeComCellData cell) {
+        WeComSheetRangeDataResponse.WeComCellValue value = cell == null ? null : cell.getCellValue();
+        if (value == null) {
+            return null;
+        }
+        if (StringUtils.hasText(value.getText())) {
+            return value.getText().trim();
+        }
+        return value.getLink() == null ? null : value.getLink().getText();
     }
 
     /**
@@ -122,21 +162,6 @@ public class WeComSheetManagerImpl implements IWeComSheetManager {
             return List.of();
         }
         return response.getGridData().getRows();
-    }
-
-    /**
-     * 判断一行是否存在非空文本（null 行、无单元格或全部空白均视为空行）
-     */
-    private static boolean isNonEmptyRow(WeComSheetRangeDataResponse.WeComRowData row) {
-        if (row == null || row.getValues() == null) {
-            return false;
-        }
-        for (WeComSheetRangeDataResponse.WeComCellData cell : row.getValues()) {
-            if (cell != null && cell.getCellValue() != null && StringUtils.hasText(cell.getCellValue().getText())) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**

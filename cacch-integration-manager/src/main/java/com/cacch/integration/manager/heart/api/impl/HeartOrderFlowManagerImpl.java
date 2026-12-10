@@ -12,6 +12,7 @@ import com.cacch.integration.common.dto.heart.HeartOrderBatchSubmitResult;
 import com.cacch.integration.common.dto.heart.HeartPoParseRoundResult;
 import com.cacch.integration.common.dto.heart.HeartSheetLayout;
 import com.cacch.integration.common.dto.wecom.WebhookAlertCommand;
+import com.cacch.integration.common.dto.wecom.WeComSheetData;
 import com.cacch.integration.common.enums.heart.HeartProductFixedDataEnum;
 import com.cacch.integration.common.enums.wecom.WebhookAlertEnum;
 import com.cacch.integration.common.exception.BizException;
@@ -176,8 +177,10 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             log.info("【{}】命中待建订单子表, docId={}, sheetId={}, 行数={}, 列数={}",
                     HeartOrderLogConstants.LOG_BIZ, docId, targetSheet.getSheetId(), rowCount, columnCount);
 
-            List<String> titles = weComSheetManager.getHeaderTitles(docId, targetSheet.getSheetId(), columnCount);
-            int lastNonEmptyRow = weComSheetManager.resolveLastNonEmptyRow(docId, targetSheet.getSheetId(), rowCount, columnCount);
+            WeComSheetData data = weComSheetManager.readWholeSheet(
+                    docId, targetSheet.getSheetId(), rowCount, columnCount);
+            List<String> titles = data.titles();
+            int lastNonEmptyRow = data.lastNonEmptyRow();
             log.info("【{}】待建订单子表表头与数据行定位完成, sheetId={}, 表头={}, 最后非空行={}, 下次写入起始行={}",
                     HeartOrderLogConstants.LOG_BIZ, targetSheet.getSheetId(), titles, lastNonEmptyRow, lastNonEmptyRow + 1);
             return new HeartSheetLayout(docId, targetSheet.getSheetId(), rowCount, columnCount, titles, lastNonEmptyRow);
