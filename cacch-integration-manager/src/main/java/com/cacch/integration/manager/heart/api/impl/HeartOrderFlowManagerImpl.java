@@ -1533,16 +1533,23 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                         + HeartOrderConstants.DATA_SOURCE_SHEET_COL_VALUE + "」表头");
             }
             String usdExchangeRate = null;
+            boolean matched = false;
             for (int i = 1; i < rows.size(); i++) {
                 List<WeComSheetRangeDataResponse.WeComCellData> cells = rows.get(i) == null ? null : rows.get(i).getValues();
                 if (HeartOrderConstants.DATA_SOURCE_ITEM_USD_EXCHANGE_RATE.equals(cellText(cells, nameIndex))) {
+                    matched = true;
                     usdExchangeRate = cellText(cells, valueIndex);
                     break;
                 }
             }
+            if (!matched) {
+                throw new IllegalStateException("「数据源」子表未配置「" + HeartOrderConstants.DATA_SOURCE_ITEM_USD_EXCHANGE_RATE + "」");
+            }
             if (!StringUtils.hasText(usdExchangeRate)) {
-                throw new IllegalStateException("「数据源」子表未配置「"
-                        + HeartOrderConstants.DATA_SOURCE_ITEM_USD_EXCHANGE_RATE + "」或其数据源值为空");
+                // 企微接口仅返回文本、链接类型的单元格值，数值类型单元格读到的为空
+                throw new IllegalStateException("「" + HeartOrderConstants.DATA_SOURCE_ITEM_USD_EXCHANGE_RATE
+                        + "」数据源值为空, 企微接口仅能读取文本类型单元格, 请将「"
+                        + HeartOrderConstants.DATA_SOURCE_SHEET_COL_VALUE + "」单元格设为文本格式后重新录入");
             }
             if (new BigDecimal(usdExchangeRate).signum() <= 0) {
                 throw new IllegalStateException("「USD汇率」数据源值不大于 0, value=" + usdExchangeRate);

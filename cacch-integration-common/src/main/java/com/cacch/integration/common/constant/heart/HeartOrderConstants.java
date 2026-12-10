@@ -85,6 +85,8 @@ public final class HeartOrderConstants {
 
     /**
      * 「数据源」子表配置项：USD汇率
+     *
+     * <p>数据源值须为文本类型单元格，企微接口不返回数值类型单元格的值。</p>
      */
     public static final String DATA_SOURCE_ITEM_USD_EXCHANGE_RATE = "USD汇率";
 
