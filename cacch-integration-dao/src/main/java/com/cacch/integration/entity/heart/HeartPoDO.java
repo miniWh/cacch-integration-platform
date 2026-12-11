@@ -33,9 +33,14 @@ public class HeartPoDO {
     private String poNo;
 
     /**
-     * CAC PO（CRM 取号流水号）
+     * 在线表格分配的 CAC PO 号，仅落库记录，不写入 CRM 合同
      */
     private String cacPoNo;
+
+    /**
+     * CRM 合同 PO 号（建单前置阶段调用勤策自定义对象取号生成，写入 CRM 新增合同）
+     */
+    private String crmPoNo;
 
     private String customerCode;
 

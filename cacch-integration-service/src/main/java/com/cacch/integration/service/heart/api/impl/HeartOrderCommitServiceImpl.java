@@ -23,6 +23,7 @@ import com.cacch.integration.service.heart.api.IHeartCreditService;
 import com.cacch.integration.service.heart.api.IHeartOrderCommitService;
 import com.cacch.integration.service.heart.api.IHeartOrderCreateService;
 import com.cacch.integration.service.heart.api.IHeartPortService;
+import com.cacch.integration.service.heart.api.IHeartSerialNoService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
@@ -77,6 +78,8 @@ public class HeartOrderCommitServiceImpl implements IHeartOrderCommitService {
     private final IHeartAttachmentService heartAttachmentService;
 
     private final IHeartOrderCreateService heartOrderCreateService;
+
+    private final IHeartSerialNoService heartSerialNoService;
 
     private final ApplicationEventPublisher applicationEventPublisher;
 
@@ -172,6 +175,8 @@ public class HeartOrderCommitServiceImpl implements IHeartOrderCommitService {
             }
             step = "附件获取";
             heartAttachmentService.resolveAndSaveAttachment(poId);
+            step = "CRM PO号取号";
+            heartSerialNoService.acquireCrmPoNo(poId);
             step = "CRM 建单";
             result = heartOrderCreateService.createOrder(poId);
         } catch (BizException e) {

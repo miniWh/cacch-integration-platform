@@ -377,8 +377,8 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
      * @return 建单请求
      */
     private CrmContractAddRequest buildRequest(HeartPoDO po, List<HeartPoItemDO> items) {
-        if (!StringUtils.hasText(po.getCacPoNo())) {
-            throw new BizException(ResultCode.PARAM_MISSING, "CAC PO 号为空, poNo=" + po.getPoNo());
+        if (!StringUtils.hasText(po.getCrmPoNo())) {
+            throw new BizException(ResultCode.PARAM_MISSING, "CRM PO 号为空, poNo=" + po.getPoNo());
         }
         if (!StringUtils.hasText(po.getPortOfLoadingId())) {
             throw new BizException(ResultCode.PARAM_MISSING, "启运港对象 ID 为空, poNo=" + po.getPoNo());
@@ -437,11 +437,10 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
         extFields.put(HeartContractConstants.FIELD_DISCHARGE_PORT, po.getPortOfDischargeId());
         extFields.put(HeartContractConstants.FIELD_DESTINATION, po.getDestinationId());
         extFields.put(HeartContractConstants.FIELD_CUSTOMS_PORT, po.getPortOfLoadingId());
-        BigDecimal grossMargin = po.getGrossMarginRate() == null
-                ? HeartContractConstants.GROSS_MARGIN_PLACEHOLDER : po.getGrossMarginRate();
+        BigDecimal grossMargin = po.getGrossMarginRate() == null ? HeartContractConstants.GROSS_MARGIN_PLACEHOLDER : po.getGrossMarginRate();
         extFields.put(HeartContractConstants.FIELD_GROSS_MARGIN_A, toText(grossMargin));
         extFields.put(HeartContractConstants.FIELD_GROSS_MARGIN_B, toText(grossMargin));
-        extFields.put(HeartContractConstants.FIELD_CAC_PO, po.getCacPoNo());
+        extFields.put(HeartContractConstants.FIELD_CAC_PO, po.getCrmPoNo());
         return extFields;
     }
 
