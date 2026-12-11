@@ -48,6 +48,7 @@ public class MokaPersonPushManagerImpl implements IMokaPersonPushManager {
 
     private static final String RESULT_SUCCESS = "success";
     private static final String RESULT_ROLE_GATE = "role_gate_skip";
+    private static final String RESULT_RESIGN_NO_MOKA = "resign_skip_no_moka_user";
 
     private final IMokaPersonService mokaPersonService;
     private final MokaUserClient mokaUserClient;
@@ -96,16 +97,53 @@ public class MokaPersonPushManagerImpl implements IMokaPersonPushManager {
             }
         }
 
+        // —— 离职禁用：deactivated=1 且已在 Moka 建号，通过 syncInfo deactivated=1 禁用账号 ——
+        List<MokaPersonDO> resignedCandidates = mokaPersonService.listResignedForDisable(PUSH_STATUSES);
+        List<Long> resignSkipIds = new ArrayList<>();
+        int resignDisableCount = 0;
+        if (!CollectionUtils.isEmpty(resignedCandidates)) {
+            for (MokaPersonDO p : resignedCandidates) {
+                if (p == null) {
+                    continue;
+                }
+                if (p.getMokaUserId() == null) {
+                    // Moka 不允许创建即禁用（deactivated=1 无法建号），无账号可禁用，置 SKIP 避免反复重试
+                    log.info("【{}】已离职且 Moka 无账号，跳过禁用, userId={}, employeeNo={}",
+                            BIZ, p.getUserId(), p.getEmployeeNo());
+                    if (p.getId() != null) {
+                        resignSkipIds.add(p.getId());
+                    }
+                    continue;
+                }
+                if (!MokaPersonConstants.isAutoSyncEligible(p.getMokaUserId(), p.getMokaBuiltinRole())) {
+                    log.info("【{}】已离职但角色豁免，跳过禁用, userId={}, employeeNo={}, mokaUserId={}, mokaBuiltinRole={}, 允许角色=0/5/10",
+                            BIZ, p.getUserId(), p.getEmployeeNo(), p.getMokaUserId(), p.getMokaBuiltinRole());
+                    if (p.getId() != null) {
+                        gateSkipIds.add(p.getId());
+                    }
+                    continue;
+                }
+                log.info("【{}】已离职，将禁用 Moka 账号, userId={}, employeeNo={}, mokaUserId={}, mokaBuiltinRole={}",
+                        BIZ, p.getUserId(), p.getEmployeeNo(), p.getMokaUserId(), p.getMokaBuiltinRole());
+                pushable.add(p);
+                resignDisableCount++;
+            }
+        }
+
         LocalDateTime now = LocalDateTime.now();
         int roleGateSkipped = 0;
         if (!gateSkipIds.isEmpty()) {
             roleGateSkipped = mokaPersonService.batchUpdateSyncStatus(
                     gateSkipIds, MokaPersonConstants.SYNC_SKIP, now, RESULT_ROLE_GATE);
         }
+        if (!resignSkipIds.isEmpty()) {
+            mokaPersonService.batchUpdateSyncStatus(
+                    resignSkipIds, MokaPersonConstants.SYNC_SKIP, now, RESULT_RESIGN_NO_MOKA);
+        }
 
         int pushTotal = pushable.size();
         if (pushTotal == 0) {
-            log.info("【{}】无待推送记录, reconcileFetched={}, roleGateSkipped={}",
+            log.info("【{}】无待推送记录, reconcileFetched={}, roleGateSkipped={}, resignDisable=0",
                     BIZ, reconcileStats.fetched(), roleGateSkipped);
             return new MokaPersonPushResult(reconcileStats.fetched(), reconcileStats.updated(), roleGateSkipped,
                     totalRead, 0, true, 0, 0, 0);
@@ -146,9 +184,9 @@ public class MokaPersonPushManagerImpl implements IMokaPersonPushManager {
             }
         }
 
-        log.info("【{}】推送完成, reconcileFetched={}, reconcileUpdated={}, roleGateSkipped={}, pushable={}, synced={}, failed={}",
+        log.info("【{}】推送完成, reconcileFetched={}, reconcileUpdated={}, roleGateSkipped={}, resignDisable={}, pushable={}, synced={}, failed={}",
                 BIZ, reconcileStats.fetched(), reconcileStats.updated(), roleGateSkipped,
-                pushTotal, syncedCount, syncFailedCount);
+                resignDisableCount, pushTotal, syncedCount, syncFailedCount);
 
         return new MokaPersonPushResult(reconcileStats.fetched(), reconcileStats.updated(), roleGateSkipped,
                 totalRead, batchCount, allApiSuccess, syncedCount, syncFailedCount, dbUpdateFailedCount);

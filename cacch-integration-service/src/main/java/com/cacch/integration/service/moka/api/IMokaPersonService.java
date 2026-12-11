@@ -87,7 +87,7 @@ public interface IMokaPersonService {
      * <p>过滤条件：
      * <ul>
      *     <li>{@code moka_sync_status IN (...)} —— 同步状态匹配</li>
-     *     <li>{@code deactivated = 0} —— 仅在职人员（离职不同步到 Moka）</li>
+     *     <li>{@code deactivated = 0} —— 仅在职人员（离职禁用走 {@link #listResignedForDisable(List)}）</li>
      *     <li>{@code is_deleted = 0} —— 未逻辑删除（@TableLogic 自动追加）</li>
      * </ul>
      * 典型调用：传入 {@code [0, 2]}（PENDING + SYNC_FAILED）做重试推送，
@@ -97,6 +97,18 @@ public interface IMokaPersonService {
      * @return 匹配的在职未删除人员列表（按 user_id 升序）；无数据时返回空列表
      */
     List<MokaPersonDO> listBySyncStatusIn(List<Integer> syncStatuses);
+
+    /**
+     * 按 moka_sync_status 集合查询已离职（deactivated=1）且未删除的人员 —— 接口 2 离职禁用候选
+     *
+     * <p>与 {@link #listBySyncStatusIn(List)} 互补：在职人员走创建/信息更新，
+     * 本方法查出的离职人员走 {@code syncInfo} 的 {@code deactivated=1} 禁用。
+     * 是否已在 Moka 建号（{@code moka_user_id} 是否为空）、角色是否允许同步由调用方判断。</p>
+     *
+     * @param syncStatuses 同步状态集合；null 或空时返回空列表
+     * @return 匹配的离职未删除人员列表（按 user_id 升序）；无数据时返回空列表
+     */
+    List<MokaPersonDO> listResignedForDisable(List<Integer> syncStatuses);
 
     /**
      * 批量更新同步状态 —— 接口 2 推送后回写

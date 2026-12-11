@@ -266,6 +266,18 @@ public class MokaPersonServiceImpl implements IMokaPersonService {
     }
 
     @Override
+    public List<MokaPersonDO> listResignedForDisable(List<Integer> syncStatuses) {
+        if (CollectionUtils.isEmpty(syncStatuses)) {
+            log.info("【{}】listResignedForDisable 入参为空, 返回空列表", BIZ);
+            return Collections.emptyList();
+        }
+        return personMapper.selectList(new LambdaQueryWrapper<MokaPersonDO>()
+                .in(MokaPersonDO::getMokaSyncStatus, syncStatuses)
+                .eq(MokaPersonDO::getDeactivated, 1)
+                .orderByAsc(MokaPersonDO::getUserId));
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRED, timeout = 120)
     public int batchUpdateSyncStatus(List<Long> ids, Integer syncStatus,
                                      LocalDateTime syncTime, String syncResult) {
