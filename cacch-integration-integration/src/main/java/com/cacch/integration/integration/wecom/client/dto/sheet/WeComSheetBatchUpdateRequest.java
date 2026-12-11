@@ -115,8 +115,9 @@ public class WeComSheetBatchUpdateRequest {
     }
 
     /**
-     * 删除行列请求：按行/列下标区间物理删除，区间左闭右开、下标从 0 开始（含表头行）
+     * 删除行列请求：按行/列下标区间物理删除，区间左闭右开、下标从 1 开始（含表头行）
      */
+    @Data
     @Builder
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class DeleteDimensionRequest {
@@ -127,12 +128,18 @@ public class WeComSheetBatchUpdateRequest {
         /**
          * 维度：ROWS 删除行，COLUMNS 删除列
          */
-        @JsonProperty("major_dimension")
-        private String majorDimension;
+        @JsonProperty("dimension")
+        private String dimension;
 
+        /**
+         * 起始序号，从 1 开始
+         */
         @JsonProperty("start_index")
         private Integer startIndex;
 
+        /**
+         * 结束序号（不含），从 1 开始
+         */
         @JsonProperty("end_index")
         private Integer endIndex;
     }
