@@ -13,6 +13,7 @@ import com.cacch.integration.common.dto.wecom.WeComSheetData;
 import com.cacch.integration.common.event.heart.HeartPoSheetWriteFailedEvent;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.common.result.ResultCode;
+import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetCellFormat;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetPropertiesResponse;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetProperty;
 import com.cacch.integration.manager.heart.api.IHeartOrderCommitManager;
@@ -289,13 +290,42 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
      * @param values   行数据，每行列数一致
      */
     private void writeRows(HeartSheetLayout sheet, int startRow, int startCol, List<List<String>> values) {
+        writeRows(sheet, startRow, startCol, values, null);
+    }
+
+    /**
+     * 按企微在线表格单次写入上限分批写入，并统一套用指定单元格样式
+     *
+     * @param sheet      目标子表布局
+     * @param startRow   起始行（0 基，含表头行）
+     * @param startCol   起始列（0 基）
+     * @param values     行数据，每行列数一致
+     * @param cellFormat 单元格样式，为 null 时套用默认文字样式
+     */
+    private void writeRows(HeartSheetLayout sheet, int startRow, int startCol, List<List<String>> values,
+                           WeComSheetCellFormat cellFormat) {
         int width = Math.max(1, values.getFirst().size());
         int rowsPerBatch = Math.max(1, Math.min(WeComSheetConstants.UPDATE_MAX_ROWS,
                 WeComSheetConstants.UPDATE_MAX_CELLS / width));
         for (int offset = 0; offset < values.size(); offset += rowsPerBatch) {
             weComSheetManager.updateRange(sheet.docId(), sheet.sheetId(), startRow + offset, startCol,
-                    values.subList(offset, Math.min(offset + rowsPerBatch, values.size())), null);
+                    values.subList(offset, Math.min(offset + rowsPerBatch, values.size())), cellFormat);
         }
+    }
+
+    /**
+     * 构建汇总行单元格样式：默认文字样式（宋体、10 号字）基础上加粗
+     *
+     * @return 加粗的单元格样式
+     */
+    private static WeComSheetCellFormat buildSummaryCellFormat() {
+        WeComSheetCellFormat.WeComSheetTextFormat textFormat = new WeComSheetCellFormat.WeComSheetTextFormat();
+        textFormat.setFont(WeComSheetConstants.DEFAULT_FONT);
+        textFormat.setFontSize(WeComSheetConstants.DEFAULT_FONT_SIZE);
+        textFormat.setBold(Boolean.TRUE);
+        WeComSheetCellFormat cellFormat = new WeComSheetCellFormat();
+        cellFormat.setTextFormat(textFormat);
+        return cellFormat;
     }
 
     /**
@@ -412,7 +442,7 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
             List<String> summaryRow = buildSummaryRow(createdSheet, poNo, values);
             log.info("【{}】写入已建订单汇总行, poNo={}, startRow={}, 非空列数={}", LOG_BIZ, poNo,
                     startRow + values.size(), summaryRow.stream().filter(StringUtils::hasText).count());
-            writeRows(createdSheet, startRow + values.size(), 0, List.of(summaryRow));
+            writeRows(createdSheet, startRow + values.size(), 0, List.of(summaryRow), buildSummaryCellFormat());
         }
         // 连续行合并为一段删除，服务层按起始序号自底向上执行；rowIndex 为 0 基且含表头行，企微删除序号从 1 开始故加 1
         List<int[]> ranges = new ArrayList<>();
@@ -511,7 +541,7 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
         List<String> summaryRow = buildSummaryRow(createdSheet, poNo, toCreatedSheetValues(createdSheet, existingRows));
         log.info("【{}】写入已建订单汇总行, poNo={}, startRow={}, 非空列数={}", LOG_BIZ, poNo, summaryRowIndex,
                 summaryRow.stream().filter(StringUtils::hasText).count());
-        writeRows(createdSheet, summaryRowIndex, 0, List.of(summaryRow));
+        writeRows(createdSheet, summaryRowIndex, 0, List.of(summaryRow), buildSummaryCellFormat());
     }
 
     /**
