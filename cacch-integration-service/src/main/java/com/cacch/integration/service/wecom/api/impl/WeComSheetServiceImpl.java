@@ -91,13 +91,13 @@ public class WeComSheetServiceImpl implements IWeComSheetService {
             if (range == null || range.length < 2 || range[0] < 0 || range[1] < 1) {
                 throw new BizException(ResultCode.PARAM_INVALID, "企业微信在线表格" + action + "行段参数非法");
             }
-            // 入参行段为 0 基（含表头行），企微删除行列下标从 1 开始，统一在此加 1
+            // 入参行段为 0 基（含表头行），与同一接口 grid_data.start_row 的编号体系一致，直接透传
             requests.add(WeComSheetBatchUpdateRequest.UpdateRequest.builder()
                     .deleteDimensionRequest(WeComSheetBatchUpdateRequest.DeleteDimensionRequest.builder()
                             .sheetId(sheetId)
                             .dimension(WeComSheetConstants.DIMENSION_ROWS)
-                            .startIndex(range[0] + 1)
-                            .endIndex(range[0] + range[1] + 1)
+                            .startIndex(range[0])
+                            .endIndex(range[0] + range[1])
                             .build())
                     .build());
         }

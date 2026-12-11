@@ -115,7 +115,7 @@ public class WeComSheetBatchUpdateRequest {
     }
 
     /**
-     * 删除行列请求：按行/列下标区间物理删除，区间左闭右开、下标从 1 开始（含表头行）
+     * 删除行列请求：按行/列下标区间物理删除，区间左闭右开、下标从 0 开始（与 grid_data.start_row 一致）
      */
     @Data
     @Builder
@@ -132,13 +132,13 @@ public class WeComSheetBatchUpdateRequest {
         private String dimension;
 
         /**
-         * 起始序号，从 1 开始
+         * 起始序号，从 0 开始
          */
         @JsonProperty("start_index")
         private Integer startIndex;
 
         /**
-         * 结束序号（不含），从 1 开始
+         * 结束序号（不含），从 0 开始
          */
         @JsonProperty("end_index")
         private Integer endIndex;
