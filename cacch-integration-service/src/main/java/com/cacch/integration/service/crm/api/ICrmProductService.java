@@ -27,8 +27,9 @@ public interface ICrmProductService {
     /**
      * 按产品名称批量获取物料编码
      *
-     * <p>拉取 CRM 全部正常商品（结果本地缓存 {@code CrmProductConstants.PRODUCT_CACHE_TTL_MINUTES} 分钟），
-     * 产品名称去除首尾空白、转大写后优先与商品简称完全相等匹配，未命中再与商品名称完全相等匹配；
+     * <p>每个产品名称单独调用一次 CRM 查询商品接口（条件为 prd_name），
+     * 返回结果中产品名称去除首尾空白、转大写后优先与商品简称完全相等匹配，
+     * 未命中再与商品名称完全相等匹配；已删除商品不参与匹配，
      * 未匹配或同一名称对应多个编码时不返回该名称。</p>
      *
      * @param productNames 产品名称集合，可为空

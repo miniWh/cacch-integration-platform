@@ -8,8 +8,6 @@ import com.cacch.integration.integration.crm.client.dto.CrmProductInfo;
 import com.cacch.integration.integration.crm.client.dto.CrmProductQueryRequest;
 import com.cacch.integration.integration.crm.client.dto.CrmProductQueryResponse;
 import com.cacch.integration.service.crm.api.ICrmProductService;
-import com.github.benmanes.caffeine.cache.Cache;
-import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -17,7 +15,6 @@ import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClientException;
 
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -26,7 +23,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 
 /**
  * 勤策 CRM 商品域服务实现
@@ -37,16 +33,6 @@ import java.util.concurrent.TimeUnit;
 @Service
 @RequiredArgsConstructor
 public class CrmProductServiceImpl implements ICrmProductService {
-
-    private static final String NORMAL_PRODUCT_CACHE_KEY = "normal";
-
-    /**
-     * 全量正常商品缓存：全量拉取代价高，缓存时长内多个 PO 复用同一份商品列表
-     */
-    private final Cache<String, List<CrmProductInfo>> normalProductCache = Caffeine.newBuilder()
-            .maximumSize(1)
-            .expireAfterWrite(CrmProductConstants.PRODUCT_CACHE_TTL_MINUTES, TimeUnit.MINUTES)
-            .build();
 
     private final CrmProductClient crmProductClient;
 
@@ -77,10 +63,45 @@ public class CrmProductServiceImpl implements ICrmProductService {
         if (CollectionUtils.isEmpty(productNames)) {
             return Collections.emptyMap();
         }
-        List<CrmProductInfo> products = normalProductCache.get(NORMAL_PRODUCT_CACHE_KEY, key -> listNormalProducts());
+        Map<String, String> pdCodeByNames = new HashMap<>();
+        for (String productName : productNames) {
+            String key = normalizeName(productName);
+            if (key.isEmpty()) {
+                continue;
+            }
+            String pdCode = queryPdCodeByName(productName.trim(), key);
+            if (pdCode == null) {
+                log.info("【CrmProduct】商品名称未匹配到物料编码, productName={}", productName);
+                continue;
+            }
+            pdCodeByNames.put(productName, pdCode);
+        }
+        return pdCodeByNames;
+    }
+
+    /**
+     * 按商品名称实时查询 CRM，取该名称对应的唯一物料编码
+     *
+     * <p>先与商品简称完全相等匹配，未命中再与商品名称完全相等匹配；
+     * 已删除商品不参与匹配，对应多个编码时视为未匹配。</p>
+     *
+     * @param prdName        产品名称，作为 prd_name 查询条件
+     * @param normalizedName 标准化后的产品名称，用于结果精确匹配
+     * @return 唯一物料编码，未匹配或对应多个编码时返回 null
+     */
+    private String queryPdCodeByName(String prdName, String normalizedName) {
+        CrmProductQueryRequest query = new CrmProductQueryRequest();
+        query.setPrdName(prdName);
+        List<CrmProductInfo> products = queryProducts(query).getResponseData();
+        if (products == null) {
+            throw new BizException(ResultCode.INTEGRATION_ERROR, "查询商品响应为空");
+        }
         Map<String, Set<String>> codesByShortName = new HashMap<>();
         Map<String, Set<String>> codesByName = new HashMap<>();
         for (CrmProductInfo product : products) {
+            if (CrmProductConstants.STATUS_DELETED.equals(product.getStatus())) {
+                continue;
+            }
             String pdCode = StringUtils.hasText(product.getPrdCode()) ? product.getPrdCode().trim() : null;
             if (pdCode == null) {
                 continue;
@@ -88,49 +109,8 @@ public class CrmProductServiceImpl implements ICrmProductService {
             addPdCode(codesByShortName, product.getPrdShortName(), pdCode);
             addPdCode(codesByName, product.getPrdName(), pdCode);
         }
-        Map<String, String> pdCodeByNames = new HashMap<>();
-        for (String productName : productNames) {
-            String key = normalizeName(productName);
-            String pdCode = singlePdCode(codesByShortName.get(key));
-            if (pdCode == null) {
-                pdCode = singlePdCode(codesByName.get(key));
-            }
-            if (pdCode != null) {
-                pdCodeByNames.put(productName, pdCode);
-            }
-        }
-        return pdCodeByNames;
-    }
-
-    /**
-     * 分页拉取 CRM 全部正常商品，已删除的商品不参与物料编码匹配
-     *
-     * @return 正常商品列表
-     */
-    private List<CrmProductInfo> listNormalProducts() {
-        List<CrmProductInfo> products = new ArrayList<>();
-        int maxPageNumber = CrmProductConstants.DEFAULT_PAGE_NUMBER + CrmProductConstants.PRODUCT_MAX_PAGES;
-        for (int pageNumber = CrmProductConstants.DEFAULT_PAGE_NUMBER; pageNumber < maxPageNumber; pageNumber++) {
-            CrmProductQueryRequest query = new CrmProductQueryRequest();
-            query.setPageNumber(pageNumber);
-            List<CrmProductInfo> pageData = queryProducts(query).getResponseData();
-            if (pageData == null) {
-                throw new BizException(ResultCode.INTEGRATION_ERROR, "查询商品响应为空");
-            }
-            if (pageData.isEmpty()) {
-                break;
-            }
-            for (CrmProductInfo product : pageData) {
-                if (!CrmProductConstants.STATUS_DELETED.equals(product.getStatus())) {
-                    products.add(product);
-                }
-            }
-            if (pageData.size() < CrmProductConstants.DEFAULT_PAGE_SIZE) {
-                break;
-            }
-        }
-        log.info("【CrmProduct】全量商品拉取完成, 正常商品数={}", products.size());
-        return products;
+        String pdCode = singlePdCode(codesByShortName.get(normalizedName));
+        return pdCode != null ? pdCode : singlePdCode(codesByName.get(normalizedName));
     }
 
     private void addPdCode(Map<String, Set<String>> pdCodesByName, String name, String pdCode) {

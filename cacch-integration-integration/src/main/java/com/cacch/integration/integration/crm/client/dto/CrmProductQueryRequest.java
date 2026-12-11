@@ -38,6 +38,13 @@ public class CrmProductQueryRequest {
     private String prdCode;
 
     /**
+     * 商品名称
+     */
+    @JsonProperty("prd_name")
+    @JsonAlias("prdName")
+    private String prdName;
+
+    /**
      * 创建时间下限，格式 yyyy-MM-dd HH:mm:ss
      */
     @JsonProperty("after_create_time")

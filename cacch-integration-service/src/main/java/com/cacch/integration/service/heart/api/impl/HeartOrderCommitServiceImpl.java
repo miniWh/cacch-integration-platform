@@ -354,8 +354,7 @@ public class HeartOrderCommitServiceImpl implements IHeartOrderCommitService {
             String pdCode = StringUtils.hasText(productName) ? pdCodeByNames.get(productName) : null;
             item.setPdCode(pdCode);
             if (pdCode == null) {
-                log.info("【{}】产品名称未匹配到 CRM 物料编码, poId={}, lineNo={}, productName={}",
-                        LOG_BIZ, poId, i + 1, productName);
+                log.info("【{}】产品名称未匹配到 CRM 物料编码, poId={}, lineNo={}, productName={}", LOG_BIZ, poId, i + 1, productName);
             }
             item.setSpec(row.cell(HeartOrderConstants.SHEET_COL_SPEC));
             item.setCartonCount(decimal(row.cell(HeartOrderConstants.SHEET_COL_CARTONS)));
