@@ -6,10 +6,11 @@ import org.springframework.util.StringUtils;
 import java.util.Locale;
 
 /**
- * Heart 客户产品规格与 CRM 物料编码对照
+ * Heart 产品名称与 CRM 物料编码对照
  *
- * <p>规格取自 AI 解析的明细产品名称字段（如 {@code GA500}），物料编码为勤策商品编码。
- * 新增规格时在此追加枚举项；规格未命中时不编造编码，由规则校验转人工维护。</p>
+ * <p>产品名称取自在线表格明细的产品名称字段（如 {@code GA500}），物料编码为勤策商品编码，
+ * 是订单落库时 {@code pd_code} 的唯一本地来源。新增产品时在此追加枚举项；
+ * 名称未命中时不编造编码，留空并记日志，由建单阶段转人工处理。</p>
  *
  * @author hongfu_zhou@cacch.com
  */
@@ -24,12 +25,12 @@ public enum HeartProductSpecEnum {
     /**
      * GA1L
      */
-    GA1L("GA1L", "5104020060005"),
+    GA1L("GA1L", "5104020060011"),
 
     /**
      * GA5L
      */
-    GA5L("GA5L", "5104020060001"),
+    GA5L("GA5L", "5104020060012"),
 
     /**
      * GA20L

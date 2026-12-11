@@ -7,8 +7,8 @@ import com.cacch.integration.common.constant.heart.HeartOrderLogConstants;
 import com.cacch.integration.common.constant.heart.HeartPoProcessStatusConstants;
 import com.cacch.integration.common.dto.heart.HeartOrderCreateResult;
 import com.cacch.integration.common.dto.heart.HeartSheetOrderRow;
+import com.cacch.integration.common.enums.heart.HeartProductSpecEnum;
 import com.cacch.integration.common.event.heart.HeartPoBlockedEvent;
-import com.cacch.integration.common.event.heart.HeartPoPdCodeResolveFailedEvent;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.common.result.ResultCode;
 import com.cacch.integration.entity.heart.HeartOrderSubmitDO;
@@ -23,7 +23,6 @@ import com.cacch.integration.service.heart.api.IHeartCreditService;
 import com.cacch.integration.service.heart.api.IHeartOrderCommitService;
 import com.cacch.integration.service.heart.api.IHeartOrderCreateService;
 import com.cacch.integration.service.heart.api.IHeartPortService;
-import com.cacch.integration.service.crm.api.ICrmProductService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
@@ -38,11 +37,10 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 
 /**
  * Heart 订单提交服务实现
@@ -80,8 +78,6 @@ public class HeartOrderCommitServiceImpl implements IHeartOrderCommitService {
 
     private final IHeartOrderCreateService heartOrderCreateService;
 
-    private final ICrmProductService crmProductService;
-
     private final ApplicationEventPublisher applicationEventPublisher;
 
     private final PlatformTransactionManager transactionManager;
@@ -104,8 +100,8 @@ public class HeartOrderCommitServiceImpl implements IHeartOrderCommitService {
             po.setId(IdWorker.getId());
         }
         fillPo(po, rows);
-        // 物料编码需调用 CRM 查询，在落库事务之外完成
-        Map<String, String> pdCodeByNames = resolvePdCodeByNames(poNo, rows);
+        // 物料编码按产品名称本地对照表解析，不依赖远程调用
+        Map<String, String> pdCodeByNames = resolvePdCodeByNames(rows);
         List<HeartPoItemDO> items = buildItems(po.getId(), rows, pdCodeByNames);
         // 主表与子表在同一短事务内落库，避免只写入一半
         localTransaction().executeWithoutResult(status -> {
@@ -384,29 +380,28 @@ public class HeartOrderCommitServiceImpl implements IHeartOrderCommitService {
     }
 
     /**
-     * 从 CRM 解析各产品名称对应的物料编码
+     * 按产品名称解析物料编码
      *
-     * <p>CRM 商品查询失败时记录错误日志、发布告警事件后原样重抛，本 PO 本轮落库终止。</p>
+     * <p>以 {@link HeartProductSpecEnum} 本地对照表为准，未命中时不编造编码，返回映射中不含该名称。</p>
      *
-     * @param poNo PO 号
      * @param rows 同一 PO 的全部明细行
      * @return 物料编码映射，键为表格产品名称原值
      */
-    private Map<String, String> resolvePdCodeByNames(String poNo, List<HeartSheetOrderRow> rows) {
-        Set<String> productNames = new LinkedHashSet<>();
+    private Map<String, String> resolvePdCodeByNames(List<HeartSheetOrderRow> rows) {
+        Map<String, String> pdCodeByNames = new HashMap<>();
         for (HeartSheetOrderRow row : rows) {
             String productName = row.cell(HeartOrderConstants.SHEET_COL_PRODUCT_NAME);
-            if (StringUtils.hasText(productName)) {
-                productNames.add(productName);
+            if (!StringUtils.hasText(productName) || pdCodeByNames.containsKey(productName)) {
+                continue;
             }
+            HeartProductSpecEnum product = HeartProductSpecEnum.of(productName);
+            if (product == null) {
+                log.info("【{}】产品名称未命中物料编码对照表, productName={}", LOG_BIZ, productName);
+                continue;
+            }
+            pdCodeByNames.put(productName, product.getPdCode());
         }
-        try {
-            return crmProductService.mapPdCodeByNames(productNames);
-        } catch (BizException e) {
-            log.error("【{}】CRM 商品查询失败, 无法解析物料编码, poNo={}, error={}", LOG_BIZ, poNo, e.getMessage());
-            applicationEventPublisher.publishEvent(new HeartPoPdCodeResolveFailedEvent(poNo, e.getMessage()));
-            throw e;
-        }
+        return pdCodeByNames;
     }
 
     /**

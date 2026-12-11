@@ -6,7 +6,6 @@ import com.cacch.integration.common.enums.wecom.WebhookAlertEnum;
 import com.cacch.integration.common.event.heart.HeartMailParseFailedEvent;
 import com.cacch.integration.common.event.heart.HeartMailSaveFailedEvent;
 import com.cacch.integration.common.event.heart.HeartPoBlockedEvent;
-import com.cacch.integration.common.event.heart.HeartPoPdCodeResolveFailedEvent;
 import com.cacch.integration.common.event.heart.HeartPoSheetWriteFailedEvent;
 import com.cacch.integration.common.event.heart.HeartPoValidateFailedEvent;
 import com.cacch.integration.manager.wecom.api.IWeComWebhookManager;
@@ -107,21 +106,6 @@ public class HeartFlowAlertListener {
                 .context("失败阶段: " + event.stage())
                 .errorMessage(event.reason())
                 .dedupId(event.roundId() + ":" + event.stage() + ":" + event.poNo())
-                .build());
-    }
-
-    /**
-     * PO 物料编码解析失败告警
-     *
-     * @param event 物料编码解析失败事件
-     */
-    @EventListener
-    public void onPoPdCodeResolveFailed(HeartPoPdCodeResolveFailedEvent event) {
-        send(WebhookAlertCommand.builder(WebhookAlertEnum.HEART_PO_PD_CODE_RESOLVE_FAILED)
-                .subject(event.poNo())
-                .context("CRM 商品查询")
-                .errorMessage(event.reason())
-                .dedupId(event.poNo())
                 .build());
     }
 
