@@ -360,13 +360,14 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
                     }
                 }
                 try {
-                    movePo(pendingSheet, createdSheet, nextRow, poRows, existingPoNos.contains(poNo));
+                    movePo(pendingSheet, createdSheet, nextRow, poRows, existingPoNos.contains(poNo),
+                            createdView.rows());
                 } finally {
                     heartOrderCommitService.releaseClaim(poId, claimToken);
                     createdClaims.remove(poNo);
                 }
-                // 未写入「已建订单」时不占汇总行，避免中间留空行
-                nextRow += existingPoNos.contains(poNo) ? poRows.size() : poRows.size() + 1;
+                // 已存在的 PO 未写入任何行，不推进追加行号，避免中间留空行
+                nextRow += existingPoNos.contains(poNo) ? 0 : poRows.size() + 1;
                 existingPoNos.add(poNo);
                 if (!createdThisRound) {
                     // 本轮建单成功的 PO 已有「建单成功」明细，不重复记录搬移结果
@@ -391,26 +392,27 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
      * @param startRow             「已建订单」追加起始行（0 基，含表头行）
      * @param poRows               同一 PO 的全部明细行
      * @param existsInCreatedSheet 「已建订单」是否已存在该 PO
+     * @param createdRows          「已建订单」现有数据行，用于定位已存在 PO 的数据块末行与校验目标行占用
      */
     private void movePo(HeartSheetLayout pendingSheet, HeartSheetLayout createdSheet, int startRow,
-                        List<HeartSheetOrderRow> poRows, boolean existsInCreatedSheet) {
+                        List<HeartSheetOrderRow> poRows, boolean existsInCreatedSheet,
+                        List<HeartSheetOrderRow> createdRows) {
         String poNo = poRows.getFirst().cell(HeartOrderConstants.SHEET_COL_PO);
         if (existsInCreatedSheet) {
-            // 往轮已写入「已建订单」但删除源行失败：避免重复写入，仅删除源行
-            log.info("【{}】已建订单子表已存在该 PO, 仅删除待建订单行, poNo={}", LOG_BIZ, poNo);
+            // 往轮已写入「已建订单」但删除源行失败：避免重复写入数据行，仅补写缺失的汇总行后删除源行
+            log.info("【{}】已建订单子表已存在该 PO, 不重复写入数据行, poNo={}", LOG_BIZ, poNo);
+            appendMissingSummaryRow(createdSheet, createdRows, poNo);
         } else {
-            List<List<String>> values = new ArrayList<>(poRows.size());
-            for (HeartSheetOrderRow row : poRows) {
-                List<String> line = new ArrayList<>(createdSheet.columnCount());
-                for (String title : createdSheet.titles()) {
-                    String value = row.cell(title);
-                    line.add(value == null ? "" : value);
-                }
-                values.add(line);
-            }
+            List<List<String>> values = toCreatedSheetValues(createdSheet, poRows);
+            // 写入前校验目标行区间未被占用，避免覆盖「已建订单」已有数据
+            assertRangeWritable(createdRows, poNo, startRow, values.size() + 1);
+            log.info("【{}】写入已建订单数据行, poNo={}, startRow={}, 行数={}", LOG_BIZ, poNo, startRow, values.size());
             writeRows(createdSheet, startRow, 0, values);
             // 每个 PO 数据块下方追加一行汇总，汇总取自刚写入「已建订单」的最终行数据
-            writeRows(createdSheet, startRow + values.size(), 0, List.of(buildSummaryRow(createdSheet, poNo, values)));
+            List<String> summaryRow = buildSummaryRow(createdSheet, poNo, values);
+            log.info("【{}】写入已建订单汇总行, poNo={}, startRow={}, 非空列数={}", LOG_BIZ, poNo,
+                    startRow + values.size(), summaryRow.stream().filter(StringUtils::hasText).count());
+            writeRows(createdSheet, startRow + values.size(), 0, List.of(summaryRow));
         }
         // 连续行合并为一段删除，服务层按起始序号自底向上执行；rowIndex 为 0 基且含表头行，企微删除序号从 1 开始故加 1
         List<int[]> ranges = new ArrayList<>();
@@ -419,6 +421,97 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
         }
         weComSheetManager.deleteRows(pendingSheet.docId(), pendingSheet.sheetId(), ranges, WeComSheetConstants.DIMENSION_ROWS);
         log.info("【{}】PO 已搬移至已建订单, poNo={}, 搬移行数={}", LOG_BIZ, poNo, poRows.size());
+    }
+
+    /**
+     * 按「已建订单」表头列名把明细行转换为待写入行数据
+     *
+     * @param createdSheet 「已建订单」子表布局
+     * @param rows         明细行
+     * @return 行数据，每行长度等于子表列数，缺失列为空串
+     */
+    private List<List<String>> toCreatedSheetValues(HeartSheetLayout createdSheet, List<HeartSheetOrderRow> rows) {
+        List<List<String>> values = new ArrayList<>(rows.size());
+        for (HeartSheetOrderRow row : rows) {
+            List<String> line = new ArrayList<>(createdSheet.columnCount());
+            for (String title : createdSheet.titles()) {
+                String value = row.cell(title);
+                line.add(value == null ? "" : value);
+            }
+            values.add(line);
+        }
+        return values;
+    }
+
+    /**
+     * 校验「已建订单」目标行区间未被占用，避免覆盖已有数据
+     *
+     * @param createdRows 「已建订单」现有数据行
+     * @param poNo        PO 号
+     * @param startRow    写入起始行（0 基，含表头行）
+     * @param size        本次写入行数（数据行与汇总行合计）
+     * @throws BizException 目标行区间存在内容时抛出，由搬移阶段统一告警
+     */
+    private void assertRangeWritable(List<HeartSheetOrderRow> createdRows, String poNo, int startRow, int size) {
+        int endRow = startRow + size;
+        for (HeartSheetOrderRow row : createdRows) {
+            if (row.rowIndex() >= startRow && row.rowIndex() < endRow) {
+                log.warn("【{}】已建订单目标行区间非空, 停止写入避免覆盖, poNo={}, startRow={}, 行数={}, 冲突行号={}",
+                        LOG_BIZ, poNo, startRow, size, row.rowIndex());
+                throw new BizException(ResultCode.INTEGRATION_ERROR,
+                        "已建订单目标行区间非空, 停止写入避免覆盖, poNo=" + poNo);
+            }
+        }
+    }
+
+    /**
+     * 为「已建订单」中已存在的 PO 补写缺失的汇总行
+     *
+     * <p>该 PO 数据块末行的下一行：PO 列等于该 PO 时视为汇总行已存在；为空时补写汇总；
+     * 已有其他内容或超出子表行数时跳过并记 WARN / INFO，不覆盖任何数据。</p>
+     *
+     * @param createdSheet 「已建订单」子表布局
+     * @param createdRows  「已建订单」现有数据行
+     * @param poNo         PO 号
+     */
+    private void appendMissingSummaryRow(HeartSheetLayout createdSheet, List<HeartSheetOrderRow> createdRows,
+                                         String poNo) {
+        List<HeartSheetOrderRow> existingRows = new ArrayList<>();
+        for (HeartSheetOrderRow row : createdRows) {
+            if (poNo.equals(row.cell(HeartOrderConstants.SHEET_COL_PO))) {
+                existingRows.add(row);
+            }
+        }
+        if (existingRows.isEmpty()) {
+            log.info("【{}】已建订单未找到该 PO 数据行, 跳过补写汇总行, poNo={}", LOG_BIZ, poNo);
+            return;
+        }
+        int summaryRowIndex = existingRows.getLast().rowIndex() + 1;
+        HeartSheetOrderRow occupiedRow = null;
+        for (HeartSheetOrderRow row : createdRows) {
+            if (row.rowIndex() == summaryRowIndex) {
+                occupiedRow = row;
+                break;
+            }
+        }
+        if (occupiedRow != null && poNo.equals(occupiedRow.cell(HeartOrderConstants.SHEET_COL_PO))) {
+            log.info("【{}】已建订单该 PO 汇总行已存在, 跳过补写, poNo={}, 汇总行号={}", LOG_BIZ, poNo, summaryRowIndex);
+            return;
+        }
+        if (occupiedRow != null) {
+            log.warn("【{}】已建订单汇总行目标位置已有其他数据, 跳过补写, poNo={}, 目标行号={}",
+                    LOG_BIZ, poNo, summaryRowIndex);
+            return;
+        }
+        if (summaryRowIndex >= createdSheet.rowCount()) {
+            log.info("【{}】已建订单汇总行目标位置超出子表行数, 跳过补写, poNo={}, 目标行号={}, 子表行数={}",
+                    LOG_BIZ, poNo, summaryRowIndex, createdSheet.rowCount());
+            return;
+        }
+        List<String> summaryRow = buildSummaryRow(createdSheet, poNo, toCreatedSheetValues(createdSheet, existingRows));
+        log.info("【{}】写入已建订单汇总行, poNo={}, startRow={}, 非空列数={}", LOG_BIZ, poNo, summaryRowIndex,
+                summaryRow.stream().filter(StringUtils::hasText).count());
+        writeRows(createdSheet, summaryRowIndex, 0, List.of(summaryRow));
     }
 
     /**
@@ -438,6 +531,7 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
         for (String title : HeartOrderConstants.SHEET_SUMMARY_COL_TITLES) {
             int columnIndex = createdSheet.columnIndex(title);
             if (columnIndex < 0) {
+                log.warn("【{}】已建订单表头缺少汇总列, 跳过该列求和, 列名={}", LOG_BIZ, title);
                 continue;
             }
             BigDecimal total = BigDecimal.ZERO;
