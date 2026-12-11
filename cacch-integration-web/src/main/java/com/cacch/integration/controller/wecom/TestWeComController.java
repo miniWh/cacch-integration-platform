@@ -1,5 +1,6 @@
 package com.cacch.integration.controller.wecom;
 
+import com.cacch.integration.common.constant.wecom.WeComSheetConstants;
 import com.cacch.integration.common.result.Result;
 import com.cacch.integration.convert.wecom.SheetConverter;
 import com.cacch.integration.convert.wecom.WeComDocConverter;
@@ -18,6 +19,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.util.StringUtils;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -115,17 +117,21 @@ public class TestWeComController {
     /**
      * 删除在线表格行（物理删除，仅用于联调）
      *
-     * @param request 文档 ID、子表 ID 与待删除行段（起始行 0 基 + 行数）
+     * <p>行段序号原样透传给企微 delete_dimension_request 的 start_index / end_index，
+     * 不做基底与开闭区间换算，便于逐个组合试出企微真实语义。</p>
+     *
+     * @param request 文档 ID、子表 ID 与待删除行段（startIndex / endIndex 原样透传）
      * @return 成功时无数据；失败由 GlobalExceptionHandler 返回企微原始 errcode/errmsg
      */
     @PostMapping("/sheets/rows/delete")
     public Result<Void> deleteSheetRows(@Valid @RequestBody DeleteSheetRowsRequest request) {
-        log.info("收到删除在线表格行测试请求, docId={}, sheetId={}, 行段数={}",
-                request.getDocId(), request.getSheetId(), request.getRowRanges().size());
+        String dimension = StringUtils.hasText(request.getDimension()) ? request.getDimension() : WeComSheetConstants.DIMENSION_ROWS;
+        log.info("收到删除在线表格行测试请求, docId={}, sheetId={}, dimension={}, 行段={}",
+                request.getDocId(), request.getSheetId(), dimension, request.getRowRanges());
         List<int[]> ranges = request.getRowRanges().stream()
-                .map(range -> new int[]{range.getStartRow(), range.getRowCount()})
+                .map(range -> new int[]{range.getStartIndex(), range.getEndIndex() - range.getStartIndex()})
                 .toList();
-        weComSheetManager.deleteRows(request.getDocId(), request.getSheetId(), ranges);
+        weComSheetManager.deleteRows(request.getDocId(), request.getSheetId(), ranges, dimension);
         return Result.success();
     }
 }

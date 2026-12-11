@@ -75,7 +75,7 @@ public class WeComSheetManagerImpl implements IWeComSheetManager {
     }
 
     @Override
-    public void deleteRows(String docId, String sheetId, List<int[]> rowRanges) {
+    public void deleteRows(String docId, String sheetId, List<int[]> rowRanges, String dimension) {
         execute("删除表格行", () -> {
             // 自底向上删除：先删行号大的行段，前面的行段行号不受影响
             List<int[]> sorted = new ArrayList<>(rowRanges == null ? List.of() : rowRanges);
@@ -89,7 +89,7 @@ public class WeComSheetManagerImpl implements IWeComSheetManager {
             }
             List<int[]> bottomUp = new ArrayList<>(sorted);
             Collections.reverse(bottomUp);
-            weComSheetService.deleteRows(resolveAccessToken(), docId, sheetId, bottomUp);
+            weComSheetService.deleteRows(resolveAccessToken(), docId, sheetId, bottomUp, dimension);
             return null;
         });
     }

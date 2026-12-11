@@ -81,7 +81,7 @@ public class WeComSheetServiceImpl implements IWeComSheetService {
     }
 
     @Override
-    public void deleteRows(String accessToken, String docId, String sheetId, List<int[]> rowRanges) {
+    public void deleteRows(String accessToken, String docId, String sheetId, List<int[]> rowRanges, String dimension) {
         String action = "删除表格行";
         if (CollectionUtils.isEmpty(rowRanges)) {
             throw new BizException(ResultCode.PARAM_INVALID, "企业微信在线表格" + action + "无待删除行");
@@ -91,11 +91,11 @@ public class WeComSheetServiceImpl implements IWeComSheetService {
             if (range == null || range.length < 2 || range[0] < 0 || range[1] < 1) {
                 throw new BizException(ResultCode.PARAM_INVALID, "企业微信在线表格" + action + "行段参数非法");
             }
-            // 入参行段为 0 基（含表头行），与同一接口 grid_data.start_row 的编号体系一致，直接透传
+            // 行段序号由调用方给定，原样透传 start_index / end_index，不做基底换算
             requests.add(WeComSheetBatchUpdateRequest.UpdateRequest.builder()
                     .deleteDimensionRequest(WeComSheetBatchUpdateRequest.DeleteDimensionRequest.builder()
                             .sheetId(sheetId)
-                            .dimension(WeComSheetConstants.DIMENSION_ROWS)
+                            .dimension(dimension)
                             .startIndex(range[0])
                             .endIndex(range[0] + range[1])
                             .build())

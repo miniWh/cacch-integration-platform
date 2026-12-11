@@ -31,9 +31,9 @@ public final class WeComSheetConstants {
     public static final int BATCH_UPDATE_MAX_REQUESTS = 5;
 
     /**
-     * 删除行列请求的维度取值：按行操作
+     * 删除行列请求的维度取值：按行操作（企微枚举为单数 ROW，实测复数 ROWS 会返回 2400001）
      */
-    public static final String DIMENSION_ROWS = "ROWS";
+    public static final String DIMENSION_ROWS = "ROW";
 
     /**
      * 写入单元格默认字体

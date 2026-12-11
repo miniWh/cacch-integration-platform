@@ -12,8 +12,9 @@ import java.util.List;
 /**
  * 删除企微在线表格行请求
  *
- * <p>仅用于联调测试，行段语义与 {@code IWeComSheetManager.deleteRows} 保持一致：
- * 起始行为 0 基（含表头行），行数为该段待删除的物理行数。</p>
+ * <p>仅用于联调测试：行段序号原样透传给企微
+ * {@code delete_dimension_request} 的 {@code start_index} / {@code end_index}，
+ * 由调用方自行组合取值以确认企微对下标基底与开闭区间的真实语义。</p>
  *
  * @author hongfu_zhou@cacch.com
  */
@@ -33,6 +34,11 @@ public class DeleteSheetRowsRequest {
     private String sheetId;
 
     /**
+     * 删除维度取值（如 ROWS / ROW），为空时默认 ROWS，用于验证企微实际接受的枚举值
+     */
+    private String dimension;
+
+    /**
      * 待删除行段列表，各段不得重叠
      */
     @NotEmpty
@@ -40,23 +46,23 @@ public class DeleteSheetRowsRequest {
     private List<RowRange> rowRanges;
 
     /**
-     * 单个删除行段
+     * 单个删除行段，序号原样透传，不做基底换算
      */
     @Data
     public static class RowRange {
 
         /**
-         * 起始行编号，从 0 开始（含表头行）
+         * 起始行序号，原样透传为 start_index
          */
         @NotNull
         @Min(0)
-        private Integer startRow;
+        private Integer startIndex;
 
         /**
-         * 删除行数，至少 1
+         * 终止行序号，原样透传为 end_index
          */
         @NotNull
         @Min(1)
-        private Integer rowCount;
+        private Integer endIndex;
     }
 }

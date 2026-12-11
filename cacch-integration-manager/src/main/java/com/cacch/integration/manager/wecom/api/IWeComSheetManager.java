@@ -47,16 +47,17 @@ public interface IWeComSheetManager {
                      WeComSheetCellFormat cellFormat);
 
     /**
-     * 删除在线表格行（物理删除）：每段以 {起始行, 行数} 表示，行编号从 0 开始（含表头行），各段不得重叠
+     * 删除在线表格行（物理删除）：每段以 {起始序号, 行数} 表示，序号原样透传，不做基底换算，各段不得重叠
      *
-     * <p>行段按起始行自底向上排序后删除，避免前段删除后行号偏移；单次批量更新操作数上限 5，超出时自动分批。</p>
+     * <p>行段按起始序号自底向上排序后删除，避免前段删除后行号偏移；单次批量更新操作数上限 5，超出时自动分批。</p>
      *
      * @param docId     在线表格 docid
      * @param sheetId   子表 ID
-     * @param rowRanges 待删除行段列表
+     * @param rowRanges 待删除行段列表，每段为 {起始序号, 行数}
+     * @param dimension 删除维度取值，如 ROWS / ROW，由调用方按企微实际枚举指定
      * @throws BizException 行段参数非法或删除失败
      */
-    void deleteRows(String docId, String sheetId, List<int[]> rowRanges);
+    void deleteRows(String docId, String sheetId, List<int[]> rowRanges, String dimension);
 
     /**
      * 一次性读取子表整表数据，并在本地解析表头列名与最后非空行

@@ -41,7 +41,7 @@ import java.util.stream.Collectors;
  *
  * <p>扫描「待建订单」在线表格：全部明细行均为「已确认」或「建单处理」的 PO 落库后认领，
  * 依次补全 CRM 字段并调用新增合同接口，结果回写表格；全部明细行均为「已建单」的 PO 先追加到
- * 「已建订单」子表，再从「待建订单」物理删除。通过库内认领避免同一订单被多个定时任务重复处理。</p>
+ * 「已建订单」子表，再从「待建订单」删除对应行。通过库内认领避免同一订单被多个定时任务重复处理。</p>
  *
  * @author hongfu_zhou@cacch.com
  */
@@ -298,7 +298,7 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
     }
 
     /**
-     * 将「待建订单」中全部明细行均为「已建单」的 PO 搬移到「已建订单」子表，并从「待建订单」物理删除
+     * 将「待建订单」中全部明细行均为「已建单」的 PO 搬移到「已建订单」子表，并从「待建订单」删除对应行
      *
      * <p>按行号自底向上搬移，删除行不影响上方待搬移的行号；搬移失败不影响建单结果，
      * 告警后由后续轮次或人工处理。</p>
@@ -408,12 +408,12 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
             }
             writeRows(createdSheet, startRow, 0, values);
         }
-        // 连续行合并为一段删除，服务层按起始行自底向上执行
+        // 连续行合并为一段删除，服务层按起始序号自底向上执行；rowIndex 为 0 基且含表头行，企微删除序号从 1 开始故加 1
         List<int[]> ranges = new ArrayList<>();
         for (List<HeartSheetOrderRow> run : splitContiguousRows(poRows)) {
-            ranges.add(new int[]{run.getFirst().rowIndex(), run.size()});
+            ranges.add(new int[]{run.getFirst().rowIndex() + 1, run.size()});
         }
-        weComSheetManager.deleteRows(pendingSheet.docId(), pendingSheet.sheetId(), ranges);
+        weComSheetManager.deleteRows(pendingSheet.docId(), pendingSheet.sheetId(), ranges, WeComSheetConstants.DIMENSION_ROWS);
         log.info("【{}】PO 已搬移至已建订单, poNo={}, 搬移行数={}", LOG_BIZ, poNo, poRows.size());
     }
 
