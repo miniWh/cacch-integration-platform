@@ -21,29 +21,14 @@ public final class CrmProductConstants {
     public static final int DEFAULT_PAGE_SIZE = 1000;
 
     /**
-     * 商品分类：普通商品
+     * 全量正常商品本地缓存时长（分钟），短时间内多个 PO 落库复用，避免重复拉取全量商品
      */
-    public static final String CLASSIFICATION_NORMAL = "0";
+    public static final int PRODUCT_CACHE_TTL_MINUTES = 10;
 
     /**
-     * 商品分类：助销物料
+     * 拉取全量商品的最大页数，防止服务端分页异常时无限循环
      */
-    public static final String CLASSIFICATION_MATERIAL = "1";
-
-    /**
-     * 商品分类：包装物
-     */
-    public static final String CLASSIFICATION_PACKAGE = "2";
-
-    /**
-     * 商品分类：兑换物料
-     */
-    public static final String CLASSIFICATION_EXCHANGE = "3";
-
-    /**
-     * 商品状态：正常
-     */
-    public static final String STATUS_NORMAL = "1";
+    public static final int PRODUCT_MAX_PAGES = 20;
 
     /**
      * 商品状态：已删除

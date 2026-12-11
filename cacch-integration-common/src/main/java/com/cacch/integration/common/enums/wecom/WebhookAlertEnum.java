@@ -128,6 +128,10 @@ public enum WebhookAlertEnum {
      */
     HEART_PO_SHEET_WRITE_FAILED("heart", "Heart 待建订单表格回写失败需人工介入", "待建订单表格回写", "heart-po-sheet-write", true),
     /**
+     * Heart PO 物料编码解析失败（CRM 商品查询异常），本 PO 下一轮自动重试
+     */
+    HEART_PO_PD_CODE_RESOLVE_FAILED("heart", "Heart PO 物料编码解析失败", "PO 物料编码解析", "heart-po-pd-code", true),
+    /**
      * 人员增量 Pull 阶段异常
      */
     MDM_EMP_PULL("mdm", "人员增量 Pull 异常", "iHR增量Pull入队", "人员主数据拉取", true),
