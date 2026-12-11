@@ -291,6 +291,15 @@ public final class HeartOrderConstants {
     public static final String SHEET_COL_GROSS_PROFIT = "毛利";
 
     /**
+     * 搬移「已建订单」时按 PO 生成汇总行的求和列（按表头列名匹配，表头不存在则跳过该列）
+     */
+    public static final List<String> SHEET_SUMMARY_COL_TITLES = List.of(
+            SHEET_COL_CARTONS, SHEET_COL_LITERS, SHEET_COL_NET_WEIGHT, SHEET_COL_NET_WEIGHT_WITH_CARTON,
+            SHEET_COL_VOLUME, SHEET_COL_GROSS_WEIGHT, SHEET_COL_EMPTY_CARTONS, SHEET_COL_GROSS_WEIGHT_WITH_CARTON,
+            SHEET_COL_AMOUNT, SHEET_COL_COST_PRICE, SHEET_COL_LUMP_SUM_FEE, SHEET_COL_SINOSURE,
+            SHEET_COL_OTHER_FEE, SHEET_COL_TOTAL_FEE, SHEET_COL_GROSS_PROFIT);
+
+    /**
      * 待建订单表格列名：毛利率
      */
     public static final String SHEET_COL_GROSS_MARGIN_RATE = "毛利率";

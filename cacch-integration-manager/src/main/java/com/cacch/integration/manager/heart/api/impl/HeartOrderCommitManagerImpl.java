@@ -24,6 +24,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -364,7 +365,8 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
                     heartOrderCommitService.releaseClaim(poId, claimToken);
                     createdClaims.remove(poNo);
                 }
-                nextRow += poRows.size();
+                // 未写入「已建订单」时不占汇总行，避免中间留空行
+                nextRow += existingPoNos.contains(poNo) ? poRows.size() : poRows.size() + 1;
                 existingPoNos.add(poNo);
                 if (!createdThisRound) {
                     // 本轮建单成功的 PO 已有「建单成功」明细，不重复记录搬移结果
@@ -407,6 +409,8 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
                 values.add(line);
             }
             writeRows(createdSheet, startRow, 0, values);
+            // 每个 PO 数据块下方追加一行汇总，汇总取自刚写入「已建订单」的最终行数据
+            writeRows(createdSheet, startRow + values.size(), 0, List.of(buildSummaryRow(createdSheet, poNo, values)));
         }
         // 连续行合并为一段删除，服务层按起始序号自底向上执行；rowIndex 为 0 基且含表头行，企微删除序号从 1 开始故加 1
         List<int[]> ranges = new ArrayList<>();
@@ -415,6 +419,55 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
         }
         weComSheetManager.deleteRows(pendingSheet.docId(), pendingSheet.sheetId(), ranges, WeComSheetConstants.DIMENSION_ROWS);
         log.info("【{}】PO 已搬移至已建订单, poNo={}, 搬移行数={}", LOG_BIZ, poNo, poRows.size());
+    }
+
+    /**
+     * 构建 PO 汇总行：PO 列填 PO 号，仅对 {@link HeartOrderConstants#SHEET_SUMMARY_COL_TITLES} 中且表头存在的列求和，其余列留空
+     *
+     * @param createdSheet 「已建订单」子表布局
+     * @param poNo         PO 号
+     * @param values       该 PO 已写入「已建订单」的行数据，列顺序与表头一致
+     * @return 汇总行，长度等于子表列数
+     */
+    private List<String> buildSummaryRow(HeartSheetLayout createdSheet, String poNo, List<List<String>> values) {
+        List<String> summary = new ArrayList<>(Collections.nCopies(createdSheet.columnCount(), ""));
+        int poIndex = createdSheet.columnIndex(HeartOrderConstants.SHEET_COL_PO);
+        if (poIndex >= 0) {
+            summary.set(poIndex, poNo);
+        }
+        for (String title : HeartOrderConstants.SHEET_SUMMARY_COL_TITLES) {
+            int columnIndex = createdSheet.columnIndex(title);
+            if (columnIndex < 0) {
+                continue;
+            }
+            BigDecimal total = BigDecimal.ZERO;
+            for (List<String> line : values) {
+                total = total.add(parseSummaryAmount(poNo, title, line.get(columnIndex)));
+            }
+            summary.set(columnIndex, total.stripTrailingZeros().toPlainString());
+        }
+        return summary;
+    }
+
+    /**
+     * 解析汇总列数值：去除千分位逗号与空白后转为数值，空值或非数字按 0 计并记 WARN
+     *
+     * @param poNo  PO 号
+     * @param title 列名
+     * @param value 单元格原值
+     * @return 可参与求和的数值，异常时为 0
+     */
+    private BigDecimal parseSummaryAmount(String poNo, String title, String value) {
+        if (!StringUtils.hasText(value)) {
+            return BigDecimal.ZERO;
+        }
+        String normalized = value.replace(",", "").trim();
+        try {
+            return new BigDecimal(normalized);
+        } catch (NumberFormatException e) {
+            log.warn("【{}】汇总列数值非法, 按 0 计, poNo={}, 列名={}, 原值={}", LOG_BIZ, poNo, title, value);
+            return BigDecimal.ZERO;
+        }
     }
 
     /**
