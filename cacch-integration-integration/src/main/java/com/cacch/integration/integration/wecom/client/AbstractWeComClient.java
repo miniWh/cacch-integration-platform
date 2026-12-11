@@ -37,9 +37,26 @@ public abstract class AbstractWeComClient {
      * @return 已反序列化的响应体
      */
     protected <T> T postJson(String url, Object body, Class<T> responseType, String logBiz, String action) {
+        return postJson(url, body, responseType, logBiz, action, true);
+    }
+
+    /**
+     * 发起企微 JSON POST 调用 —— 可关闭出参日志
+     *
+     * @param url             完整请求地址（含 access_token query 参数）
+     * @param body            请求体对象，未赋值字段不会被序列化
+     * @param responseType    响应类型
+     * @param logBiz          日志业务标识（如 WeComMail）
+     * @param action          接口中文名称
+     * @param logResponseBody 是否打印出参报文，false 时不打印
+     * @param <T>             响应类型
+     * @return 已反序列化的响应体
+     */
+    protected <T> T postJson(String url, Object body, Class<T> responseType, String logBiz, String action,
+                             boolean logResponseBody) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.setAccept(Collections.singletonList(MediaType.APPLICATION_JSON));
-        return httpClient.doPostOrPut(HttpMethod.POST, url, body, headers, logBiz, action, responseType);
+        return httpClient.doPostOrPut(HttpMethod.POST, url, body, headers, logBiz, action, logResponseBody, responseType);
     }
 }

@@ -53,7 +53,8 @@ public class WeComSheetClient extends AbstractWeComClient {
      */
     public WeComSheetRangeDataResponse getSheetRangeData(String accessToken, WeComSheetRangeDataRequest request) {
         String url = String.format(WeComSheetPathConstants.SHEET_RANGE_DATA_URL, accessToken);
-        return post(url, request, WeComSheetRangeDataResponse.class, "查询区域数据");
+        // 区域数据响应体较大，打印出参会导致日志量过大，仅关闭该接口的出参日志
+        return post(url, request, WeComSheetRangeDataResponse.class, "查询区域数据", false);
     }
 
     /**
@@ -69,8 +70,12 @@ public class WeComSheetClient extends AbstractWeComClient {
     }
 
     private <T> T post(String url, Object request, Class<T> responseType, String action) {
+        return post(url, request, responseType, action, true);
+    }
+
+    private <T> T post(String url, Object request, Class<T> responseType, String action, boolean logResponseBody) {
         try {
-            return postJson(url, request, responseType, BIZ, action);
+            return postJson(url, request, responseType, BIZ, action, logResponseBody);
         } catch (RestClientException e) {
             log.error("【WeComSheet】{} HTTP 异常", action, e);
             throw new BizException(ResultCode.INTEGRATION_TIMEOUT, "企业微信在线表格" + action + "超时", e);

@@ -78,7 +78,7 @@ public class RestTemplateHttpClient {
      * @throws RestClientException URL 非法、HTTP 调用异常或响应体为空时抛出
      */
     public <T> T doGet(String fullUrl, HttpHeaders headers, String biz, String action, Class<T> responseType) {
-        return executeInternal(restTemplate, HttpMethod.GET, fullUrl, null, headers, biz, action, responseType);
+        return executeInternal(restTemplate, HttpMethod.GET, fullUrl, null, headers, biz, action, true, responseType);
     }
 
     /**
@@ -100,14 +100,38 @@ public class RestTemplateHttpClient {
      */
     public <T> T doPostOrPut(HttpMethod method, String fullUrl, Object requestBody,
                              HttpHeaders headers, String biz, String action, Class<T> responseType) {
-        return executeInternal(restTemplate, method, fullUrl, requestBody, headers, biz, action, responseType);
+        return doPostOrPut(method, fullUrl, requestBody, headers, biz, action, true, responseType);
+    }
+
+    /**
+     * 发送 HTTP POST / PUT / DELETE 请求 —— 可关闭出参日志
+     *
+     * <p>用于响应体很大、打印后日志量过大的接口；入参日志与异常日志不受影响。</p>
+     *
+     * @param method          HttpMethod.POST / HttpMethod.PUT / HttpMethod.DELETE
+     * @param fullUrl         完整 URL（调用方负责拼接 baseUrl + path + 路径占位符替换）
+     * @param requestBody     请求体对象（可为 null）
+     * @param headers         HTTP Headers（调用方负责构造鉴权头 + Content-Type）
+     * @param biz             业务标识
+     * @param action          操作标识
+     * @param logResponseBody 是否打印出参报文，false 时不打印
+     * @param responseType    响应体类型 Class
+     * @param <T>             响应体类型
+     * @return 解析后的响应体；不会返回 null
+     * @throws RestClientException 同上
+     */
+    public <T> T doPostOrPut(HttpMethod method, String fullUrl, Object requestBody,
+                             HttpHeaders headers, String biz, String action,
+                             boolean logResponseBody, Class<T> responseType) {
+        return executeInternal(restTemplate, method, fullUrl, requestBody, headers, biz, action, logResponseBody, responseType);
     }
 
     /**
      * 内部通用执行模板
      */
     private <T> T executeInternal(RestTemplate rt, HttpMethod method, String fullUrl,
-                                  Object requestBody, HttpHeaders headers, String biz, String action, Class<T> responseType) {
+                                  Object requestBody, HttpHeaders headers, String biz, String action,
+                                  boolean logResponseBody, Class<T> responseType) {
         URI uri = buildUri(fullUrl, biz, action);
 
         // 补全默认 Accept（若调用方未设置）
@@ -125,8 +149,10 @@ public class RestTemplateHttpClient {
             ResponseEntity<String> rawResponse = rt.exchange(uri, method, entity, String.class);
             String rawBody = rawResponse.getBody();
 
-            // 打印原始响应（脱敏由 ThirdPartyHttpLogSupport 处理）
-            ThirdPartyHttpLogSupport.logResponse(biz, action, rawBody);
+            // 打印原始响应（脱敏由 ThirdPartyHttpLogSupport 处理；响应体过大时可关闭）
+            if (logResponseBody) {
+                ThirdPartyHttpLogSupport.logResponse(biz, action, rawBody);
+            }
 
             // null body 检查（语义不变）
             if (rawBody == null) {
