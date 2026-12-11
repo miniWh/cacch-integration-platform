@@ -5,6 +5,7 @@ import com.cacch.integration.convert.wecom.SheetConverter;
 import com.cacch.integration.convert.wecom.WeComDocConverter;
 import com.cacch.integration.dto.wecom.request.CreateSheetDocRequest;
 import com.cacch.integration.dto.wecom.request.CreateSmartSheetDocRequest;
+import com.cacch.integration.dto.wecom.request.DeleteSheetRowsRequest;
 import com.cacch.integration.dto.wecom.vo.SheetGridDataVO;
 import com.cacch.integration.dto.wecom.vo.SheetInfoVO;
 import com.cacch.integration.dto.wecom.vo.WeComDocVO;
@@ -109,5 +110,22 @@ public class TestWeComController {
             @RequestParam @NotBlank String range) {
         log.info("收到查询在线表格区域数据测试请求, docId={}, sheetId={}, range={}", docId, sheetId, range);
         return Result.success(sheetConverter.toGridDataVO(weComSheetManager.getSheetRangeData(docId, sheetId, range)));
+    }
+
+    /**
+     * 删除在线表格行（物理删除，仅用于联调）
+     *
+     * @param request 文档 ID、子表 ID 与待删除行段（起始行 0 基 + 行数）
+     * @return 成功时无数据；失败由 GlobalExceptionHandler 返回企微原始 errcode/errmsg
+     */
+    @PostMapping("/sheets/rows/delete")
+    public Result<Void> deleteSheetRows(@Valid @RequestBody DeleteSheetRowsRequest request) {
+        log.info("收到删除在线表格行测试请求, docId={}, sheetId={}, 行段数={}",
+                request.getDocId(), request.getSheetId(), request.getRowRanges().size());
+        List<int[]> ranges = request.getRowRanges().stream()
+                .map(range -> new int[]{range.getStartRow(), range.getRowCount()})
+                .toList();
+        weComSheetManager.deleteRows(request.getDocId(), request.getSheetId(), ranges);
+        return Result.success();
     }
 }
