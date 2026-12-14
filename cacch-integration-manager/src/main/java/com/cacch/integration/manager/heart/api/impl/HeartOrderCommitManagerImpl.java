@@ -392,7 +392,7 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
                 }
                 try {
                     movePo(pendingSheet, createdSheet, nextRow, poRows, existingPoNos.contains(poNo),
-                            createdView.rows());
+                            createdView.rows(), pendingView.rows());
                 } finally {
                     heartOrderCommitService.releaseClaim(poId, claimToken);
                     createdClaims.remove(poNo);
@@ -416,7 +416,7 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
     }
 
     /**
-     * 搬移单个 PO：先按「已建订单」表头列名追加数据，再删除「待建订单」中对应的明细行
+     * 搬移单个 PO：先按「已建订单」表头列名追加数据，再删除「待建订单」中对应的明细行与汇总行
      *
      * @param pendingSheet         「待建订单」子表布局
      * @param createdSheet         「已建订单」子表布局
@@ -424,10 +424,11 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
      * @param poRows               同一 PO 的全部明细行
      * @param existsInCreatedSheet 「已建订单」是否已存在该 PO
      * @param createdRows          「已建订单」现有数据行，用于定位已存在 PO 的数据块末行与校验目标行占用
+     * @param pendingRows          「待建订单」现有数据行，用于定位该 PO 的汇总行
      */
     private void movePo(HeartSheetLayout pendingSheet, HeartSheetLayout createdSheet, int startRow,
                         List<HeartSheetOrderRow> poRows, boolean existsInCreatedSheet,
-                        List<HeartSheetOrderRow> createdRows) {
+                        List<HeartSheetOrderRow> createdRows, List<HeartSheetOrderRow> pendingRows) {
         String poNo = poRows.getFirst().cell(HeartOrderConstants.SHEET_COL_PO);
         if (existsInCreatedSheet) {
             // 往轮已写入「已建订单」但删除源行失败：避免重复写入数据行，仅补写缺失的汇总行后删除源行
@@ -446,12 +447,49 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
             writeRows(createdSheet, startRow + values.size(), 0, List.of(summaryRow), buildSummaryCellFormat());
         }
         // 连续行合并为一段删除，服务层按起始序号自底向上执行；rowIndex 为 0 基且含表头行，企微删除序号从 1 开始故加 1
-        List<int[]> ranges = new ArrayList<>();
-        for (List<HeartSheetOrderRow> run : splitContiguousRows(poRows)) {
-            ranges.add(new int[]{run.getFirst().rowIndex() + 1, run.size()});
+        List<List<HeartSheetOrderRow>> runs = splitContiguousRows(poRows);
+        List<int[]> ranges = new ArrayList<>(runs.size());
+        boolean summaryDeleted = false;
+        for (int i = 0; i < runs.size(); i++) {
+            List<HeartSheetOrderRow> run = runs.get(i);
+            int size = run.size();
+            // 明细段末行的下一行是该 PO 的汇总行时一并删除，避免待建订单残留孤立汇总行
+            if (i == runs.size() - 1 && isSummaryRow(pendingRows, run.getLast().rowIndex() + 1)) {
+                size++;
+                summaryDeleted = true;
+            }
+            ranges.add(new int[]{run.getFirst().rowIndex() + 1, size});
         }
         weComSheetManager.deleteRows(pendingSheet.docId(), pendingSheet.sheetId(), ranges, WeComSheetConstants.DIMENSION_ROWS);
-        log.info("【{}】PO 已搬移至已建订单, poNo={}, 搬移行数={}", LOG_BIZ, poNo, poRows.size());
+        log.info("【{}】PO 已搬移至已建订单, poNo={}, 搬移明细行数={}, 汇总行={}", LOG_BIZ, poNo, poRows.size(),
+                summaryDeleted ? "已删除" : "未找到");
+    }
+
+    /**
+     * 判断「待建订单」指定行号的下一行是否为该 PO 的汇总行
+     *
+     * @param pendingRows 「待建订单」现有数据行
+     * @param rowIndex    待判断行号（0 基，含表头行）
+     * @return 该行产品名称与订单状态均为空返回 {@code true}
+     */
+    private boolean isSummaryRow(List<HeartSheetOrderRow> pendingRows, int rowIndex) {
+        for (HeartSheetOrderRow row : pendingRows) {
+            if (row.rowIndex() == rowIndex) {
+                return isSummaryRow(row);
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 判断「待建订单」某行是否为汇总行：产品名称与订单状态均为空
+     *
+     * @param row 待判断行
+     * @return 是汇总行返回 {@code true}
+     */
+    private boolean isSummaryRow(HeartSheetOrderRow row) {
+        return !StringUtils.hasText(row.cell(HeartOrderConstants.SHEET_COL_PRODUCT_NAME))
+                && !StringUtils.hasText(row.cell(HeartOrderConstants.SHEET_COL_ORDER_STATUS));
     }
 
     /**
@@ -705,6 +743,11 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
             String poNo = row.cell(HeartOrderConstants.SHEET_COL_PO);
             if (!StringUtils.hasText(poNo)) {
                 log.info("【{}】订单表格行 PO 号为空, 跳过, 行号={}", LOG_BIZ, row.rowIndex());
+                continue;
+            }
+            // 汇总行只有 PO 列与汇总列有值，产品名称与订单状态均为空，不参与明细分组
+            if (isSummaryRow(row)) {
+                log.info("【{}】跳过待建订单汇总行, 行号={}, poNo={}", LOG_BIZ, row.rowIndex() + 1, poNo);
                 continue;
             }
             groups.computeIfAbsent(poNo, key -> new ArrayList<>()).add(row);

@@ -232,8 +232,17 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             List<PoWriteRecords> poGroups = buildWriteRecords(sheet, mail, poInfos, createdAt, usdExchangeRate);
             List<Map<String, String>> records = new ArrayList<>();
             for (PoWriteRecords group : poGroups) {
+                List<Map<String, String>> groupRecords = new ArrayList<>(group.records().size());
                 for (WriteRecord record : group.records()) {
+                    groupRecords.add(record.values());
                     records.add(record.values());
+                }
+                // 每个 PO 明细末尾追加汇总行，汇总取自本 PO 即将写入的明细值
+                if (!groupRecords.isEmpty()) {
+                    Map<String, String> summary = buildSummaryRecord(sheet, group.poNo(), groupRecords);
+                    records.add(summary);
+                    log.info("【{}】写入待建订单汇总行, poNo={}, 非空列数={}", HeartOrderLogConstants.LOG_BIZ,
+                            group.poNo(), summary.values().stream().filter(StringUtils::hasText).count());
                 }
             }
             if (records.isEmpty()) {
@@ -273,6 +282,60 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 HeartOrderLogConstants.LOG_BIZ, mails.size(), processedMails,
                 totalRecords, written, sheet.sheetId());
         return new RoundWriteStats(mails.size(), processedMails, written);
+    }
+
+    /**
+     * 构建单个 PO 的汇总行：PO 列填 PO 号，汇总列按明细值求和，其余列留空（不写 CAC PO、订单状态、产品名称）
+     *
+     * <p>汇总口径与「已建订单」一致：{@link HeartOrderConstants#SHEET_SUMMARY_COL_TITLES} 中的列求和，
+     * 其中 {@link HeartOrderConstants#SHEET_SUMMARY_INTEGER_COL_TITLES} 中的列四舍五入取整，其余列去掉末尾零。</p>
+     *
+     * @param sheet 待建订单子表布局
+     * @param poNo  PO 号
+     * @param rows  本 PO 即将写入的明细记录
+     * @return 汇总行（表头列名 → 文本值）
+     */
+    private Map<String, String> buildSummaryRecord(HeartSheetLayout sheet, String poNo, List<Map<String, String>> rows) {
+        Map<String, String> summary = new LinkedHashMap<>();
+        if (sheet.columnIndex(HeartOrderConstants.SHEET_COL_PO) >= 0) {
+            summary.put(HeartOrderConstants.SHEET_COL_PO, poNo);
+        }
+        for (String title : HeartOrderConstants.SHEET_SUMMARY_COL_TITLES) {
+            if (sheet.columnIndex(title) < 0) {
+                log.warn("【{}】待建订单表头缺少汇总列, 跳过该列求和, 列名={}", HeartOrderLogConstants.LOG_BIZ, title);
+                continue;
+            }
+            BigDecimal total = BigDecimal.ZERO;
+            for (Map<String, String> row : rows) {
+                total = total.add(parseSummaryAmount(poNo, title, row.get(title)));
+            }
+            summary.put(title, HeartOrderConstants.SHEET_SUMMARY_INTEGER_COL_TITLES.contains(title)
+                    ? total.setScale(0, RoundingMode.HALF_UP).toPlainString()
+                    : total.stripTrailingZeros().toPlainString());
+        }
+        return summary;
+    }
+
+    /**
+     * 解析汇总列的单行数值：去掉千分位后转数值，空值按 0 计，非法数值记 WARN 后按 0 计
+     *
+     * @param poNo  PO 号
+     * @param title 列名
+     * @param value 单元格文本
+     * @return 数值
+     */
+    private BigDecimal parseSummaryAmount(String poNo, String title, String value) {
+        if (!StringUtils.hasText(value)) {
+            return BigDecimal.ZERO;
+        }
+        String normalized = value.replace(",", "").trim();
+        try {
+            return new BigDecimal(normalized);
+        } catch (NumberFormatException e) {
+            log.warn("【{}】待建订单汇总列数值非法, 按 0 计, poNo={}, 列名={}, 原值={}",
+                    HeartOrderLogConstants.LOG_BIZ, poNo, title, value);
+            return BigDecimal.ZERO;
+        }
     }
 
     /**
