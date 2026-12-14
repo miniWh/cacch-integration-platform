@@ -907,11 +907,13 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     }
 
     /**
-     * 按升数占比计算「体积」：单品总升数 ÷ 页脚总升数 × 柜型系数（小柜 25、大柜 50），四舍五入取整
+     * 按升数占比计算「体积」：单品总升数 ÷ 页脚总升数 × 柜型系数（小柜 25、大柜 50），四舍五入保留 1 位小数
+     *
+     * <p>逐行独立取整，各行合计可能与柜型系数存在 0.1 级别偏差，不做行间配平。</p>
      *
      * @param po   PO 解析结果
      * @param item 明细行
-     * @return 取整后的体积；柜型未识别、升数缺失或总升数为 0 时返回 {@code null}
+     * @return 保留 1 位小数的体积；柜型未识别、升数缺失或总升数为 0 时返回 {@code null}
      */
     private String resolveVolume(HeartPoInfo po, HeartPoItemInfo item) {
         String containerLabel = resolveContainerLabel(po);
@@ -932,7 +934,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         }
         return quantity.divide(totalLiters, 10, RoundingMode.HALF_UP)
                 .multiply(coefficient)
-                .setScale(0, RoundingMode.HALF_UP)
+                .setScale(HeartOrderConstants.VOLUME_SCALE, RoundingMode.HALF_UP)
                 .toPlainString();
     }
 

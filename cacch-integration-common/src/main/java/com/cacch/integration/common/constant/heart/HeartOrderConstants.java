@@ -410,6 +410,11 @@ public final class HeartOrderConstants {
     public static final BigDecimal VOLUME_COEFFICIENT_LARGE = BigDecimal.valueOf(50);
 
     /**
+     * 体积计算结果保留的小数位数，四舍五入
+     */
+    public static final int VOLUME_SCALE = 1;
+
+    /**
      * 包干费港口关键字：上海（启运港文本忽略大小写包含任一关键字即命中）
      */
     public static final List<String> LUMP_SUM_PORT_SHANGHAI_KEYWORDS = List.of("上海", "SHANGHAI");
