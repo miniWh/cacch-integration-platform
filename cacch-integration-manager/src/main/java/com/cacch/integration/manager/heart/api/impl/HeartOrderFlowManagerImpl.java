@@ -811,8 +811,8 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * 包干费 = 当前行 L ÷ 同一 PO 全部明细 L 合计 × 费用金额，保留两位小数，各行合计约等于费用金额，
      * 费用金额按启运港、大小柜与 PO 明细行数确定，港口或柜型未识别时留空；
      * 中信保 =（总价 − 不打托单价 × L × 扣减系数）× 费率 × 比例系数，保留两位小数，任一入参为空时留空，结果为负时按公式原样写入；
-     * 其它杂费 = 中信保 ÷ 除数，保留两位小数，中信保为空时留空，结果为负时按公式原样写入；
-     * 费用总计 = 包干费 + 中信保 + 其它杂费，保留两位小数，任一入参为空时留空，结果可为负；
+     * USD中信保 = 中信保 ÷ 除数，保留两位小数，中信保为空时留空，结果为负时按公式原样写入；
+     * 费用总计 = 包干费 + 中信保 + USD中信保，保留两位小数，任一入参为空时留空，结果可为负；
      * 成本计算 =（总价 − 费用总计 − 总价 × 扣减比例）÷ L，保留两位小数，任一入参为空或 L 为 0 时留空，结果可为负；
      * 成本价 = 成本计算保留两位小数，成本计算为空时留空；
      * 毛利 = 总价 − L × 成本价 − 费用总计，保留两位小数，任一入参为空时留空，结果可为负；
@@ -1400,14 +1400,14 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     }
 
     /**
-     * 计算其它杂费：中信保 ÷ 除数，保留两位小数
+     * 计算 USD中信保：中信保 ÷ 除数，保留两位小数
      *
      * @param sinosure 本次写入「中信保」列的值
-     * @return 其它杂费文本，中信保为负时结果同样为负；中信保为空时记 INFO 日志并返回 {@code null}，该行留空
+     * @return USD中信保文本，中信保为负时结果同样为负；中信保为空时记 INFO 日志并返回 {@code null}，该行留空
      */
     private String resolveOtherFee(String sinosure) {
         if (!StringUtils.hasText(sinosure)) {
-            log.info("【{}】其它杂费计算跳过, 中信保为空, sinosure={}", HeartOrderLogConstants.LOG_BIZ, sinosure);
+            log.info("【{}】USD中信保计算跳过, 中信保为空, sinosure={}", HeartOrderLogConstants.LOG_BIZ, sinosure);
             return null;
         }
         return new BigDecimal(sinosure.trim())
@@ -1416,16 +1416,16 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     }
 
     /**
-     * 计算费用总计：包干费 + 中信保 + 其它杂费，保留两位小数
+     * 计算费用总计：包干费 + 中信保 + USD中信保，保留两位小数
      *
      * @param lumpSumFee 本次写入「包干费」列的值
      * @param sinosure   本次写入「中信保」列的值
-     * @param otherFee   本次写入「其它杂费」列的值
+     * @param otherFee   本次写入「USD中信保」列的值
      * @return 费用总计文本，按公式计算可为负数；任一入参为空时记 INFO 日志并返回 {@code null}，该行留空
      */
     private String resolveTotalFee(String lumpSumFee, String sinosure, String otherFee) {
         if (!StringUtils.hasText(lumpSumFee) || !StringUtils.hasText(sinosure) || !StringUtils.hasText(otherFee)) {
-            log.info("【{}】费用总计计算跳过, 包干费、中信保或其它杂费为空, lumpSumFee={}, sinosure={}, otherFee={}",
+            log.info("【{}】费用总计计算跳过, 包干费、中信保或USD中信保为空, lumpSumFee={}, sinosure={}, otherFee={}",
                     HeartOrderLogConstants.LOG_BIZ, lumpSumFee, sinosure, otherFee);
             return null;
         }

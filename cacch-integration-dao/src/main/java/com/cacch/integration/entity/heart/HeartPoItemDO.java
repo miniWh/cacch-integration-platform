@@ -116,7 +116,7 @@ public class HeartPoItemDO {
     private BigDecimal creditInsuranceFee;
 
     /**
-     * 其它杂费（元）
+     * USD中信保（元，已按中信保 ÷ 6.7 计算，提交 CRM 时作为信保费）
      */
     private BigDecimal otherFee;
 

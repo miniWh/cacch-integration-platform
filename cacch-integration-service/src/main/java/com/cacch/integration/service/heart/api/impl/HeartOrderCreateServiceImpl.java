@@ -559,16 +559,16 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
     private Map<String, Object> buildExtSlaveList(HeartPoDO po, List<HeartPoItemDO> items, FeeSplit feeSplit) {
         List<Map<String, Object>> shipmentRows = new ArrayList<>(items.size());
         List<Map<String, Object>> customsRows = new ArrayList<>(items.size());
-        BigDecimal insuranceTotal = BigDecimal.ZERO;
+        BigDecimal usdSinosureTotal = BigDecimal.ZERO;
         for (HeartPoItemDO item : items) {
             LineMetrics metrics = calculateLine(item);
             shipmentRows.add(buildShipmentRow(po, item, metrics));
             customsRows.add(buildCustomsRow(item, metrics));
-            insuranceTotal = insuranceTotal.add(zeroIfNull(item.getCreditInsuranceFee()));
+            usdSinosureTotal = usdSinosureTotal.add(zeroIfNull(item.getOtherFee()));
         }
         Map<String, Object> extSlaveList = new LinkedHashMap<>();
         extSlaveList.put(HeartContractConstants.OBJECT_SHIPMENT_PLAN, shipmentRows);
-        extSlaveList.put(HeartContractConstants.OBJECT_FEE, buildFeeRows(feeSplit, insuranceTotal));
+        extSlaveList.put(HeartContractConstants.OBJECT_FEE, buildFeeRows(feeSplit, usdSinosureTotal));
         extSlaveList.put(HeartContractConstants.OBJECT_CUSTOMS, customsRows);
         return extSlaveList;
     }
@@ -618,17 +618,18 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
      *
      * <p>包干费全额在提交 CRM 时拆分为 AIT 与 JYX 两笔：包干费行取 AIT 金额，
      * 订舱费行取 JYX 金额，二者之和等于表格口径的包干费总额。</p>
+     * <p>信保费取在线表格「USD中信保」列（已按中信保 ÷ 6.7 计算）的合计，不再使用「中信保」列。</p>
      *
-     * @param feeSplit       包干费拆分结果
-     * @param insuranceTotal 信保费合计
+     * @param feeSplit         包干费拆分结果
+     * @param usdSinosureTotal USD中信保合计
      * @return 费用行
      */
-    private List<Map<String, Object>> buildFeeRows(FeeSplit feeSplit, BigDecimal insuranceTotal) {
+    private List<Map<String, Object>> buildFeeRows(FeeSplit feeSplit, BigDecimal usdSinosureTotal) {
         List<Map<String, Object>> rows = new ArrayList<>(3);
         rows.add(buildFeeRow(HeartContractConstants.FEE_TYPE_PACKAGE,
                 feeSplit.ait().setScale(4, RoundingMode.HALF_UP), HeartContractConstants.SUPPLIER_PACKAGE));
         rows.add(buildFeeRow(HeartContractConstants.FEE_TYPE_INSURANCE,
-                insuranceTotal.setScale(4, RoundingMode.HALF_UP), null));
+                usdSinosureTotal.setScale(4, RoundingMode.HALF_UP), null));
         rows.add(buildFeeRow(HeartContractConstants.FEE_TYPE_BOOKING,
                 feeSplit.jyx().setScale(4, RoundingMode.HALF_UP), HeartContractConstants.SUPPLIER_BOOKING));
         return rows;

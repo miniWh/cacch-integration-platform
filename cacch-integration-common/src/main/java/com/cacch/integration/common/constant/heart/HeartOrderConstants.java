@@ -266,9 +266,9 @@ public final class HeartOrderConstants {
     public static final String SHEET_COL_SINOSURE = "中信保";
 
     /**
-     * 待建订单表格列名：其它杂费
+     * 待建订单表格列名：USD中信保（中信保 ÷ 除数的美元口径金额，提交 CRM 时作为信保费）
      */
-    public static final String SHEET_COL_OTHER_FEE = "其它杂费";
+    public static final String SHEET_COL_OTHER_FEE = "USD中信保";
 
     /**
      * 待建订单表格列名：费用总计
@@ -475,7 +475,7 @@ public final class HeartOrderConstants {
     public static final BigDecimal SINOSURE_RATIO = new BigDecimal("0.65");
 
     /**
-     * 其它杂费除数：中信保 ÷ 该值
+     * USD中信保除数：中信保 ÷ 该值
      */
     public static final BigDecimal OTHER_FEE_DIVISOR = new BigDecimal("6.7");
 
