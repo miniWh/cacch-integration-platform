@@ -1300,7 +1300,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     /**
      * 计算包干费：当前行 L ÷ 同一 PO 全部明细 L 合计 × 费用金额，保留两位小数
      *
-     * <p>费用金额按启运港、大小柜与 PO 明细行数确定，明细多于 1 行按 2 票报关取值；
+     * <p>费用金额按启运港、大小柜与报关票数确定，PO 内不同产品名称数量 >= 2 按 2 票报关取值；
      * 按 L 占比全额分摊，各行合计约等于费用金额，逐行四舍五入存在 0.01 级偏差。</p>
      *
      * @param po        PO 解析结果
@@ -1313,7 +1313,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             log.info("【{}】包干费计算跳过, 当前行 L 为空, poNo={}", HeartOrderLogConstants.LOG_BIZ, po.getPoNo());
             return null;
         }
-        BigDecimal fee = resolveLumpSumFeeAmount(po.getPortOfLoading(), container, po.getItems() != null && po.getItems().size() > 1);
+        BigDecimal fee = resolveLumpSumFeeAmount(po.getPortOfLoading(), container, countProductKinds(po.getItems()) >= 2);
         if (fee == null) {
             log.info("【{}】包干费计算跳过, 启运港或大小柜未识别, poNo={}, portOfLoading={}, container={}",
                     HeartOrderLogConstants.LOG_BIZ, po.getPoNo(), po.getPortOfLoading(), container);
@@ -1337,12 +1337,15 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * @return 包干费金额；启运港或大小柜未识别时返回 {@code null}
      */
     private BigDecimal resolveLumpSumFeeAmount(String portOfLoading, String container, boolean twoDeclarations) {
-        if (!StringUtils.hasText(portOfLoading) || !StringUtils.hasText(container)) {
+        if (!StringUtils.hasText(container)) {
             return null;
         }
-        String port = portOfLoading.trim().toUpperCase(Locale.ROOT);
+        String port = HeartOrderConstants.normalizePortOfLoading(portOfLoading);
+        if (port == null) {
+            return null;
+        }
         boolean small = HeartPoRuleConstants.CONTAINER_SMALL.equals(container);
-        if (HeartOrderConstants.LUMP_SUM_PORT_SHANGHAI_KEYWORDS.stream().anyMatch(port::contains)) {
+        if (HeartOrderConstants.PORT_SHANGHAI.equals(port)) {
             if (small) {
                 return twoDeclarations ? HeartOrderConstants.LUMP_SUM_FEE_SHANGHAI_SMALL_TWO_DECLARATIONS
                         : HeartOrderConstants.LUMP_SUM_FEE_SHANGHAI_SMALL;
@@ -1350,10 +1353,28 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             return twoDeclarations ? HeartOrderConstants.LUMP_SUM_FEE_SHANGHAI_LARGE_TWO_DECLARATIONS
                     : HeartOrderConstants.LUMP_SUM_FEE_SHANGHAI_LARGE;
         }
-        if (HeartOrderConstants.LUMP_SUM_PORT_TAICANG_KEYWORDS.stream().anyMatch(port::contains)) {
+        if (HeartOrderConstants.PORT_TAICANG.equals(port)) {
             return small ? HeartOrderConstants.LUMP_SUM_FEE_TAICANG_SMALL : HeartOrderConstants.LUMP_SUM_FEE_TAICANG_LARGE;
         }
         return null;
+    }
+
+    /**
+     * 统计 PO 内不同产品名称数量（空白名称忽略），作为报关票数判定依据
+     *
+     * @param items PO 明细
+     * @return 不同产品名称种类数，无明细时为 0
+     */
+    private int countProductKinds(List<HeartPoItemInfo> items) {
+        if (items == null || items.isEmpty()) {
+            return 0;
+        }
+        return (int) items.stream()
+                .map(HeartPoItemInfo::getProductName)
+                .filter(StringUtils::hasText)
+                .map(String::trim)
+                .distinct()
+                .count();
     }
 
     /**

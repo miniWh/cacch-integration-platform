@@ -2,6 +2,7 @@ package com.cacch.integration.common.constant.heart;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Heart 订单提交业务常量
@@ -428,6 +429,58 @@ public final class HeartOrderConstants {
      * 包干费港口关键字：太仓（启运港文本忽略大小写包含任一关键字即命中）
      */
     public static final List<String> LUMP_SUM_PORT_TAICANG_KEYWORDS = List.of("太仓", "TAICANG");
+
+    /**
+     * 启运港标准名：上海
+     */
+    public static final String PORT_SHANGHAI = "上海";
+
+    /**
+     * 启运港标准名：太仓
+     */
+    public static final String PORT_TAICANG = "太仓";
+
+    /**
+     * 启运港归一化：按关键字包含匹配，统一中英文写法（表格写入、包干费校验、CRM 拆分共用）
+     *
+     * @param portOfLoading 启运港原文，如 Shanghai、SHANGHAI PORT、上海
+     * @return 标准名「上海」或「太仓」；为空或无法识别时返回 {@code null}
+     */
+    public static String normalizePortOfLoading(String portOfLoading) {
+        if (portOfLoading == null) {
+            return null;
+        }
+        String upper = portOfLoading.trim().toUpperCase(Locale.ROOT);
+        if (upper.isEmpty()) {
+            return null;
+        }
+        if (LUMP_SUM_PORT_SHANGHAI_KEYWORDS.stream().anyMatch(upper::contains)) {
+            return PORT_SHANGHAI;
+        }
+        if (LUMP_SUM_PORT_TAICANG_KEYWORDS.stream().anyMatch(upper::contains)) {
+            return PORT_TAICANG;
+        }
+        return null;
+    }
+
+    /**
+     * 判断两个启运港文本是否指向同一港口
+     *
+     * <p>双方均可归一化时按标准名比较（上海 / Shanghai 视为同一港口），
+     * 任一方无法识别时退回忽略大小写的精确比较，保留 yml 扩展其他港口的能力。</p>
+     *
+     * @param left  启运港文本
+     * @param right 启运港文本
+     * @return true 表示同一港口
+     */
+    public static boolean isSamePort(String left, String right) {
+        String leftPort = normalizePortOfLoading(left);
+        String rightPort = normalizePortOfLoading(right);
+        if (leftPort != null && rightPort != null) {
+            return leftPort.equals(rightPort);
+        }
+        return left != null && right != null && left.trim().equalsIgnoreCase(right.trim());
+    }
 
     /**
      * 包干费金额（汇总）：上海小柜，单票报关

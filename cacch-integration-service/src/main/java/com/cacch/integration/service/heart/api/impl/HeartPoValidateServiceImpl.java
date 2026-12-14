@@ -3,6 +3,7 @@ package com.cacch.integration.service.heart.api.impl;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.cacch.integration.common.config.heart.HeartProperties;
+import com.cacch.integration.common.constant.heart.HeartOrderConstants;
 import com.cacch.integration.common.constant.heart.HeartPoParseConstants;
 import com.cacch.integration.common.constant.heart.HeartPoProcessStatusConstants;
 import com.cacch.integration.common.constant.heart.HeartPoRuleConstants;
@@ -118,7 +119,7 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
             reasons.add("目的地为空, 无法解析目的港与目的地对象, 请人工补录后重新执行");
         }
         boolean destinationCountryMissing = !StringUtils.hasText(po.getDestinationCountry());
-        BigDecimal packageFee = resolvePackageFee(portOfLoading, po.getContainerType());
+        BigDecimal packageFee = resolvePackageFee(portOfLoading, po.getContainerType(), countProductKinds(items));
 
         BigDecimal tolerance = amountTolerance();
         BigDecimal totalCartons = BigDecimal.ZERO;
@@ -339,16 +340,19 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
     }
 
     /**
-     * 按启运港 + 柜型取包干费
+     * 按启运港 + 柜型 + 报关票数取包干费
      *
      * <p>报价数据全部来自 {@code heart.rule.package-fee-quotes}，代码不限定港口；
+     * 启运港按标准名归一化后比较（上海 / Shanghai 视为同一港口）；
+     * {@code declarations} 为空的报价视为通配，匹配任意票数；
      * 未命中时返回 null，由调用方将包干费留空并记录备注，不阻断流程。</p>
      *
      * @param portOfLoading 启运港原文
      * @param containerType PO 柜型原文
+     * @param productKinds  PO 内不同产品名称数量，>= 2 按 2 票报关
      * @return 单柜包干费；无法匹配时返回 null
      */
-    private BigDecimal resolvePackageFee(String portOfLoading, String containerType) {
+    private BigDecimal resolvePackageFee(String portOfLoading, String containerType, int productKinds) {
         if (!StringUtils.hasText(portOfLoading) || !StringUtils.hasText(containerType)) {
             return null;
         }
@@ -360,18 +364,41 @@ public class HeartPoValidateServiceImpl implements IHeartPoValidateService {
         if (quotes == null || quotes.isEmpty()) {
             return null;
         }
+        int declarations = productKinds >= 2 ? 2 : 1;
         String port = portOfLoading.trim();
         for (HeartProperties.PackageFeeQuote quote : quotes) {
             if (quote == null || !StringUtils.hasText(quote.getPort()) || quote.getFee() == null) {
                 continue;
             }
-            if (quote.getPort().trim().equalsIgnoreCase(port)
-                    && StringUtils.hasText(quote.getContainer())
-                    && quote.getContainer().trim().equalsIgnoreCase(container)) {
-                return quote.getFee();
+            if (!HeartOrderConstants.isSamePort(port, quote.getPort())
+                    || !StringUtils.hasText(quote.getContainer())
+                    || !quote.getContainer().trim().equalsIgnoreCase(container)) {
+                continue;
             }
+            if (quote.getDeclarations() != null && quote.getDeclarations() != declarations) {
+                continue;
+            }
+            return quote.getFee();
         }
         return null;
+    }
+
+    /**
+     * 统计 PO 内不同产品名称数量（空白名称忽略），作为报关票数判定依据
+     *
+     * @param items PO 明细
+     * @return 不同产品名称种类数，无明细时为 0
+     */
+    private int countProductKinds(List<HeartPoItemDO> items) {
+        if (items == null || items.isEmpty()) {
+            return 0;
+        }
+        return (int) items.stream()
+                .map(HeartPoItemDO::getProductName)
+                .filter(StringUtils::hasText)
+                .map(String::trim)
+                .distinct()
+                .count();
     }
 
     /**

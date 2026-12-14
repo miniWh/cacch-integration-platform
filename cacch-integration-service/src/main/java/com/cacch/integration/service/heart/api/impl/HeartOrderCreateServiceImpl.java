@@ -395,7 +395,7 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
         String container = trimToEmpty(po.getContainerType());
         FeeSplitQuote quote = heartProperties.getRule().getFeeSplitQuotes().stream()
                 .filter(item -> item.getDeclarations() != null && item.getDeclarations() == declarations)
-                .filter(item -> port.equalsIgnoreCase(trimToEmpty(item.getPort())))
+                .filter(item -> HeartOrderConstants.isSamePort(port, item.getPort()))
                 .filter(item -> container.equalsIgnoreCase(trimToEmpty(item.getContainer())))
                 .findFirst()
                 .orElseThrow(() -> new BizException(ResultCode.PARAM_MISSING,

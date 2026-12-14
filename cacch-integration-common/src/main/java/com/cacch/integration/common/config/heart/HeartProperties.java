@@ -304,6 +304,11 @@ public class HeartProperties {
         private String container;
 
         /**
+         * 报关票数（1 或 2），为空视为通配，匹配任意票数
+         */
+        private Integer declarations;
+
+        /**
          * 单柜包干费（元）
          */
         private BigDecimal fee;
