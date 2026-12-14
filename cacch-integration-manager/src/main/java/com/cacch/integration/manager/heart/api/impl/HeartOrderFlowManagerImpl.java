@@ -745,7 +745,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * 毛重+额外纸箱 = 毛重 + 单套空箱重量 × 空箱套数，四舍五入取整，任一入参为空时留空；
      * 打托方式按本轮写入备注的值判断（不读取在线表格备注列）；
      * 不打托单价 = 打托方式为「打托」时单价扣减打托价差，否则取单价原值，单价为空时留空；
-     * 包干费 = 当前行 L × 费用金额 ÷（同一 PO 全部明细 L 合计 + 当前行 L），保留两位小数，
+     * 包干费 = 当前行 L ÷ 同一 PO 全部明细 L 合计 × 费用金额，保留两位小数，各行合计约等于费用金额，
      * 费用金额按启运港、大小柜与 PO 明细行数确定，港口或柜型未识别时留空；
      * 中信保 =（总价 − 不打托单价 × L × 扣减系数）× 费率 × 比例系数，保留两位小数，任一入参为空时留空，结果为负时按公式原样写入；
      * 其它杂费 = 中信保 ÷ 除数，保留两位小数，中信保为空时留空，结果为负时按公式原样写入；
@@ -1235,10 +1235,10 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     }
 
     /**
-     * 计算包干费：当前行 L × 费用金额 ÷（同一 PO 全部明细 L 合计 + 当前行 L），保留两位小数
+     * 计算包干费：当前行 L ÷ 同一 PO 全部明细 L 合计 × 费用金额，保留两位小数
      *
      * <p>费用金额按启运港、大小柜与 PO 明细行数确定，明细多于 1 行按 2 票报关取值；
-     * 分母沿用表格公式口径，在全部明细 L 合计基础上再加当前行 L。</p>
+     * 按 L 占比全额分摊，各行合计约等于费用金额，逐行四舍五入存在 0.01 级偏差。</p>
      *
      * @param po        PO 解析结果
      * @param liters    本次写入「L」列的值
@@ -1257,7 +1257,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
             return null;
         }
         BigDecimal lineLiters = new BigDecimal(liters);
-        BigDecimal denominator = resolvePoTotalLiters(po).add(lineLiters);
+        BigDecimal denominator = resolvePoTotalLiters(po);
         if (denominator.compareTo(BigDecimal.ZERO) == 0) {
             log.info("【{}】包干费计算跳过, 分母为 0, poNo={}, liters={}", HeartOrderLogConstants.LOG_BIZ, po.getPoNo(), liters);
             return null;

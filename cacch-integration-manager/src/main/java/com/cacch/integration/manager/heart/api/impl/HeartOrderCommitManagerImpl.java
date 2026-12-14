@@ -26,6 +26,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -568,7 +569,12 @@ public class HeartOrderCommitManagerImpl implements IHeartOrderCommitManager {
             for (List<String> line : values) {
                 total = total.add(parseSummaryAmount(poNo, title, line.get(columnIndex)));
             }
-            summary.set(columnIndex, total.stripTrailingZeros().toPlainString());
+            // 包干费逐行分摊后合计存在 0.01 级偏差，汇总行按整数四舍五入展示
+            if (HeartOrderConstants.SHEET_SUMMARY_INTEGER_COL_TITLES.contains(title)) {
+                summary.set(columnIndex, total.setScale(0, RoundingMode.HALF_UP).toPlainString());
+            } else {
+                summary.set(columnIndex, total.stripTrailingZeros().toPlainString());
+            }
         }
         return summary;
     }

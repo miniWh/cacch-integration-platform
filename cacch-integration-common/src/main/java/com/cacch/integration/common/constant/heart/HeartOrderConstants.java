@@ -300,6 +300,11 @@ public final class HeartOrderConstants {
             SHEET_COL_OTHER_FEE, SHEET_COL_TOTAL_FEE, SHEET_COL_GROSS_PROFIT);
 
     /**
+     * 汇总行按整数展示（四舍五入取整）的汇总列
+     */
+    public static final List<String> SHEET_SUMMARY_INTEGER_COL_TITLES = List.of(SHEET_COL_LUMP_SUM_FEE);
+
+    /**
      * 待建订单表格列名：毛利率
      */
     public static final String SHEET_COL_GROSS_MARGIN_RATE = "毛利率";
