@@ -248,6 +248,43 @@ public class HeartProperties {
          * 包干费报价表：按启运港名称 + 柜型配置，任意港口均可扩展
          */
         private List<PackageFeeQuote> packageFeeQuotes = new ArrayList<>();
+
+        /**
+         * 包干费拆分报价表：提交 CRM 新增合同时按启运港 + 柜型 + 报关票数拆分为 AIT / JYX
+         */
+        private List<FeeSplitQuote> feeSplitQuotes = new ArrayList<>();
+    }
+
+    /**
+     * 包干费拆分报价条目
+     */
+    @Data
+    public static class FeeSplitQuote {
+
+        /**
+         * 启运港名称（与 PO 解析值精确匹配，忽略大小写）
+         */
+        private String port;
+
+        /**
+         * 柜型（小柜 / 大柜）
+         */
+        private String container;
+
+        /**
+         * 报关票数：PO 内不同产品名称数量为 1 时取 1，大于等于 2 时取 2
+         */
+        private Integer declarations;
+
+        /**
+         * 包干费中 AIT 承担金额（元）
+         */
+        private BigDecimal ait;
+
+        /**
+         * 订舱费中 JYX 承担金额（元）
+         */
+        private BigDecimal jyx;
     }
 
     /**

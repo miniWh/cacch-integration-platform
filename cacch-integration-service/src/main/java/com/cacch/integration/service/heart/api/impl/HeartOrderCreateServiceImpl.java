@@ -3,6 +3,7 @@ package com.cacch.integration.service.heart.api.impl;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.cacch.integration.common.config.heart.HeartProperties;
+import com.cacch.integration.common.config.heart.HeartProperties.FeeSplitQuote;
 import com.cacch.integration.common.constant.crm.CrmProductConstants;
 import com.cacch.integration.common.constant.heart.HeartBomConstants;
 import com.cacch.integration.common.constant.heart.HeartContractConstants;
@@ -143,8 +144,10 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
                 throw new BizException(ResultCode.PARAM_MISSING, "PO 明细为空, poNo=" + po.getPoNo());
             }
             fillProductIds(po, items);
-            request = buildRequest(po, items);
+            FeeSplit feeSplit = resolveFeeSplit(po, items);
+            request = buildRequest(po, items, feeSplit);
             savePayloadSnapshot(poId, request);
+            saveFeeSplit(poId, feeSplit);
         } catch (BizException e) {
             log.error("【{}】建单前置校验失败, poId={}, poNo={}, error={}", LOG_BIZ, poId, po.getPoNo(), e.getMessage());
             return fail(po, request, null, e.getMessage(), System.currentTimeMillis() - start, traceId);
@@ -370,13 +373,54 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
     }
 
     /**
-     * 组装 contractAdd 请求
+     * 解析包干费拆分金额
+     *
+     * <p>报关票数按 PO 内不同产品名称数量判定：1 种产品取 1 票，大于等于 2 种取 2 票。
+     * 未命中拆分报价表时阻断建单转人工，避免向 CRM 提交错误费用。</p>
      *
      * @param po    PO 主表
      * @param items 明细行
+     * @return 包干费拆分结果，AIT 与 JYX 金额之和等于包干费总额
+     * @throws BizException 拆分规则未命中时抛出
+     */
+    private FeeSplit resolveFeeSplit(HeartPoDO po, List<HeartPoItemDO> items) {
+        long productKinds = items.stream()
+                .map(HeartPoItemDO::getProductName)
+                .filter(StringUtils::hasText)
+                .map(String::trim)
+                .distinct()
+                .count();
+        int declarations = productKinds >= 2 ? 2 : 1;
+        String port = trimToEmpty(po.getPortOfLoading());
+        String container = trimToEmpty(po.getContainerType());
+        FeeSplitQuote quote = heartProperties.getRule().getFeeSplitQuotes().stream()
+                .filter(item -> item.getDeclarations() != null && item.getDeclarations() == declarations)
+                .filter(item -> port.equalsIgnoreCase(trimToEmpty(item.getPort())))
+                .filter(item -> container.equalsIgnoreCase(trimToEmpty(item.getContainer())))
+                .findFirst()
+                .orElseThrow(() -> new BizException(ResultCode.PARAM_MISSING,
+                        "包干费拆分规则未命中，需人工处理, port=" + port + ", container=" + container
+                                + ", 产品种类=" + productKinds + ", 报关票数=" + declarations));
+        BigDecimal packageTotal = items.stream()
+                .map(item -> zeroIfNull(item.getPackageFee()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal splitTotal = zeroIfNull(quote.getAit()).add(zeroIfNull(quote.getJyx()));
+        if (packageTotal.compareTo(splitTotal) != 0) {
+            log.warn("【{}】包干费拆分金额与表格包干费不一致, poNo={}, packageFee={}, ait={}, jyx={}, splitTotal={}",
+                    LOG_BIZ, po.getPoNo(), packageTotal, quote.getAit(), quote.getJyx(), splitTotal);
+        }
+        return new FeeSplit(zeroIfNull(quote.getAit()), zeroIfNull(quote.getJyx()));
+    }
+
+    /**
+     * 组装 contractAdd 请求
+     *
+     * @param po       PO 主表
+     * @param items    明细行
+     * @param feeSplit 包干费拆分结果
      * @return 建单请求
      */
-    private CrmContractAddRequest buildRequest(HeartPoDO po, List<HeartPoItemDO> items) {
+    private CrmContractAddRequest buildRequest(HeartPoDO po, List<HeartPoItemDO> items, FeeSplit feeSplit) {
         if (!StringUtils.hasText(po.getCrmPoNo())) {
             throw new BizException(ResultCode.PARAM_MISSING, "CRM PO 号为空, poNo=" + po.getPoNo());
         }
@@ -419,7 +463,7 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
         request.setExchangeRate(HeartContractConstants.EXCHANGE_RATE_ONE);
         request.setExtFields(buildExtFields(po));
         request.setDetailList(items.stream().map(this::buildDetail).toList());
-        request.setExtSlaveList(buildExtSlaveList(po, items));
+        request.setExtSlaveList(buildExtSlaveList(po, items, feeSplit));
         return request;
     }
 
@@ -507,25 +551,24 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
     /**
      * 组装从对象数据（出运计划、费用、报关明细）
      *
-     * @param po    PO 主表
-     * @param items 明细行
+     * @param po       PO 主表
+     * @param items    明细行
+     * @param feeSplit 包干费拆分结果
      * @return 从对象数据
      */
-    private Map<String, Object> buildExtSlaveList(HeartPoDO po, List<HeartPoItemDO> items) {
+    private Map<String, Object> buildExtSlaveList(HeartPoDO po, List<HeartPoItemDO> items, FeeSplit feeSplit) {
         List<Map<String, Object>> shipmentRows = new ArrayList<>(items.size());
         List<Map<String, Object>> customsRows = new ArrayList<>(items.size());
-        BigDecimal packageTotal = BigDecimal.ZERO;
         BigDecimal insuranceTotal = BigDecimal.ZERO;
         for (HeartPoItemDO item : items) {
             LineMetrics metrics = calculateLine(item);
             shipmentRows.add(buildShipmentRow(po, item, metrics));
             customsRows.add(buildCustomsRow(item, metrics));
-            packageTotal = packageTotal.add(zeroIfNull(item.getPackageFee()));
             insuranceTotal = insuranceTotal.add(zeroIfNull(item.getCreditInsuranceFee()));
         }
         Map<String, Object> extSlaveList = new LinkedHashMap<>();
         extSlaveList.put(HeartContractConstants.OBJECT_SHIPMENT_PLAN, shipmentRows);
-        extSlaveList.put(HeartContractConstants.OBJECT_FEE, buildFeeRows(packageTotal, insuranceTotal));
+        extSlaveList.put(HeartContractConstants.OBJECT_FEE, buildFeeRows(feeSplit, insuranceTotal));
         extSlaveList.put(HeartContractConstants.OBJECT_CUSTOMS, customsRows);
         return extSlaveList;
     }
@@ -573,18 +616,21 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
     /**
      * 组装费用行（包干费、信保费、订舱费）
      *
-     * @param packageTotal   包干费合计
+     * <p>包干费全额在提交 CRM 时拆分为 AIT 与 JYX 两笔：包干费行取 AIT 金额，
+     * 订舱费行取 JYX 金额，二者之和等于表格口径的包干费总额。</p>
+     *
+     * @param feeSplit       包干费拆分结果
      * @param insuranceTotal 信保费合计
      * @return 费用行
      */
-    private List<Map<String, Object>> buildFeeRows(BigDecimal packageTotal, BigDecimal insuranceTotal) {
+    private List<Map<String, Object>> buildFeeRows(FeeSplit feeSplit, BigDecimal insuranceTotal) {
         List<Map<String, Object>> rows = new ArrayList<>(3);
         rows.add(buildFeeRow(HeartContractConstants.FEE_TYPE_PACKAGE,
-                packageTotal.setScale(4, RoundingMode.HALF_UP), HeartContractConstants.SUPPLIER_PACKAGE));
+                feeSplit.ait().setScale(4, RoundingMode.HALF_UP), HeartContractConstants.SUPPLIER_PACKAGE));
         rows.add(buildFeeRow(HeartContractConstants.FEE_TYPE_INSURANCE,
                 insuranceTotal.setScale(4, RoundingMode.HALF_UP), null));
-        rows.add(buildFeeRow(HeartContractConstants.FEE_TYPE_BOOKING, BigDecimal.ZERO,
-                HeartContractConstants.SUPPLIER_BOOKING));
+        rows.add(buildFeeRow(HeartContractConstants.FEE_TYPE_BOOKING,
+                feeSplit.jyx().setScale(4, RoundingMode.HALF_UP), HeartContractConstants.SUPPLIER_BOOKING));
         return rows;
     }
 
@@ -656,6 +702,16 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
     }
 
     /**
+     * 空值转空串并去除首尾空白
+     *
+     * @param value 原值
+     * @return 处理后的字符串
+     */
+    private String trimToEmpty(String value) {
+        return value == null ? "" : value.trim();
+    }
+
+    /**
      * 保存建单请求快照
      *
      * @param poId    PO 主键
@@ -666,6 +722,19 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
         update.setId(poId);
         update.setCrmPayload(request);
         heartPoMapper.updateById(update);
+    }
+
+    /**
+     * 保存包干费拆分金额（仅更新拆分两列，避免覆盖主表其他字段）
+     *
+     * @param poId  PO 主键
+     * @param split 包干费拆分结果
+     */
+    private void saveFeeSplit(Long poId, FeeSplit split) {
+        heartPoMapper.update(null, Wrappers.<HeartPoDO>lambdaUpdate()
+                .eq(HeartPoDO::getId, poId)
+                .set(HeartPoDO::getAitPackageFee, split.ait())
+                .set(HeartPoDO::getJyxBookingFee, split.jyx()));
     }
 
     /**
@@ -966,5 +1035,14 @@ public class HeartOrderCreateServiceImpl implements IHeartOrderCreateService {
      * @param lineAmount  行金额
      */
     private record LineMetrics(BigDecimal pdCount, BigDecimal actualPrice, BigDecimal lineAmount) {
+    }
+
+    /**
+     * 包干费拆分结果
+     *
+     * @param ait 包干费中 AIT 承担金额
+     * @param jyx 订舱费中 JYX 承担金额
+     */
+    private record FeeSplit(BigDecimal ait, BigDecimal jyx) {
     }
 }

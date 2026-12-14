@@ -42,6 +42,16 @@ public class HeartPoDO {
      */
     private String crmPoNo;
 
+    /**
+     * 包干费 AIT 拆分金额（提交 CRM 新增合同时写入）
+     */
+    private BigDecimal aitPackageFee;
+
+    /**
+     * 订舱费 JYX 拆分金额（提交 CRM 新增合同时写入）
+     */
+    private BigDecimal jyxBookingFee;
+
     private String customerCode;
 
     private String customerName;

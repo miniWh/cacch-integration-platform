@@ -347,3 +347,46 @@ heart:
       - port: 太仓
         container: 大柜
         fee: 4700
+    # 包干费拆分报价表（提交 CRM 新增合同时按 AIT / JYX 拆分；未命中阻断建单转人工）
+    # declarations：报关票数，PO 内不同产品名称数量 = 1 取 1，>= 2 取 2
+    fee-split-quotes:
+      - port: 上海
+        container: 小柜
+        declarations: 1
+        ait: 2400
+        jyx: 2500
+      - port: 上海
+        container: 小柜
+        declarations: 2
+        ait: 2400
+        jyx: 2600
+      - port: 上海
+        container: 大柜
+        declarations: 1
+        ait: 3200
+        jyx: 3600
+      - port: 上海
+        container: 大柜
+        declarations: 2
+        ait: 3200
+        jyx: 3700
+      - port: 太仓
+        container: 小柜
+        declarations: 1
+        ait: 3900
+        jyx: 0
+      - port: 太仓
+        container: 小柜
+        declarations: 2
+        ait: 3900
+        jyx: 0
+      - port: 太仓
+        container: 大柜
+        declarations: 1
+        ait: 4700
+        jyx: 0
+      - port: 太仓
+        container: 大柜
+        declarations: 2
+        ait: 4700
+        jyx: 0
