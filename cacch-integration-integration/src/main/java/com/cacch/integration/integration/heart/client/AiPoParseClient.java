@@ -91,7 +91,7 @@ public class AiPoParseClient implements IHeartPoParser {
                   "productName": "产品规格代码（如 GA500、HWB1L），取自产品列英文规格代码，找不到填 null",
                   "productCode": "容量与包装规格原文（如 500ml×20、1L×12），按原文保留，找不到填 null",
                   "quantity": 0,
-                  "unit": "计量单位，取 L 列时填 L",
+                  "unit": "数量列的计量单位原文，如 CARTONS 或 BOTTLES，找不到填 null",
                   "unitPrice": 0.00,
                   "amount": 0.00,
                   "cartons": 0,
@@ -111,15 +111,15 @@ public class AiPoParseClient implements IHeartPoParser {
             4. confidence 为整体抽取置信度（0~1），字段缺失或文本模糊时降低；
             5. 只输出 JSON，不要输出 markdown 代码块标记；
             6. 明细行 quantity 取数量列括号内的总升数（如「(800 LTR)」填 800），严禁填箱数、托数、瓶数；
-            7. 数量列常见三行写法「80 cartons / 40 cartons × 2 pallets / (800 LTR)」，按以下规则归位：
-               - cartons（箱数）只取单独成行的总箱数，如上例填 80，严禁取「40 cartons」；
+            7. 数量列常见三行写法「80 cartons / 40 cartons × 2 pallets / (800 LTR)」，按以下规则归位（CARTONS 与 BOTTLES 是同一计数口径，均填入 cartons）：
+               - cartons（箱数）只取单独成行的总数量，单位可为 cartons 或 bottles：原文「80 cartons」填 80、「64 bottles」填 64、「432 cartons」填 432；严禁取「40 cartons」「32 bottles」这类与 pallets 相乘的打包数量；
                - quantity（升数）取括号内的总升数，如上例填 800；
-               - unitsPerCarton（单箱量，L/箱）用 quantity ÷ cartons 计算，如上例 800 ÷ 80 = 10，保留至多 4 位小数，且必须满足 cartons × unitsPerCarton = quantity；
-               - 「40 cartons × 2 pallets」为打托方式，原样写入 remark，不参与 cartons / quantity 计算；
-               - 产品列中的「500ml×20」「1L×12」「5L×4」等包装规格仅用于区分产品，严禁作为 cartons、unitsPerCarton 或 quantity 的来源；
+               - unitsPerCarton（单箱量，L/箱）用 quantity ÷ cartons 计算，如上例 800 ÷ 80 = 10；原文「64 bottles + (1,280 LTR)」时为 1280 ÷ 64 = 20；保留至多 4 位小数，且必须满足 cartons × unitsPerCarton = quantity；
+               - 「40 cartons × 2 pallets」「32 bottles × 2 pallets」为打托方式，原样写入 remark，不参与 cartons / quantity 计算；
+               - 产品列中的「500ml×20」「1L×12」「5L×4」「20L×1」等包装规格仅用于区分产品，严禁作为 cartons、unitsPerCarton 或 quantity 的来源；
             8. 目的地与目的国必须拆分到 destination / destinationCountry，禁止把「城市, 国家」整体写入 portOfDischarge；无法确定目的港时 portOfDischarge 填 null；
             9. 明细行 productName 只填产品规格代码（如 GA500、HWB1L），productCode 只填容量与包装规格原文（如 500ml×20、1L×12），原文写法（大小写、×/x、空格）保持不变；品牌名（如 GlyphoACE-PRO）不写入任何字段。例如原文「GlyphoACE-PRO GA500 500ml×20」填 productName=「GA500」、productCode=「500ml×20」。该筛选属于字段归位，不视为改写，不应触发第 1 条限制；
-            10. 页脚汇总行（如「20 pallets, 560 cartons, 8,976 LTR」「Total」）不是明细行，禁止生成 items；其中的总升数抄录到 totalLiters（如上例填 8976，去掉千分位），找不到填 null。
+            10. 页脚汇总行（如「20 pallets, 560 cartons, 8,976 LTR」「Total」）不是明细行，禁止生成 items；其中的总升数抄录到 totalLiters（如上例填 8976，去掉千分位），找不到填 null。页脚箱数可能由 cartons 行与 bottles 行数量相加得出（如「496 cartons」= 432 + 64），属正常，无需逐行核对，也不要据此修改明细行。
             """;
 
     private final HeartProperties heartProperties;
