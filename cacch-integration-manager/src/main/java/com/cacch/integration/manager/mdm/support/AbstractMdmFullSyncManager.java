@@ -30,6 +30,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Service 单条落库方法内。{@link #fullSync()} 为 final：本类无 AOP 代理需求，
  * 子类只需实现钩子，不得覆盖流程。</p>
  *
+ * <p>关键节点（源系统拉取、逐条落库存在失败、停用比对、一致性核对）异常或出现差异时，
+ * 通过 {@link MdmSyncAlerter} 推送告警；空清单仅记日志不告警。告警不影响同步结果与异常语义。</p>
+ *
  * @param <S> 源系统单条数据类型（如 iHR 职级 DTO）
  * @param <V> 一致性核对结果类型
  * @param <R> 对外返回的同步结果类型
@@ -75,7 +78,15 @@ public abstract class AbstractMdmFullSyncManager<S, V, R> {
         String etlBatchNo = MdmCommonConstants.buildEtlBatchNo(batchPrefix());
         log.info("【{}】开始本轮全量同步, batchNo={}", bizName(), etlBatchNo);
 
-        List<S> items = fetchSource();
+        List<S> items;
+        try {
+            items = fetchSource();
+        } catch (RuntimeException e) {
+            log.info("【{}】源系统拉取终止, 整轮同步失败, batchNo={}, reason={}", bizName(), etlBatchNo, e.getMessage());
+            log.error("【{}】源系统拉取失败, batchNo={}", bizName(), etlBatchNo, e);
+            alerter().alertSourceFetchFailure(etlBatchNo, e);
+            throw e;
+        }
         BatchProcessResult<String> result = new BatchProcessResult<>();
         if (CollectionUtils.isEmpty(items)) {
             log.warn("【{}】源系统返回清单为空, 本轮结束并跳过停用比对与核对, reason=需确认源系统是否存在数据, responseNull={}, batchNo={}", bizName(), items == null, etlBatchNo);
@@ -115,13 +126,15 @@ public abstract class AbstractMdmFullSyncManager<S, V, R> {
         V verify = null;
         if (result.getFailureCount() > 0) {
             log.info("【{}】本轮存在失败数据, 跳过停用比对与一致性核对, reason=防误停用, 失败数={}, batchNo={}", bizName(), result.getFailureCount(), etlBatchNo);
+            alerter().alertIngestFailure(etlBatchNo, result);
         } else {
-            disabledCount = disableMissing(aliveUuids, etlBatchNo);
-            verify = verifyWithOds();
+            disabledCount = doDisableMissing(aliveUuids, etlBatchNo);
+            verify = doVerifyWithOds(etlBatchNo);
             if (isConsistent(verify)) {
                 log.info("【{}】ods/mdm 一致性核对通过, verify={}", bizName(), verify);
             } else {
                 log.warn("【{}】ods/mdm 一致性核对存在差异, verify={}", bizName(), verify);
+                alerter().alertVerifyMismatch(etlBatchNo, String.valueOf(verify));
             }
         }
 
@@ -130,6 +143,48 @@ public abstract class AbstractMdmFullSyncManager<S, V, R> {
                 result.getSkipCount(), result.getFailureCount(), disabledCount);
         return buildResult(etlBatchNo, result, disabledCount, verify);
     }
+
+    /**
+     * 执行停用比对，异常时告警并原样抛出
+     *
+     * @param aliveUuids 本轮存活源数据唯一标识集合
+     * @param etlBatchNo ETL 批次号
+     * @return 停用数量
+     */
+    private int doDisableMissing(Set<String> aliveUuids, String etlBatchNo) {
+        try {
+            return disableMissing(aliveUuids, etlBatchNo);
+        } catch (RuntimeException e) {
+            log.info("【{}】停用比对终止, batchNo={}, reason={}", bizName(), etlBatchNo, e.getMessage());
+            log.error("【{}】停用比对失败, batchNo={}", bizName(), etlBatchNo, e);
+            alerter().alertDisableMissingFailure(etlBatchNo, e);
+            throw e;
+        }
+    }
+
+    /**
+     * 执行一致性核对，异常时告警并原样抛出
+     *
+     * @param etlBatchNo ETL 批次号
+     * @return 核对结果
+     */
+    private V doVerifyWithOds(String etlBatchNo) {
+        try {
+            return verifyWithOds();
+        } catch (RuntimeException e) {
+            log.info("【{}】一致性核对终止, batchNo={}, reason={}", bizName(), etlBatchNo, e.getMessage());
+            log.error("【{}】一致性核对失败, batchNo={}", bizName(), etlBatchNo, e);
+            alerter().alertVerifyWithOdsFailure(etlBatchNo, e);
+            throw e;
+        }
+    }
+
+    /**
+     * 同步告警组件（实现类须自行兜底异常，不得抛出）
+     *
+     * @return 告警组件
+     */
+    protected abstract MdmSyncAlerter alerter();
 
     /**
      * 日志前缀（业务名，如「职级主数据」）

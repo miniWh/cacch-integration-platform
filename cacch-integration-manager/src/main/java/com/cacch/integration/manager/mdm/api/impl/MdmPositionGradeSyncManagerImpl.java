@@ -7,6 +7,7 @@ import com.cacch.integration.integration.ihr.client.dto.IhrPositionGrade;
 import com.cacch.integration.integration.ihr.client.dto.IhrPositionGradeListResponse;
 import com.cacch.integration.manager.mdm.api.IMdmPositionGradeSyncManager;
 import com.cacch.integration.manager.mdm.support.AbstractMdmFullSyncManager;
+import com.cacch.integration.manager.mdm.support.MdmSyncAlerter;
 import com.cacch.integration.service.ihr.api.IIhrOrgService;
 import com.cacch.integration.service.mdm.api.IMdmPositionGradeIngestService;
 import lombok.RequiredArgsConstructor;
@@ -36,6 +37,12 @@ public class MdmPositionGradeSyncManagerImpl
 
     private final IIhrOrgService ihrOrgService;
     private final IMdmPositionGradeIngestService mdmPositionGradeIngestService;
+    private final MdmSyncAlerter mdmSyncAlerter;
+
+    @Override
+    protected MdmSyncAlerter alerter() {
+        return mdmSyncAlerter;
+    }
 
     @Override
     protected String bizName() {
