@@ -7,6 +7,7 @@ import com.cacch.integration.integration.ihr.client.dto.IhrDepartmentDetailRespo
 import com.cacch.integration.integration.ihr.client.dto.IhrDepartmentListResponse;
 import com.cacch.integration.integration.ihr.client.dto.IhrOrgSearchRequest;
 import com.cacch.integration.integration.ihr.client.dto.IhrOrgSearchResponse;
+import com.cacch.integration.integration.ihr.client.dto.IhrPositionGradeListResponse;
 import com.cacch.integration.integration.support.RestTemplateHttpClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -36,6 +37,7 @@ public class IhrOrgClient {
     private static final String ACTION_SEARCH_DEPARTMENTS = "获取部门清单v3";
     private static final String ACTION_GET_DEPARTMENT_DETAIL = "获取部门详情";
     private static final String ACTION_LIST_DEPARTMENTS_BY_IDS = "根据部门id集合获取部门详情";
+    private static final String ACTION_LIST_POSITION_GRADES = "获取职级清单";
 
     /**
      * 静态 ObjectMapper —— 用于将原始响应报文反序列化为详情响应
@@ -155,6 +157,29 @@ public class IhrOrgClient {
         } else {
             log.info("【{}】{}终止, deptIdCount={}, code={}, message={}", BIZ, ACTION_LIST_DEPARTMENTS_BY_IDS,
                     departmentIds.size(), body.getCode(), body.getMessage());
+        }
+        return body;
+    }
+
+    /**
+     * 获取职级清单（无请求参数，无分页，一次返回公司下全部职级）
+     *
+     * @param accessToken IHR access_token（来自 Token 服务缓存），不可为空
+     * @return 职级清单响应；业务成功以 {@link IhrPositionGradeListResponse#isSuccess()} 判定
+     * @throws RestClientException 网络或 HTTP 非 2xx、响应体反序列化失败时抛出
+     */
+    public IhrPositionGradeListResponse listPositionGrades(String accessToken) {
+        String fullUrl = ihrProperties.getBaseUrl() + IhrPathConstants.ORG_POSITION_GRADE_LIST_PATH;
+        log.info("【{}】{}, 完整url={}", BIZ, ACTION_LIST_POSITION_GRADES, fullUrl);
+        HttpHeaders headers = buildBearerHeaders(accessToken, false);
+
+        IhrPositionGradeListResponse body = httpClient.doGet(fullUrl, headers, BIZ, ACTION_LIST_POSITION_GRADES, IhrPositionGradeListResponse.class);
+
+        if (body.isSuccess()) {
+            int count = body.getData() == null ? 0 : body.getData().size();
+            log.info("【{}】{}成功, code={}, currentSize={}", BIZ, ACTION_LIST_POSITION_GRADES, body.getCode(), count);
+        } else {
+            log.info("【{}】{}终止, code={}, message={}", BIZ, ACTION_LIST_POSITION_GRADES, body.getCode(), body.getMessage());
         }
         return body;
     }
