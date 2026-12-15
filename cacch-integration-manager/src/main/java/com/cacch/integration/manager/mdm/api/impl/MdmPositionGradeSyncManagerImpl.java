@@ -7,6 +7,7 @@ import com.cacch.integration.integration.ihr.client.dto.IhrPositionGrade;
 import com.cacch.integration.integration.ihr.client.dto.IhrPositionGradeListResponse;
 import com.cacch.integration.manager.mdm.api.IMdmPositionGradeSyncManager;
 import com.cacch.integration.manager.mdm.support.AbstractMdmFullSyncManager;
+import com.cacch.integration.manager.mdm.support.MdmPositionGradeSyncAlerter;
 import com.cacch.integration.manager.mdm.support.MdmSyncAlerter;
 import com.cacch.integration.service.ihr.api.IIhrOrgService;
 import com.cacch.integration.service.mdm.api.IMdmPositionGradeIngestService;
@@ -37,7 +38,10 @@ public class MdmPositionGradeSyncManagerImpl
 
     private final IIhrOrgService ihrOrgService;
     private final IMdmPositionGradeIngestService mdmPositionGradeIngestService;
-    private final MdmSyncAlerter mdmSyncAlerter;
+    /**
+     * 按具体实现类型注入：MdmSyncAlerter 存在职级/职务等多个实现，避免同接口多 Bean 歧义
+     */
+    private final MdmPositionGradeSyncAlerter mdmSyncAlerter;
 
     @Override
     protected MdmSyncAlerter alerter() {

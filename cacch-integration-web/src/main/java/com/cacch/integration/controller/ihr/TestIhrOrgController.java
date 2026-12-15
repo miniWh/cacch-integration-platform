@@ -3,6 +3,7 @@ package com.cacch.integration.controller.ihr;
 import com.cacch.integration.common.result.Result;
 import com.cacch.integration.integration.ihr.client.dto.IhrDepartment;
 import com.cacch.integration.integration.ihr.client.dto.IhrDepartmentDetailResponse;
+import com.cacch.integration.integration.ihr.client.dto.IhrJobTitleListResponse;
 import com.cacch.integration.integration.ihr.client.dto.IhrOrgSearchRequest;
 import com.cacch.integration.integration.ihr.client.dto.IhrOrgSearchResponse;
 import com.cacch.integration.integration.ihr.client.dto.IhrPositionGradeListResponse;
@@ -95,5 +96,20 @@ public class TestIhrOrgController {
     public Result<IhrPositionGradeListResponse> listPositionGrades() {
         log.info("【IHR组织架构域测试】收到获取职级清单请求");
         return Result.success(ihrOrgService.listPositionGrades());
+    }
+
+    /**
+     * 测试端点：获取职务清单（组织架构/职务）
+     *
+     * <p>无入参，一次返回公司下全部职务；返回完整响应（含 code / message / errorResult / data），
+     * 便于联调时确认 iHR 真实返回结构与字段（jobCategoryCode、maxPositionGradeId、
+     * positonGradeList 等）是否齐全。</p>
+     *
+     * @return 职务清单完整响应；业务失败时由全局异常处理返回错误码
+     */
+    @GetMapping("/job-titles")
+    public Result<IhrJobTitleListResponse> listJobTitles() {
+        log.info("【IHR组织架构域测试】收到获取职务清单请求");
+        return Result.success(ihrOrgService.listJobTitles());
     }
 }

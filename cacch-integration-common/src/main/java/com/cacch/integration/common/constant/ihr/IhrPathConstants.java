@@ -68,4 +68,9 @@ public final class IhrPathConstants {
      * 获取职级清单 — 组织架构/职务/职级（无请求参数，无分页，一次返回全量）
      */
     public static final String ORG_POSITION_GRADE_LIST_PATH = "/openapi/thirdparty/api/org/v1/organizations/positiongrades";
+
+    /**
+     * 获取职务清单 — 组织架构/职务（无请求参数，无分页，一次返回全量）
+     */
+    public static final String ORG_JOB_TITLE_LIST_PATH = "/openapi/thirdparty/api/org/v1/organizations/jobTitles";
 }

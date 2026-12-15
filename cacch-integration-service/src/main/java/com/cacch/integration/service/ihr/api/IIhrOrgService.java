@@ -2,6 +2,7 @@ package com.cacch.integration.service.ihr.api;
 
 import com.cacch.integration.integration.ihr.client.dto.IhrDepartment;
 import com.cacch.integration.integration.ihr.client.dto.IhrDepartmentDetailResponse;
+import com.cacch.integration.integration.ihr.client.dto.IhrJobTitleListResponse;
 import com.cacch.integration.integration.ihr.client.dto.IhrOrgSearchRequest;
 import com.cacch.integration.integration.ihr.client.dto.IhrOrgSearchResponse;
 import com.cacch.integration.integration.ihr.client.dto.IhrPositionGradeListResponse;
@@ -70,4 +71,15 @@ public interface IIhrOrgService {
      * @throws com.cacch.integration.common.exception.BizException HTTP 调用失败（含重试后）或业务 code 非 0 时抛出
      */
     IhrPositionGradeListResponse listPositionGrades();
+
+    /**
+     * 获取职务清单（组织架构/职务）
+     *
+     * <p>该接口无请求参数、无分页，一次返回公司下全部职务；
+     * 鉴权失败自动强刷 token 重试一次，业务 code 非 0 抛 BizException。</p>
+     *
+     * @return 职务清单完整响应（含 code / message / errorResult / data）；由调用方自行判定业务成功
+     * @throws com.cacch.integration.common.exception.BizException HTTP 调用失败（含重试后）或业务 code 非 0 时抛出
+     */
+    IhrJobTitleListResponse listJobTitles();
 }
