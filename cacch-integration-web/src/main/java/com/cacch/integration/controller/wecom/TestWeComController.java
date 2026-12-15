@@ -147,7 +147,7 @@ public class TestWeComController {
      */
     @PostMapping("/messages/send")
     public Result<WeComMessageSendResponse> sendMessage(@Valid @RequestBody SendMessageRequest request) {
-        log.info("收到企微应用消息推送测试请求, userIds={}", request.getUserIds());
-        return Result.success(weComMessageManager.sendText(request.getUserIds(), request.getContent()));
+        log.info("收到企微应用消息推送测试请求, userIds={}, biz={}", request.getUserIds(), request.getBiz());
+        return Result.success(weComMessageManager.sendText(request.getUserIds(), request.getBiz(), request.getContent()));
     }
 }

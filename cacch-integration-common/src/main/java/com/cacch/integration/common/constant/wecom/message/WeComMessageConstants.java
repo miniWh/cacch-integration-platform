@@ -29,4 +29,39 @@ public final class WeComMessageConstants {
      * 消息推送应用在 token 缓存中的业务标识
      */
     public static final String MESSAGE_APP_KEY = "message";
+
+    /**
+     * 环境标识 — 开发环境
+     */
+    public static final String ENV_DEV = "开发环境";
+
+    /**
+     * 环境标识 — 测试环境
+     */
+    public static final String ENV_TEST = "测试环境";
+
+    /**
+     * 环境标识 — 正式环境
+     */
+    public static final String ENV_PROD = "正式环境";
+
+    /**
+     * 环境标识 — 未识别的环境
+     */
+    public static final String ENV_UNKNOWN = "未知环境";
+
+    /**
+     * 环境标识模板，如【测试环境】
+     */
+    public static final String ENV_TEMPLATE = "【%s】";
+
+    /**
+     * 业务标识模板，如业务：会议同步
+     */
+    public static final String BIZ_TEMPLATE = "业务：%s";
+
+    /**
+     * 头部标注与消息正文的分隔符
+     */
+    public static final String CONTENT_LINE_SEPARATOR = "\n";
 }

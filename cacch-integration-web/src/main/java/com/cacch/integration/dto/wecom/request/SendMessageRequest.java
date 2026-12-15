@@ -19,6 +19,11 @@ public class SendMessageRequest {
     private List<String> userIds;
 
     /**
+     * 业务标识，如「会议同步」；为空时消息头不含业务段
+     */
+    private String biz;
+
+    /**
      * 消息内容
      */
     @NotBlank(message = "消息内容不能为空")

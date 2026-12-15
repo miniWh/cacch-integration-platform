@@ -10,6 +10,7 @@ import com.cacch.integration.service.wecom.api.IWeComMessageService;
 import com.cacch.integration.service.wecom.api.IWeComTokenService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClientException;
@@ -28,15 +29,64 @@ public class WeComMessageManagerImpl implements IWeComMessageManager {
 
     private static final String ACTION_SEND_MESSAGE = "发送应用消息";
 
+    private final Environment environment;
     private final IWeComMessageService weComMessageService;
     private final IWeComTokenService weComTokenService;
     private final WeComMessageProperties weComMessageProperties;
 
     @Override
-    public WeComMessageSendResponse sendText(List<String> userIds, String content) {
+    public WeComMessageSendResponse sendText(List<String> userIds, String biz, String content) {
         List<String> targets = weComMessageProperties.resolveUsers(userIds);
+        String finalContent = buildContent(biz, content);
         return execute(targets, () ->
-                weComMessageService.sendText(resolveAccessToken(), weComMessageProperties.getAgentId(), targets, content));
+                weComMessageService.sendText(resolveAccessToken(), weComMessageProperties.getAgentId(), targets, finalContent));
+    }
+
+    /**
+     * 组装带环境与业务标注的文本内容
+     *
+     * @param biz     业务标识，可为空；为空时不拼业务段
+     * @param content 原始消息正文
+     * @return 带前缀的文本内容，格式为【环境】业务：xxx 换行后接正文
+     */
+    private String buildContent(String biz, String content) {
+        StringBuilder text = new StringBuilder(String.format(WeComMessageConstants.ENV_TEMPLATE, resolveEnvLabel()));
+        if (StringUtils.hasText(biz)) {
+            text.append(String.format(WeComMessageConstants.BIZ_TEMPLATE, biz.trim()));
+        }
+        return text.append(WeComMessageConstants.CONTENT_LINE_SEPARATOR).append(content).toString();
+    }
+
+    /**
+     * 解析当前激活环境的中文标识
+     *
+     * @return 环境标识，未识别时返回未知环境
+     */
+    private String resolveEnvLabel() {
+        String[] profiles = environment.getActiveProfiles();
+        for (String profile : profiles) {
+            String label = mapProfile(profile);
+            if (label != null) {
+                return label;
+            }
+        }
+        log.info("【WeComMessage】未识别激活环境, profiles={}", String.join(",", profiles));
+        return WeComMessageConstants.ENV_UNKNOWN;
+    }
+
+    /**
+     * 将 Spring profile 映射为中文环境标识
+     *
+     * @param profile 激活的 profile 名称
+     * @return 环境标识，无法识别时返回 null
+     */
+    private String mapProfile(String profile) {
+        return switch (profile.toLowerCase()) {
+            case "local", "dev" -> WeComMessageConstants.ENV_DEV;
+            case "test" -> WeComMessageConstants.ENV_TEST;
+            case "prod" -> WeComMessageConstants.ENV_PROD;
+            default -> null;
+        };
     }
 
     private String resolveAccessToken() {
