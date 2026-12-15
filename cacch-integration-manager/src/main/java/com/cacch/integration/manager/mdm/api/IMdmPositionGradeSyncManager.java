@@ -21,7 +21,7 @@ public interface IMdmPositionGradeSyncManager {
      * <p>停用比对双守卫：拉取结果为空（防 iHR 异常返回空导致误停用全量）或
      * 本轮存在落库失败（防个别职级失败被误判为已删除）时跳过比对。</p>
      *
-     * @return 本轮同步结果（落库统计 + 停用数 + 一致性核对）
+     * @return 本轮同步结果（批次号 + 落库统计 + 停用数 + 一致性核对）
      * @throws com.cacch.integration.common.exception.BizException 上一轮同步仍在执行中（互斥拒绝）或职级清单拉取失败（整轮终止）时抛出
      */
     GradeSyncResult fullSync();
@@ -29,11 +29,13 @@ public interface IMdmPositionGradeSyncManager {
     /**
      * 全量同步结果
      *
+     * @param etlBatchNo    本轮 ETL 批次号（用于关联 stg_ihr_position_grade 与运行日志）
      * @param ingest        逐职级落库统计（明细主体为 iHR 职级 uuid）
      * @param disabledCount 停用比对实际停用的职级数（比对被守卫跳过时为 0）
      * @param verify        mdm_position_grade 与 ods_ihr_position_grade 一致性核对结果（比对被守卫跳过时为 null）
      */
     record GradeSyncResult(
+            String etlBatchNo,
             BatchProcessResult<String> ingest,
             int disabledCount,
             IMdmPositionGradeIngestService.GradeVerifyResult verify

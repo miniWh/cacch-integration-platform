@@ -56,7 +56,7 @@ public class MdmPositionGradeSyncManagerImpl implements IMdmPositionGradeSyncMan
     public GradeSyncResult fullSync() {
         if (!running.compareAndSet(false, true)) {
             log.info("【{}】全量触发被拒绝, reason=上一轮同步仍在执行中", BIZ);
-            throw new BizException(ResultCode.SYSTEM_ERROR, "上一轮职级全量同步仍在执行中，请勿重复触发");
+            throw new BizException(ResultCode.REQUEST_CONFLICT, "上一轮职级全量同步仍在执行中，请勿重复触发");
         }
         try {
             return doFullSync();
@@ -78,8 +78,10 @@ public class MdmPositionGradeSyncManagerImpl implements IMdmPositionGradeSyncMan
         List<IhrPositionGrade> grades = response == null ? null : response.getData();
         BatchProcessResult<String> result = new BatchProcessResult<>();
         if (CollectionUtils.isEmpty(grades)) {
-            log.info("【{}】职级清单为空, 本轮结束（跳过停用比对与核对）, batchNo={}", BIZ, etlBatchNo);
-            return new GradeSyncResult(result, 0, null);
+            // 空清单可能是 iHR 异常返回，升级为 WARN 以便告警监控；语义仍为跳过停用与核对（防误停用全量）
+            log.warn("【{}】iHR 返回职级清单为空, 本轮结束并跳过停用比对与核对, reason=需确认源系统是否存在职级数据, responseNull={}, batchNo={}",
+                    BIZ, response == null, etlBatchNo);
+            return new GradeSyncResult(etlBatchNo, result, 0, null);
         }
 
         Set<String> aliveUuids = new HashSet<>();
@@ -130,6 +132,6 @@ public class MdmPositionGradeSyncManagerImpl implements IMdmPositionGradeSyncMan
         log.info("【{}】本轮全量同步完成, batchNo={}, 总数={}, 成功={}, 跳过={}, 失败={}, 停用数={}",
                 BIZ, etlBatchNo, result.getTotalCount(), result.getSuccessCount(),
                 result.getSkipCount(), result.getFailureCount(), disabledCount);
-        return new GradeSyncResult(result, disabledCount, verify);
+        return new GradeSyncResult(etlBatchNo, result, disabledCount, verify);
     }
 }
