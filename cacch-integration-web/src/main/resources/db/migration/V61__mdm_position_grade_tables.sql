@@ -49,7 +49,6 @@ CREATE TABLE IF NOT EXISTS ods_ihr_position_grade (
     created_date            VARCHAR(32),                    -- iHR 创建时间（原始毫秒时间戳字符串）
     row_hash                VARCHAR(64)  NOT NULL,          -- 变更检测哈希（SHA-256，未变则幂等短路）
     ver_no                  INT          NOT NULL DEFAULT 1,-- 数据版本号（每次内容变更 +1）
-    dq_flag                 SMALLINT     NOT NULL DEFAULT 0,-- 数据质量标记：0-正常 1-存在质量问题
     created_at              TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at              TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     is_deleted              SMALLINT     NOT NULL DEFAULT 0,
@@ -71,7 +70,6 @@ COMMENT ON COLUMN ods_ihr_position_grade.job_category_name       IS '职务分�
 COMMENT ON COLUMN ods_ihr_position_grade.created_date            IS 'iHR创建时间';
 COMMENT ON COLUMN ods_ihr_position_grade.row_hash                IS '变更检测哈希';
 COMMENT ON COLUMN ods_ihr_position_grade.ver_no                  IS '数据版本号';
-COMMENT ON COLUMN ods_ihr_position_grade.dq_flag                 IS '数据质量标记：0-正常 1-存在质量问题';
 COMMENT ON COLUMN ods_ihr_position_grade.created_at              IS '记录创建时间';
 COMMENT ON COLUMN ods_ihr_position_grade.updated_at              IS '记录更新时间';
 COMMENT ON COLUMN ods_ihr_position_grade.is_deleted              IS '逻辑删除：0-正常 1-删除';

@@ -41,21 +41,10 @@ public interface MdmPositionGradeConverter {
         return value == null ? null : String.valueOf(value);
     }
 
-    /**
-     * 数据质量标记：职级名称或职级级别缺失记为 1（存在质量问题）
-     *
-     * @param gradeName 职级名称（可空）
-     * @param gradeNum  职级级别（可空）
-     * @return 0-正常 / 1-存在质量问题
-     */
-    default Integer toDqFlag(String gradeName, Integer gradeNum) {
-        return MdmUtils.nullIfBlank(gradeName) == null || gradeNum == null ? 1 : 0;
-    }
-
     // ==================== ODS 规范化 ====================
 
     /**
-     * 构造 OdsIhrPositionGradeDO（含额外业务参数：id / rowHash / verNo / dqFlag）
+     * 构造 OdsIhrPositionGradeDO（含额外业务参数：id / rowHash / verNo）
      *
      * <p>ODS 职责：完整源系统快照，jobCategoryId / jobCategoryName 虽已被 iHR 废弃仍保留留底。</p>
      *
@@ -78,7 +67,6 @@ public interface MdmPositionGradeConverter {
     @Mapping(target = "createdDate", expression = "java(toStr(grade.getCreatedDate()))")
     @Mapping(target = "rowHash", source = "rowHash")
     @Mapping(target = "verNo", source = "verNo")
-    @Mapping(target = "dqFlag", expression = "java(toDqFlag(grade.getPositionGradeName(), grade.getPositionGradeNum()))")
     OdsIhrPositionGradeDO toOds(IhrPositionGrade grade, Long odsId, String rowHash, int verNo);
 
     // ==================== MDM_POSITION_GRADE 主档 ====================

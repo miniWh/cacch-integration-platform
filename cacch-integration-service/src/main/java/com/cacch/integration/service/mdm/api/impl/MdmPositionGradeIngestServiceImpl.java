@@ -101,7 +101,7 @@ public class MdmPositionGradeIngestServiceImpl implements IMdmPositionGradeInges
         stg.setHttpStatus(HttpStatus.OK.value());
         stgIhrPositionGradeMapper.insertIgnore(stg);
 
-        // 3. ods 规范化 upsert（verNo 递增；dqFlag 按名称/级别完整性标记）
+        // 3. ods 规范化 upsert（verNo 递增）
         OdsIhrPositionGradeDO ods = mdmPositionGradeConverter.toOds(grade, IdWorker.getId(), rowHash,
                 existing == null || existing.getVerNo() == null ? 1 : existing.getVerNo() + 1);
         odsIhrPositionGradeMapper.upsert(ods);

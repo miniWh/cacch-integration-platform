@@ -84,11 +84,6 @@ public class OdsIhrPositionGradeDO {
      */
     private Integer verNo;
 
-    /**
-     * 数据质量标记：0-正常 1-存在质量问题
-     */
-    private Integer dqFlag;
-
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createdAt;
 
