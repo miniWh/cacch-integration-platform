@@ -1,5 +1,6 @@
 package com.cacch.integration.config.wecom;
 
+import com.cacch.integration.common.config.wecom.message.WeComMessageProperties;
 import com.cacch.integration.common.config.wecom.WeComProperties;
 import com.cacch.integration.common.config.wecom.WeComWebhookProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -11,6 +12,6 @@ import org.springframework.context.annotation.Configuration;
  * @author hongfu_zhou@cacch.com
  */
 @Configuration
-@EnableConfigurationProperties({WeComProperties.class, WeComWebhookProperties.class})
+@EnableConfigurationProperties({WeComProperties.class, WeComWebhookProperties.class, WeComMessageProperties.class})
 public class WeComConfiguration {
 }

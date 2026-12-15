@@ -58,6 +58,12 @@ wecom:
     - corpid: ww0ae0c799548c75bd
       app-key: address-book
       secret: ${WECOM_ADDRESS_BOOK_SECRET:}
+  # 应用消息推送 — 自建应用（message/send 鉴权）；secret 经 WECOM_MESSAGE_SECRET 注入
+  message:
+    corpid: ww0ae0c799548c75bd
+    agentid: 1000003
+    secret: ${WECOM_MESSAGE_SECRET:}
+    default-users: [ 2026005884 ]
   # 群机器人 Webhook 告警（测试环境按需开启；key 经 WECOM_WEBHOOK_KEY 注入，勿提交版本库）
   webhook:
     enabled: true

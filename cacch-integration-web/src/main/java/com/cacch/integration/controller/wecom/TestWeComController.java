@@ -7,13 +7,16 @@ import com.cacch.integration.convert.wecom.WeComDocConverter;
 import com.cacch.integration.dto.wecom.request.CreateSheetDocRequest;
 import com.cacch.integration.dto.wecom.request.CreateSmartSheetDocRequest;
 import com.cacch.integration.dto.wecom.request.DeleteSheetRowsRequest;
+import com.cacch.integration.dto.wecom.request.SendMessageRequest;
 import com.cacch.integration.dto.wecom.vo.SheetGridDataVO;
 import com.cacch.integration.dto.wecom.vo.SheetInfoVO;
 import com.cacch.integration.dto.wecom.vo.WeComDocVO;
 import com.cacch.integration.integration.wecom.client.dto.mail.WeComMailListRequest;
 import com.cacch.integration.integration.wecom.client.dto.mail.WeComMailListResponse;
+import com.cacch.integration.integration.wecom.client.dto.message.WeComMessageSendResponse;
 import com.cacch.integration.manager.wecom.api.IWeComDocManager;
 import com.cacch.integration.manager.wecom.api.IWeComMailManager;
+import com.cacch.integration.manager.wecom.api.IWeComMessageManager;
 import com.cacch.integration.manager.wecom.api.IWeComSheetManager;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -48,6 +51,7 @@ public class TestWeComController {
     private final WeComDocConverter weComDocConverter;
     private final IWeComSheetManager weComSheetManager;
     private final SheetConverter sheetConverter;
+    private final IWeComMessageManager weComMessageManager;
 
     /**
      * 获取应用收件箱邮件列表
@@ -133,5 +137,17 @@ public class TestWeComController {
                 .toList();
         weComSheetManager.deleteRows(request.getDocId(), request.getSheetId(), ranges, dimension);
         return Result.success();
+    }
+
+    /**
+     * 发送企微应用文本消息
+     *
+     * @param request 接收人 UserID 列表（可空，空则使用默认接收人）与消息内容
+     * @return 消息 ID 与无效接收人
+     */
+    @PostMapping("/messages/send")
+    public Result<WeComMessageSendResponse> sendMessage(@Valid @RequestBody SendMessageRequest request) {
+        log.info("收到企微应用消息推送测试请求, userIds={}", request.getUserIds());
+        return Result.success(weComMessageManager.sendText(request.getUserIds(), request.getContent()));
     }
 }
