@@ -117,13 +117,17 @@ public class MdmPositionGradeIngestServiceImpl implements IMdmPositionGradeInges
         boolean mdExisted = mdGrade != null;
         String eventType;
         String changeLevel;
+        Map<String, Object> beforeSnapshot;
         if (mdGrade == null) {
             mdGrade = mdmPositionGradeConverter.toNewMdPositionGrade(grade, MdmCommonConstants.SRC_SYS_CODE_IHR);
             mdmPositionGradeMapper.insert(mdGrade);
             eventType = MdmEventConstants.EVENT_TYPE_CREATE;
             changeLevel = MdmEventConstants.CHANGE_LEVEL_HIGH;
+            beforeSnapshot = null;
             log.info("【{}】新建职级主档, positionGradeId={}, ihrPositionGradeUuid={}, batchNo={}", BIZ, mdGrade.getId(), gradeUuid, etlBatchNo);
         } else {
+            // 审计快照：必须在 updateBasicInfo 覆盖主档前捕获变更前值
+            beforeSnapshot = toSnapshot(mdGrade);
             mdmPositionGradeConverter.updateBasicInfo(grade, mdGrade);
             mdmPositionGradeMapper.updateById(mdGrade);
             eventType = MdmEventConstants.EVENT_TYPE_UPDATE;
@@ -135,8 +139,8 @@ public class MdmPositionGradeIngestServiceImpl implements IMdmPositionGradeInges
                 MdmCommonConstants.SRC_SYS_CODE_IHR,
                 MdmPositionGradeCommonConstants.SRC_ENTITY_TYPE_POSITION_GRADE, gradeUuid);
 
-        // 5. 事件幂等插入
-        insertEvent(mdGrade, gradeUuid, eventType, changeLevel, etlBatchNo, rowHash);
+        // 5. 事件幂等插入（payload 携带变更前后主档全量快照）
+        insertEvent(mdGrade, gradeUuid, eventType, changeLevel, etlBatchNo, rowHash, beforeSnapshot);
 
         log.info("【{}】单职级落库完成, ihrPositionGradeUuid={}, positionGradeId={}, eventType={}, mdExisted={}, batchNo={}",
                 BIZ, gradeUuid, mdGrade.getId(), eventType, mdExisted, etlBatchNo);
@@ -180,9 +184,11 @@ public class MdmPositionGradeIngestServiceImpl implements IMdmPositionGradeInges
                 alreadyDisabled++;
                 continue;
             }
+            // 审计快照：停用前（ENABLE）状态
+            Map<String, Object> beforeSnapshot = toSnapshot(mdGrade);
             mdGrade.setGradeState(MdmPositionGradeCommonConstants.GRADE_STATUS_DISABLED);
             mdmPositionGradeMapper.updateById(mdGrade);
-            insertEvent(mdGrade, gradeUuid, MdmEventConstants.EVENT_TYPE_DISABLE, MdmEventConstants.CHANGE_LEVEL_HIGH, etlBatchNo, etlBatchNo);
+            insertEvent(mdGrade, gradeUuid, MdmEventConstants.EVENT_TYPE_DISABLE, MdmEventConstants.CHANGE_LEVEL_HIGH, etlBatchNo, etlBatchNo, beforeSnapshot);
             disabled++;
             log.info("【{}】职级停用完成, positionGradeId={}, ihrPositionGradeUuid={}, gradeName={}, batchNo={}",
                     BIZ, mdGrade.getId(), gradeUuid, mdGrade.getGradeName(), etlBatchNo);
@@ -244,21 +250,29 @@ public class MdmPositionGradeIngestServiceImpl implements IMdmPositionGradeInges
      * （内容不变的事件重复产生时幂等去重）；停用场景 idBasis 为 etlBatchNo
      * （同批次同职级仅一条 DISABLE 事件）。</p>
      *
+     * <p>payload 结构：{@code {meta, before, after}}，before / after 为变更前后主档全量业务字段快照，
+     * 新建事件 before 为 null，供字段级审计追溯。</p>
+     *
      * @param mdGrade     职级主档 DO（已落库，含 id）
      * @param gradeUuid   iHR 职级 uuid（来源标识，经入参传递——主档本体不再存储）
      * @param eventType   事件类型（CREATE / UPDATE / DISABLE）
      * @param changeLevel 变更级别（HIGH / NORMAL）
      * @param etlBatchNo  ETL 批次号
      * @param idBasis     事件幂等键基础串（落库场景传 rowHash，停用场景传 etlBatchNo）
+     * @param before      变更前主档快照（新建事件传 null）
      */
     private void insertEvent(MdmPositionGradeDO mdGrade, String gradeUuid, String eventType, String changeLevel,
-                             String etlBatchNo, String idBasis) {
+                             String etlBatchNo, String idBasis, Map<String, Object> before) {
         Long gradeId = mdGrade.getId();
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("gradeId", gradeId);
+        meta.put("gradeUuid", gradeUuid);
+        meta.put("etlBatchNo", etlBatchNo);
+
         Map<String, Object> payloadMap = new LinkedHashMap<>();
-        payloadMap.put("gradeId", gradeId);
-        payloadMap.put("gradeUuid", gradeUuid);
-        payloadMap.put("gradeName", mdGrade.getGradeName());
-        payloadMap.put("etlBatchNo", etlBatchNo);
+        payloadMap.put("meta", meta);
+        payloadMap.put("before", before);
+        payloadMap.put("after", toSnapshot(mdGrade));
 
         String payload;
         try {
@@ -283,6 +297,29 @@ public class MdmPositionGradeIngestServiceImpl implements IMdmPositionGradeInges
         if (rows == 0) {
             log.info("【{}】事件已存在, 幂等跳过, positionGradeId={}, eventType={}, eventId={}", BIZ, gradeId, eventType, eventId);
         }
+    }
+
+    /**
+     * 构造主档审计快照（事件 payload 的 before / after 使用）
+     *
+     * <p>仅纳入业务字段与状态，剔除 id / 技术时间戳 / 逻辑删除标记等无审计价值字段；
+     * 字段顺序固定，便于人工比对。</p>
+     *
+     * @param mdGrade 职级主档 DO（可为 null）
+     * @return 业务字段有序快照；入参为 null 时返回 null
+     */
+    private Map<String, Object> toSnapshot(MdmPositionGradeDO mdGrade) {
+        if (mdGrade == null) {
+            return null;
+        }
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("gradeNum", mdGrade.getGradeNum());
+        snapshot.put("gradeName", mdGrade.getGradeName());
+        snapshot.put("gradeGroupId", mdGrade.getGradeGroupId());
+        snapshot.put("gradeGroupName", mdGrade.getGradeGroupName());
+        snapshot.put("gradeState", mdGrade.getGradeState());
+        snapshot.put("srcSysCode", mdGrade.getSrcSysCode());
+        return snapshot;
     }
 
     /**

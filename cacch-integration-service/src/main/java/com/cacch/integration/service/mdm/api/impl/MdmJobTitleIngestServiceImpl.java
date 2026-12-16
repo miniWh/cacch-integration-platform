@@ -117,13 +117,17 @@ public class MdmJobTitleIngestServiceImpl implements IMdmJobTitleIngestService {
         boolean mdExisted = mdJobTitle != null;
         String eventType;
         String changeLevel;
+        Map<String, Object> beforeSnapshot;
         if (mdJobTitle == null) {
             mdJobTitle = mdmJobTitleConverter.toNewMdJobTitle(jobTitle, MdmCommonConstants.SRC_SYS_CODE_IHR);
             mdmJobTitleMapper.insert(mdJobTitle);
             eventType = MdmEventConstants.EVENT_TYPE_CREATE;
             changeLevel = MdmEventConstants.CHANGE_LEVEL_HIGH;
+            beforeSnapshot = null;
             log.info("【{}】新建职务主档, jobTitleId={}, ihrJobTitleUuid={}, batchNo={}", BIZ, mdJobTitle.getId(), jobTitleUuid, etlBatchNo);
         } else {
+            // 审计快照：必须在 updateBasicInfo 覆盖主档前捕获变更前值
+            beforeSnapshot = toSnapshot(mdJobTitle);
             mdmJobTitleConverter.updateBasicInfo(jobTitle, mdJobTitle);
             mdmJobTitleMapper.updateById(mdJobTitle);
             eventType = MdmEventConstants.EVENT_TYPE_UPDATE;
@@ -135,8 +139,8 @@ public class MdmJobTitleIngestServiceImpl implements IMdmJobTitleIngestService {
                 MdmCommonConstants.SRC_SYS_CODE_IHR,
                 MdmJobTitleCommonConstants.SRC_ENTITY_TYPE_JOB_TITLE, jobTitleUuid);
 
-        // 5. 事件幂等插入
-        insertEvent(mdJobTitle, jobTitleUuid, eventType, changeLevel, etlBatchNo, rowHash);
+        // 5. 事件幂等插入（payload 携带变更前后主档全量快照）
+        insertEvent(mdJobTitle, jobTitleUuid, eventType, changeLevel, etlBatchNo, rowHash, beforeSnapshot);
 
         log.info("【{}】单职务落库完成, ihrJobTitleUuid={}, jobTitleId={}, eventType={}, mdExisted={}, batchNo={}",
                 BIZ, jobTitleUuid, mdJobTitle.getId(), eventType, mdExisted, etlBatchNo);
@@ -180,9 +184,11 @@ public class MdmJobTitleIngestServiceImpl implements IMdmJobTitleIngestService {
                 alreadyDisabled++;
                 continue;
             }
+            // 审计快照：停用前（ENABLE）状态
+            Map<String, Object> beforeSnapshot = toSnapshot(mdJobTitle);
             mdJobTitle.setJobTitleState(MdmJobTitleCommonConstants.JOB_TITLE_STATUS_DISABLED);
             mdmJobTitleMapper.updateById(mdJobTitle);
-            insertEvent(mdJobTitle, jobTitleUuid, MdmEventConstants.EVENT_TYPE_DISABLE, MdmEventConstants.CHANGE_LEVEL_HIGH, etlBatchNo, etlBatchNo);
+            insertEvent(mdJobTitle, jobTitleUuid, MdmEventConstants.EVENT_TYPE_DISABLE, MdmEventConstants.CHANGE_LEVEL_HIGH, etlBatchNo, etlBatchNo, beforeSnapshot);
             disabled++;
             log.info("【{}】职务停用完成, jobTitleId={}, ihrJobTitleUuid={}, jobTitleName={}, batchNo={}",
                     BIZ, mdJobTitle.getId(), jobTitleUuid, mdJobTitle.getJobTitleName(), etlBatchNo);
@@ -244,21 +250,29 @@ public class MdmJobTitleIngestServiceImpl implements IMdmJobTitleIngestService {
      * （内容不变的事件重复产生时幂等去重）；停用场景 idBasis 为 etlBatchNo
      * （同批次同职务仅一条 DISABLE 事件）。</p>
      *
-     * @param mdJobTitle  职务主档 DO（已落库，含 id）
+     * <p>payload 结构：{@code {meta, before, after}}，before / after 为变更前后主档全量业务字段快照，
+     * 新建事件 before 为 null，供字段级审计追溯。</p>
+     *
+     * @param mdJobTitle   职务主档 DO（已落库，含 id）
      * @param jobTitleUuid iHR 职务 uuid（来源标识，经入参传递——主档本体不再存储）
-     * @param eventType   事件类型（CREATE / UPDATE / DISABLE）
-     * @param changeLevel 变更级别（HIGH / NORMAL）
-     * @param etlBatchNo  ETL 批次号
-     * @param idBasis     事件幂等键基础串（落库场景传 rowHash，停用场景传 etlBatchNo）
+     * @param eventType    事件类型（CREATE / UPDATE / DISABLE）
+     * @param changeLevel  变更级别（HIGH / NORMAL）
+     * @param etlBatchNo   ETL 批次号
+     * @param idBasis      事件幂等键基础串（落库场景传 rowHash，停用场景传 etlBatchNo）
+     * @param before       变更前主档快照（新建事件传 null）
      */
     private void insertEvent(MdmJobTitleDO mdJobTitle, String jobTitleUuid, String eventType, String changeLevel,
-                             String etlBatchNo, String idBasis) {
+                             String etlBatchNo, String idBasis, Map<String, Object> before) {
         Long jobTitleId = mdJobTitle.getId();
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("jobTitleId", jobTitleId);
+        meta.put("jobTitleUuid", jobTitleUuid);
+        meta.put("etlBatchNo", etlBatchNo);
+
         Map<String, Object> payloadMap = new LinkedHashMap<>();
-        payloadMap.put("jobTitleId", jobTitleId);
-        payloadMap.put("jobTitleUuid", jobTitleUuid);
-        payloadMap.put("jobTitleName", mdJobTitle.getJobTitleName());
-        payloadMap.put("etlBatchNo", etlBatchNo);
+        payloadMap.put("meta", meta);
+        payloadMap.put("before", before);
+        payloadMap.put("after", toSnapshot(mdJobTitle));
 
         String payload;
         try {
@@ -283,6 +297,38 @@ public class MdmJobTitleIngestServiceImpl implements IMdmJobTitleIngestService {
         if (rows == 0) {
             log.info("【{}】事件已存在, 幂等跳过, jobTitleId={}, eventType={}, eventId={}", BIZ, jobTitleId, eventType, eventId);
         }
+    }
+
+    /**
+     * 构造主档审计快照（事件 payload 的 before / after 使用）
+     *
+     * <p>仅纳入业务字段与状态，剔除 id / 技术时间戳 / 逻辑删除标记等无审计价值字段；
+     * 字段顺序固定，便于人工比对。</p>
+     *
+     * @param mdJobTitle 职务主档 DO（可为 null）
+     * @return 业务字段有序快照；入参为 null 时返回 null
+     */
+    private Map<String, Object> toSnapshot(MdmJobTitleDO mdJobTitle) {
+        if (mdJobTitle == null) {
+            return null;
+        }
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("jobTitleName", mdJobTitle.getJobTitleName());
+        snapshot.put("abbreviation", mdJobTitle.getAbbreviation());
+        snapshot.put("jobTitleCode", mdJobTitle.getJobTitleCode());
+        snapshot.put("jobCategoryId", mdJobTitle.getJobCategoryId());
+        snapshot.put("jobCategoryName", mdJobTitle.getJobCategoryName());
+        snapshot.put("jobCategoryCode", mdJobTitle.getJobCategoryCode());
+        snapshot.put("maxPositionGradeId", mdJobTitle.getMaxPositionGradeId());
+        snapshot.put("maxPositionGradeName", mdJobTitle.getMaxPositionGradeName());
+        snapshot.put("minPositionGradeId", mdJobTitle.getMinPositionGradeId());
+        snapshot.put("minPositionGradeName", mdJobTitle.getMinPositionGradeName());
+        snapshot.put("effectiveDate", mdJobTitle.getEffectiveDate());
+        snapshot.put("positionSalaryGrade", mdJobTitle.getPositionSalaryGrade());
+        snapshot.put("description", mdJobTitle.getDescription());
+        snapshot.put("jobTitleState", mdJobTitle.getJobTitleState());
+        snapshot.put("srcSysCode", mdJobTitle.getSrcSysCode());
+        return snapshot;
     }
 
     /**
