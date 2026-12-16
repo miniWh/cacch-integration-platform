@@ -27,11 +27,13 @@ public class MdmDeptSyncController {
     /**
      * 触发一轮 iHR 部门全量同步（拉取 → 贴源 → 规范化 → 主档 → 事件 → 停用比对 → 核对）
      *
-     * <p>内部互斥：上一轮仍在执行中时拒绝触发（返回业务失败码）；
-     * 停用比对在拉取为空或存在失败时自动跳过（防误停用）。</p>
+     * <p>内部互斥：上一轮仍在执行中时拒绝触发，返回 {@code REQUEST_CONFLICT}(40003)；
+     * 拉取为空时跳过停用比对与一致性核对，本轮存在落库失败时同样跳过二者并推送企微告警（防误停用）。</p>
      *
-     * @return 本轮同步结果（totalCount / successCount / skipCount / failureCount /
-     * disabledCount / 一致性核对明细）
+     * @return 本轮同步结果（批次号 etlBatchNo + 逐部门落库统计 + 停用数 + 一致性核对明细；
+     * 守卫跳过时停用数为 0、核对明细为 null）
+     * @throws com.cacch.integration.common.exception.BizException 上一轮同步仍在执行中（40003）或
+     *                                                             部门清单拉取失败（整轮终止）时抛出
      */
     @PostMapping("/trigger")
     public Result<IMdmDeptSyncManager.DeptSyncResult> trigger() {
