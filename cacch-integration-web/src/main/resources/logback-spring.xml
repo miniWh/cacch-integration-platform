@@ -53,17 +53,25 @@
         </rollingPolicy>
     </appender>
 
-    <!-- ========== 测试 / 开发环境（spring.profiles.active=test） ========== -->
+    <!-- ========== 测试环境（spring.profiles.active=test） ========== -->
     <springProfile name="test">
         <logger name="com.cacch.integration" level="INFO"/>
-        <!-- MyBatis SQL 走 SLF4J，禁止 application.yml 中使用 StdOutImpl -->
-        <logger name="com.cacch.integration.mapper" level="DEBUG"/>
-        <logger name="org.apache.ibatis" level="DEBUG"/>
+        <!-- 测试环境不打印 SQL，SQL 仅在 local（本地开发）下输出 -->
+        <logger name="com.cacch.integration.mapper" level="INFO"/>
+        <logger name="org.apache.ibatis" level="INFO"/>
 
         <root level="INFO">
             <appender-ref ref="CONSOLE"/>
             <appender-ref ref="FILE"/>
         </root>
+    </springProfile>
+
+    <!-- ========== 本地开发（spring.profiles.active=test,local） ========== -->
+    <!-- 仅本地开发打印 MyBatis SQL；test / prod 均不输出 -->
+    <!-- 必须位于 test 块之后：同名 logger 按文档顺序处理，后定义的 level 生效 -->
+    <springProfile name="local">
+        <logger name="com.cacch.integration.mapper" level="DEBUG"/>
+        <logger name="org.apache.ibatis" level="DEBUG"/>
     </springProfile>
 
     <!-- ========== 生产环境（spring.profiles.active=prod） ========== -->
