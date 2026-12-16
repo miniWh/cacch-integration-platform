@@ -1,13 +1,16 @@
 package com.cacch.integration.common.constant.mdm;
 
 /**
- * 岗位主数据同步告警常量
+ * MDM 主数据同步告警文案常量 —— 部门 / 岗位 / 职级 / 职务共用
+ *
+ * <p>告警文案结构（批次号 + 阶段 + 明细行）跨子域一致，故阶段文案与长度上限统一收敛于此，
+ * 避免各子域重复维护相同字面量；子域差异仅体现在日志前缀 {@code {域}LogConstants.LOG_BIZ}。</p>
  *
  * @author hongfu_zhou@cacch.com
  */
-public final class MdmPositionAlertConstants {
+public final class MdmSyncAlertConstants {
 
-    private MdmPositionAlertConstants() {
+    private MdmSyncAlertConstants() {
     }
 
     /**
