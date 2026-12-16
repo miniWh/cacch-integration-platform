@@ -23,8 +23,8 @@ public interface MdmPositionEventMapper extends BaseMapper<MdmPositionEventDO> {
      * @param e 事件 DO（必须包含 eventId / eventType / changeLevel / positionId）
      * @return 受影响行数（冲突时 0）
      */
-    @Insert("INSERT INTO mdm_position_event (id, event_id, event_type, change_level, position_id, position_code, payload, etl_batch_no, status, created_at, updated_at, is_deleted) " +
-            "VALUES (#{e.id}, #{e.eventId}, #{e.eventType}, #{e.changeLevel}, #{e.positionId}, #{e.positionCode}, CAST(#{e.payload} AS JSONB), #{e.etlBatchNo}, #{e.status}, NOW(), NOW(), 0) " +
+    @Insert("INSERT INTO mdm_position_event (id, event_id, event_type, change_level, position_id, position_name, payload, etl_batch_no, status, created_at, updated_at, is_deleted) " +
+            "VALUES (#{e.id}, #{e.eventId}, #{e.eventType}, #{e.changeLevel}, #{e.positionId}, #{e.positionName}, CAST(#{e.payload} AS JSONB), #{e.etlBatchNo}, #{e.status}, NOW(), NOW(), 0) " +
             "ON CONFLICT (event_id) DO NOTHING")
     int insertIgnore(@Param("e") MdmPositionEventDO e);
 }
