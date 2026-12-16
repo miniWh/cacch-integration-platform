@@ -95,9 +95,10 @@ public interface MdmPositionConverter {
      * id 显式忽略（防止 MapStruct 同名隐式映射把 iHR 职位 ID 填入主键），
      * insert 时保持 null 由 MyBatis-Plus ASSIGN_ID 生成雪花主键。</p>
      *
-     * @param pos        iHR 职位实体 DTO
-     * @param srcSysCode 首次建档来源系统（如 IHR）
-     * @param mdmDeptId  翻译后的 mdm_dept.id（未命中时为 null；由 Service 层完成翻译后传入）
+     * @param pos           iHR 职位实体 DTO
+     * @param srcSysCode    首次建档来源系统（如 IHR）
+     * @param mdmDeptId     翻译后的 mdm_dept.id（未命中时为 null；由 Service 层完成翻译后传入）
+     * @param mdmJobTitleId 翻译后的 mdm_job_title.id（未命中时为 null；由 Service 层完成翻译后传入）
      */
     @BeanMapping(nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
     @Mapping(target = "id", ignore = true)
@@ -107,7 +108,7 @@ public interface MdmPositionConverter {
     @Mapping(target = "parentPositionId", expression = "java(nullIfBlank(pos.getParentId()))")
     @Mapping(target = "departmentId", source = "mdmDeptId")
     @Mapping(target = "departmentName", expression = "java(nullIfBlank(pos.getDepartmentName()))")
-    @Mapping(target = "jobTitleId", expression = "java(nullIfBlank(pos.getJobTitleId()))")
+    @Mapping(target = "jobTitleId", source = "mdmJobTitleId")
     @Mapping(target = "jobTitleName", expression = "java(nullIfBlank(pos.getJobTitleName()))")
     @Mapping(target = "positionGradeId", expression = "java(nullIfBlank(pos.getPositionGradeId()))")
     @Mapping(target = "positionGradeName", expression = "java(nullIfBlank(pos.getPositionGradeName()))")
@@ -115,7 +116,7 @@ public interface MdmPositionConverter {
     @Mapping(target = "capacity", source = "pos.capacity")
     @Mapping(target = "effectiveDate", expression = "java(nullIfBlank(pos.getEffectiveDate()))")
     @Mapping(target = "positionState", expression = "java(nullIfBlank(pos.getPositionState()))")
-    MdmPositionDO toNewMdPosition(IhrPosition pos, String srcSysCode, Long mdmDeptId);
+    MdmPositionDO toNewMdPosition(IhrPosition pos, String srcSysCode, Long mdmDeptId, Long mdmJobTitleId);
 
     /**
      * 更新 MdmPositionDO 可变属性（已有主档增量覆盖；srcSysCode / id 均保留不映射）
@@ -123,9 +124,10 @@ public interface MdmPositionConverter {
      * <p>id 显式忽略：防止 MapStruct 同名隐式映射用 iHR 职位 ID 覆写已有主键，
      * 导致 updateById 指向错误行。</p>
      *
-     * @param pos       iHR 职位实体 DTO
-     * @param mdmDeptId 翻译后的 mdm_dept.id（未命中时为 null）
-     * @param target    已按 src_ref 定位的 MdmPositionDO（含真实主键）
+     * @param pos           iHR 职位实体 DTO
+     * @param mdmDeptId     翻译后的 mdm_dept.id（未命中时为 null）
+     * @param mdmJobTitleId 翻译后的 mdm_job_title.id（未命中时为 null）
+     * @param target        已按 src_ref 定位的 MdmPositionDO（含真实主键）
      */
     @BeanMapping(nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
     @Mapping(target = "id", ignore = true)
@@ -134,7 +136,7 @@ public interface MdmPositionConverter {
     @Mapping(target = "parentPositionId", expression = "java(nullIfBlank(pos.getParentId()))")
     @Mapping(target = "departmentId", source = "mdmDeptId")
     @Mapping(target = "departmentName", expression = "java(nullIfBlank(pos.getDepartmentName()))")
-    @Mapping(target = "jobTitleId", expression = "java(nullIfBlank(pos.getJobTitleId()))")
+    @Mapping(target = "jobTitleId", source = "mdmJobTitleId")
     @Mapping(target = "jobTitleName", expression = "java(nullIfBlank(pos.getJobTitleName()))")
     @Mapping(target = "positionGradeId", expression = "java(nullIfBlank(pos.getPositionGradeId()))")
     @Mapping(target = "positionGradeName", expression = "java(nullIfBlank(pos.getPositionGradeName()))")
@@ -142,5 +144,5 @@ public interface MdmPositionConverter {
     @Mapping(target = "capacity", source = "pos.capacity")
     @Mapping(target = "effectiveDate", expression = "java(nullIfBlank(pos.getEffectiveDate()))")
     @Mapping(target = "positionState", expression = "java(nullIfBlank(pos.getPositionState()))")
-    void updateBasicInfo(IhrPosition pos, Long mdmDeptId, @MappingTarget MdmPositionDO target);
+    void updateBasicInfo(IhrPosition pos, Long mdmDeptId, Long mdmJobTitleId, @MappingTarget MdmPositionDO target);
 }

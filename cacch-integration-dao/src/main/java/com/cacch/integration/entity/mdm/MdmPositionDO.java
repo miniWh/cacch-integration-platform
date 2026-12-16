@@ -44,9 +44,9 @@ public class MdmPositionDO extends BaseDO {
     private String departmentName;
 
     /**
-     * 对应职务 ID
+     * 对应职务 ID（mdm_job_title.id，经 iHR 职务 UUID 翻译）
      */
-    private String jobTitleId;
+    private Long jobTitleId;
 
     /**
      * 对应职务名称

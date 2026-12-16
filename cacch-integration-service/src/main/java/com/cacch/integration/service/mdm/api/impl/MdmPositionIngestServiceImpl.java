@@ -4,6 +4,7 @@ import com.cacch.integration.common.constant.mdm.MdmCommonConstants;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.cacch.integration.common.constant.mdm.MdmDeptCommonConstants;
+import com.cacch.integration.common.constant.mdm.MdmJobTitleCommonConstants;
 import com.cacch.integration.common.constant.mdm.MdmPositionCommonConstants;
 import com.cacch.integration.common.constant.mdm.MdmEventConstants;
 import com.cacch.integration.common.constant.mdm.MdmPositionLogConstants;
@@ -12,6 +13,7 @@ import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.common.result.ResultCode;
 import com.cacch.integration.common.utils.mdm.MdmUtils;
 import com.cacch.integration.entity.mdm.MdmDeptSrcRefDO;
+import com.cacch.integration.entity.mdm.MdmJobTitleSrcRefDO;
 import com.cacch.integration.entity.mdm.MdmPositionDO;
 import com.cacch.integration.entity.mdm.MdmPositionEventDO;
 import com.cacch.integration.entity.mdm.MdmPositionSrcRefDO;
@@ -20,6 +22,7 @@ import com.cacch.integration.entity.mdm.OdsIhrPositionDO;
 import com.cacch.integration.entity.mdm.StgIhrPositionDO;
 import com.cacch.integration.integration.ihr.client.dto.IhrPosition;
 import com.cacch.integration.mapper.mdm.MdmDeptSrcRefMapper;
+import com.cacch.integration.mapper.mdm.MdmJobTitleSrcRefMapper;
 import com.cacch.integration.mapper.mdm.MdmPositionEventMapper;
 import com.cacch.integration.mapper.mdm.MdmPositionMapper;
 import com.cacch.integration.mapper.mdm.MdmPositionSrcRefMapper;
@@ -77,6 +80,7 @@ public class MdmPositionIngestServiceImpl implements IMdmPositionIngestService {
     private final MdmPositionConverter mdmPositionConverter;
     private final OdsIhrDeptMapper odsIhrDeptMapper;
     private final MdmDeptSrcRefMapper mdmDeptSrcRefMapper;
+    private final MdmJobTitleSrcRefMapper mdmJobTitleSrcRefMapper;
 
     @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRED, timeout = 30)
@@ -88,6 +92,8 @@ public class MdmPositionIngestServiceImpl implements IMdmPositionIngestService {
 
         // 0. 部门 ID 翻译：iHR departmentId(Long) → mdm_dept.id(BIGINT)，主档写入阶段使用
         Long mdmDeptId = translateDeptId(position.getDepartmentId());
+        // 0.1 职务 ID 翻译：iHR jobTitleId(UUID) → mdm_job_title.id(BIGINT)，主档写入阶段使用
+        Long mdmJobTitleId = translateJobTitleId(position.getJobTitleId());
 
         // 1. rowHash 比对 —— ODS 职责是完整源系统快照，哈希基于 ODS 侧字段（含 iHR 原始部门 ID）
         String positionScopeJson = toJson(position.getPositionScope());
@@ -117,7 +123,7 @@ public class MdmPositionIngestServiceImpl implements IMdmPositionIngestService {
         odsIhrPositionMapper.upsert(ods);
 
         // 4. mdm_position 主档 upsert（经 src_ref 定位唯一岗位；departmentId 存翻译后的 mdm_dept.id，
-        //    纯主数据语义；parentPositionId 存 UUID 不做自引用，乱序建档安全）
+        //    jobTitleId 存翻译后的 mdm_job_title.id，纯主数据语义；parentPositionId 存 UUID 不做自引用，乱序建档安全）
         MdmPositionSrcRefDO srcRef = mdmPositionSrcRefMapper.selectByBusinessKey(
                 MdmCommonConstants.SRC_SYS_CODE_IHR, MdmPositionCommonConstants.SRC_ENTITY_TYPE_POSITION,
                 positionUuid);
@@ -131,7 +137,7 @@ public class MdmPositionIngestServiceImpl implements IMdmPositionIngestService {
         Map<String, Object> beforeSnapshot;
         if (mdPosition == null) {
             mdPosition = mdmPositionConverter.toNewMdPosition(position, MdmCommonConstants.SRC_SYS_CODE_IHR,
-                    mdmDeptId);
+                    mdmDeptId, mdmJobTitleId);
             mdmPositionMapper.insert(mdPosition);
             eventType = MdmEventConstants.EVENT_TYPE_CREATE;
             changeLevel = MdmEventConstants.CHANGE_LEVEL_HIGH;
@@ -141,7 +147,7 @@ public class MdmPositionIngestServiceImpl implements IMdmPositionIngestService {
         } else {
             // 审计快照：必须在 updateBasicInfo 覆盖主档前捕获变更前值
             beforeSnapshot = toSnapshot(mdPosition);
-            mdmPositionConverter.updateBasicInfo(position, mdmDeptId, mdPosition);
+            mdmPositionConverter.updateBasicInfo(position, mdmDeptId, mdmJobTitleId, mdPosition);
             mdmPositionMapper.updateById(mdPosition);
             eventType = MdmEventConstants.EVENT_TYPE_UPDATE;
             changeLevel = MdmEventConstants.CHANGE_LEVEL_NORMAL;
@@ -417,6 +423,32 @@ public class MdmPositionIngestServiceImpl implements IMdmPositionIngestService {
             return null;
         }
         return deptRef.getDeptId();
+    }
+
+    /**
+     * 翻译 iHR jobTitleId → mdm_job_title.id
+     *
+     * <p>iHR 职务 ID 本身即 UUID，无需经 ODS 中间表，直接由 src_ref 反查：
+     * mdm_job_title_src_ref（IHR / JOB_TITLE / iHR 职务 UUID）→ job_title_id。
+     * 翻译失败（职务未同步 / 无主档映射）时返回 null，不抛异常——岗位落库降级继续，
+     * 更新场景由 Converter 的 IGNORE 策略保留主档原值。</p>
+     *
+     * @param ihrJobTitleUuid iHR 职务 UUID（null 或空白时直接返回 null）
+     * @return mdm_job_title.id（BIGINT）；未命中时为 null
+     */
+    private Long translateJobTitleId(String ihrJobTitleUuid) {
+        String jobTitleUuid = MdmUtils.nullIfBlank(ihrJobTitleUuid);
+        if (jobTitleUuid == null) {
+            return null;
+        }
+        MdmJobTitleSrcRefDO jobTitleRef = mdmJobTitleSrcRefMapper.selectByBusinessKey(
+                MdmCommonConstants.SRC_SYS_CODE_IHR, MdmJobTitleCommonConstants.SRC_ENTITY_TYPE_JOB_TITLE,
+                jobTitleUuid);
+        if (jobTitleRef == null) {
+            log.info("【{}】职务翻译终止, ihrJobTitleUuid={}, reason=mdm_job_title_src_ref 未命中", BIZ, jobTitleUuid);
+            return null;
+        }
+        return jobTitleRef.getJobTitleId();
     }
 
     /**
