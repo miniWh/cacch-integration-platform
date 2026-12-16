@@ -81,7 +81,10 @@ public class MdmPositionIngestServiceImpl implements IMdmPositionIngestService {
     @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRED, timeout = 30)
     public MdmIngestResultEnum ingestOne(IhrPosition position, String rawJson, String etlBatchNo) {
-        String positionUuid = position.getId();
+        String positionUuid = MdmUtils.nullIfBlank(position.getId());
+        if (positionUuid == null) {
+            throw new BizException(ResultCode.PARAM_MISSING, "iHR 岗位 uuid 为空，无法写入贴源层");
+        }
 
         // 0. 部门 ID 翻译：iHR departmentId(Long) → mdm_dept.id(BIGINT)，主档写入阶段使用
         Long mdmDeptId = translateDeptId(position.getDepartmentId());
@@ -125,15 +128,19 @@ public class MdmPositionIngestServiceImpl implements IMdmPositionIngestService {
         boolean mdExisted = mdPosition != null;
         String eventType;
         String changeLevel;
+        Map<String, Object> beforeSnapshot;
         if (mdPosition == null) {
             mdPosition = mdmPositionConverter.toNewMdPosition(position, MdmCommonConstants.SRC_SYS_CODE_IHR,
                     mdmDeptId);
             mdmPositionMapper.insert(mdPosition);
             eventType = MdmEventConstants.EVENT_TYPE_CREATE;
             changeLevel = MdmEventConstants.CHANGE_LEVEL_HIGH;
+            beforeSnapshot = null;
             log.info("【{}】新建岗位主档, positionId={}, ihrPositionUuid={}, batchNo={}",
                     BIZ, mdPosition.getId(), positionUuid, etlBatchNo);
         } else {
+            // 审计快照：必须在 updateBasicInfo 覆盖主档前捕获变更前值
+            beforeSnapshot = toSnapshot(mdPosition);
             mdmPositionConverter.updateBasicInfo(position, mdmDeptId, mdPosition);
             mdmPositionMapper.updateById(mdPosition);
             eventType = MdmEventConstants.EVENT_TYPE_UPDATE;
@@ -145,8 +152,8 @@ public class MdmPositionIngestServiceImpl implements IMdmPositionIngestService {
                 MdmCommonConstants.SRC_SYS_CODE_IHR, MdmPositionCommonConstants.SRC_ENTITY_TYPE_POSITION,
                 positionUuid);
 
-        // 5. 事件幂等插入
-        insertEvent(mdPosition, positionUuid, eventType, changeLevel, etlBatchNo, rowHash);
+        // 5. 事件幂等插入（payload 携带变更前后主档全量快照）
+        insertEvent(mdPosition, positionUuid, eventType, changeLevel, etlBatchNo, rowHash, beforeSnapshot);
 
         log.info("【{}】单岗位落库完成, ihrPositionUuid={}, positionId={}, eventType={}, mdExisted={}, batchNo={}",
                 BIZ, positionUuid, mdPosition.getId(), eventType, mdExisted, etlBatchNo);
@@ -173,8 +180,8 @@ public class MdmPositionIngestServiceImpl implements IMdmPositionIngestService {
             log.info("【{}】存活岗位集合为空, 跳过停用比对, reason=防止误停用全量, batchNo={}", BIZ, etlBatchNo);
             return 0;
         }
-        Map<Long, String> uuidByPositionId = loadIhrUuidMap();
         List<MdmPositionDO> mdmList = mdmPositionMapper.selectList(null);
+        Map<Long, String> uuidByPositionId = loadIhrUuidMap(mdmList.stream().map(MdmPositionDO::getId).toList());
         int disabled = 0;
         int alreadyDisabled = 0;
         for (MdmPositionDO mdPosition : mdmList) {
@@ -191,10 +198,12 @@ public class MdmPositionIngestServiceImpl implements IMdmPositionIngestService {
                 alreadyDisabled++;
                 continue;
             }
+            // 审计快照：停用前（ENABLE）状态
+            Map<String, Object> beforeSnapshot = toSnapshot(mdPosition);
             mdPosition.setPositionState(MdmPositionCommonConstants.POSITION_STATUS_DISABLED);
             mdmPositionMapper.updateById(mdPosition);
             insertEvent(mdPosition, positionUuid, MdmEventConstants.EVENT_TYPE_DISABLE,
-                    MdmEventConstants.CHANGE_LEVEL_HIGH, etlBatchNo, etlBatchNo);
+                    MdmEventConstants.CHANGE_LEVEL_HIGH, etlBatchNo, etlBatchNo, beforeSnapshot);
             disabled++;
             log.info("【{}】岗位停用完成, positionId={}, ihrPositionUuid={}, positionCode={}, batchNo={}",
                     BIZ, mdPosition.getId(), positionUuid, mdPosition.getPositionCode(), etlBatchNo);
@@ -205,14 +214,18 @@ public class MdmPositionIngestServiceImpl implements IMdmPositionIngestService {
     }
 
     /**
-     * 加载 iHR 域 src_ref 映射（positionId → iHR uuid，自动过滤逻辑删除）
+     * 加载 iHR 域 src_ref 映射（positionId → iHR uuid，按主档 id 集合查询）
      *
+     * @param positionIds 主档 id 集合（可为空）
      * @return positionId → iHR 岗位 uuid 映射；无映射时返回空 Map
      */
-    private Map<Long, String> loadIhrUuidMap() {
-        List<MdmPositionSrcRefDO> refs = mdmPositionSrcRefMapper.selectList(new LambdaQueryWrapper<MdmPositionSrcRefDO>()
-                .eq(MdmPositionSrcRefDO::getSrcSysCode, MdmCommonConstants.SRC_SYS_CODE_IHR)
-                .eq(MdmPositionSrcRefDO::getSrcEntityType, MdmPositionCommonConstants.SRC_ENTITY_TYPE_POSITION));
+    private Map<Long, String> loadIhrUuidMap(Collection<Long> positionIds) {
+        if (CollectionUtils.isEmpty(positionIds)) {
+            return new HashMap<>(0);
+        }
+        List<MdmPositionSrcRefDO> refs = mdmPositionSrcRefMapper.selectByPositionIds(
+                MdmCommonConstants.SRC_SYS_CODE_IHR,
+                MdmPositionCommonConstants.SRC_ENTITY_TYPE_POSITION, positionIds);
         Map<Long, String> map = new HashMap<>(refs.size() * 2);
         for (MdmPositionSrcRefDO ref : refs) {
             map.put(ref.getPositionId(), ref.getSrcEntityId());
@@ -228,7 +241,8 @@ public class MdmPositionIngestServiceImpl implements IMdmPositionIngestService {
      */
     @Override
     public PositionVerifyResult verifyWithOds() {
-        Map<Long, String> uuidByPositionId = loadIhrUuidMap();
+        List<MdmPositionDO> mdmList = mdmPositionMapper.selectList(null);
+        Map<Long, String> uuidByPositionId = loadIhrUuidMap(mdmList.stream().map(MdmPositionDO::getId).toList());
         List<OdsIhrPositionDO> odsList = odsIhrPositionMapper.selectList(null);
 
         Set<String> mdmUuids = new HashSet<>(uuidByPositionId.values());
@@ -241,7 +255,7 @@ public class MdmPositionIngestServiceImpl implements IMdmPositionIngestService {
         missingInMdm.removeAll(mdmUuids);
         List<String> missingInOds = new ArrayList<>(mdmUuids);
         missingInOds.removeAll(odsUuids);
-        return new PositionVerifyResult(uuidByPositionId.size(), odsList.size(), missingInMdm, missingInOds);
+        return new PositionVerifyResult(mdmList.size(), odsList.size(), missingInMdm, missingInOds);
     }
 
     /**
@@ -251,22 +265,29 @@ public class MdmPositionIngestServiceImpl implements IMdmPositionIngestService {
      * （内容不变的事件重复产生时幂等去重）；停用场景 idBasis 为 etlBatchNo
      * （同批次同岗位仅一条 DISABLE 事件）。</p>
      *
+     * <p>payload 结构：{@code {meta, before, after}}，before / after 为变更前后主档全量业务字段快照，
+     * 新建事件 before 为 null，供字段级审计追溯。</p>
+     *
      * @param mdPosition   岗位主档 DO（已落库，含 id）
      * @param positionUuid iHR 岗位 uuid（来源标识，经入参传递——主档本体不再存储）
      * @param eventType    事件类型（CREATE / UPDATE / DISABLE）
      * @param changeLevel  变更级别（HIGH / NORMAL）
      * @param etlBatchNo   ETL 批次号
      * @param idBasis      事件幂等键基础串（落库场景传 rowHash，停用场景传 etlBatchNo）
+     * @param before       变更前主档快照（新建事件传 null）
      */
     private void insertEvent(MdmPositionDO mdPosition, String positionUuid, String eventType, String changeLevel,
-                             String etlBatchNo, String idBasis) {
+                             String etlBatchNo, String idBasis, Map<String, Object> before) {
         Long positionId = mdPosition.getId();
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("positionId", positionId);
+        meta.put("positionUuid", positionUuid);
+        meta.put("etlBatchNo", etlBatchNo);
+
         Map<String, Object> payloadMap = new LinkedHashMap<>();
-        payloadMap.put("positionId", positionId);
-        payloadMap.put("positionUuid", positionUuid);
-        payloadMap.put("positionCode", mdPosition.getPositionCode());
-        payloadMap.put("positionName", mdPosition.getPositionName());
-        payloadMap.put("etlBatchNo", etlBatchNo);
+        payloadMap.put("meta", meta);
+        payloadMap.put("before", before);
+        payloadMap.put("after", toSnapshot(mdPosition));
 
         String payload;
         try {
@@ -283,7 +304,7 @@ public class MdmPositionIngestServiceImpl implements IMdmPositionIngestService {
         event.setEventType(eventType);
         event.setChangeLevel(changeLevel);
         event.setPositionId(positionId);
-        event.setPositionCode(mdPosition.getPositionCode());
+        event.setPositionName(mdPosition.getPositionName());
         event.setPayload(payload);
         event.setEtlBatchNo(etlBatchNo);
         event.setStatus(MdmEventConstants.EVENT_STATUS_PENDING);
@@ -292,6 +313,37 @@ public class MdmPositionIngestServiceImpl implements IMdmPositionIngestService {
             log.info("【{}】事件已存在, 幂等跳过, positionId={}, eventType={}, eventId={}",
                     BIZ, positionId, eventType, eventId);
         }
+    }
+
+    /**
+     * 构造主档审计快照（事件 payload 的 before / after 使用）
+     *
+     * <p>仅纳入业务字段与状态，剔除 id / 技术时间戳 / 逻辑删除标记等无审计价值字段；
+     * 字段顺序固定，便于人工比对。</p>
+     *
+     * @param mdPosition 岗位主档 DO（可为 null）
+     * @return 业务字段有序快照；入参为 null 时返回 null
+     */
+    private Map<String, Object> toSnapshot(MdmPositionDO mdPosition) {
+        if (mdPosition == null) {
+            return null;
+        }
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("positionCode", mdPosition.getPositionCode());
+        snapshot.put("positionName", mdPosition.getPositionName());
+        snapshot.put("parentPositionId", mdPosition.getParentPositionId());
+        snapshot.put("departmentId", mdPosition.getDepartmentId());
+        snapshot.put("departmentName", mdPosition.getDepartmentName());
+        snapshot.put("jobTitleId", mdPosition.getJobTitleId());
+        snapshot.put("jobTitleName", mdPosition.getJobTitleName());
+        snapshot.put("positionGradeId", mdPosition.getPositionGradeId());
+        snapshot.put("positionGradeName", mdPosition.getPositionGradeName());
+        snapshot.put("appliedRange", mdPosition.getAppliedRange());
+        snapshot.put("capacity", mdPosition.getCapacity());
+        snapshot.put("effectiveDate", mdPosition.getEffectiveDate());
+        snapshot.put("positionState", mdPosition.getPositionState());
+        snapshot.put("srcSysCode", mdPosition.getSrcSysCode());
+        return snapshot;
     }
 
     /**

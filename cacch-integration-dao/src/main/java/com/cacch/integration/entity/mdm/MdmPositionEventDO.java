@@ -24,7 +24,7 @@ public class MdmPositionEventDO extends MdmEventBaseDO {
     private Long positionId;
 
     /**
-     * 事件发生时职位编号（快照）
+     * 事件发生时职位名称（快照）
      */
-    private String positionCode;
+    private String positionName;
 }
