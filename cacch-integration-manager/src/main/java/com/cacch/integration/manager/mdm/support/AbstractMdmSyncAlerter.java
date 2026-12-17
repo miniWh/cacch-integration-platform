@@ -151,8 +151,8 @@ public abstract class AbstractMdmSyncAlerter implements MdmSyncAlerter {
     private void send(String content) {
         String finalContent = trimText(content, MdmSyncAlertConstants.ALERT_CONTENT_MAX_LENGTH);
         try {
-            // 接收人传 null：使用 wecom.message.default-users
-            weComMessageManager.sendText(null, logBiz, finalContent);
+            // 接收人传 null：使用 wecom.message.default-users；msgType 传 null：使用默认 markdown
+            weComMessageManager.sendMessage(null, logBiz, null, finalContent);
             log.info("【{}】告警已推送, content={}", logBiz, finalContent);
         } catch (Exception e) {
             log.info("【{}】告警推送终止, reason={}", logBiz, e.getMessage());

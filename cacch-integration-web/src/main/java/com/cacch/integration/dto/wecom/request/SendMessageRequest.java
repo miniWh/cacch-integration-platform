@@ -24,6 +24,11 @@ public class SendMessageRequest {
     private String biz;
 
     /**
+     * 消息类型：text 或 markdown；为空时默认 markdown
+     */
+    private String msgType;
+
+    /**
      * 消息内容
      */
     @NotBlank(message = "消息内容不能为空")

@@ -7,7 +7,8 @@ import lombok.Data;
 /**
  * 企微发送应用消息请求
  *
- * <p>首期仅支持 text 类型，未赋值字段不参与序列化。</p>
+ * <p>支持 text 与 markdown 两种类型，text 与 markdown 互斥赋值，
+ * 未赋值字段不参与序列化。</p>
  *
  * @author hongfu_zhou@cacch.com
  */
@@ -22,7 +23,7 @@ public class WeComMessageSendRequest {
     private String touser;
 
     /**
-     * 消息类型，固定为 text
+     * 消息类型：text 或 markdown
      */
     private String msgtype;
 
@@ -42,6 +43,11 @@ public class WeComMessageSendRequest {
     private TextBody text;
 
     /**
+     * markdown 消息体
+     */
+    private MarkdownBody markdown;
+
+    /**
      * 文本消息内容
      */
     @Data
@@ -51,6 +57,20 @@ public class WeComMessageSendRequest {
 
         /**
          * 消息内容，最长 2048 字节
+         */
+        private String content;
+    }
+
+    /**
+     * markdown 消息内容
+     */
+    @Data
+    @Builder
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public static class MarkdownBody {
+
+        /**
+         * markdown 内容，最长 4096 字节；仅企业微信客户端可见
          */
         private String content;
     }

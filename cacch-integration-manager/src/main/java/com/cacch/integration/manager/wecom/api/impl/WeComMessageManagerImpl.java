@@ -35,11 +35,11 @@ public class WeComMessageManagerImpl implements IWeComMessageManager {
     private final WeComMessageProperties weComMessageProperties;
 
     @Override
-    public WeComMessageSendResponse sendText(List<String> userIds, String biz, String content) {
+    public WeComMessageSendResponse sendMessage(List<String> userIds, String biz, String msgType, String content) {
         List<String> targets = weComMessageProperties.resolveUsers(userIds);
         String finalContent = buildContent(biz, content);
         return execute(targets, () ->
-                weComMessageService.sendText(resolveAccessToken(), weComMessageProperties.getAgentId(), targets, finalContent));
+                weComMessageService.sendMessage(resolveAccessToken(), weComMessageProperties.getAgentId(), targets, msgType, finalContent));
     }
 
     /**

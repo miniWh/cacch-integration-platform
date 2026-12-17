@@ -16,6 +16,31 @@ public final class WeComMessageConstants {
     public static final String MSG_TYPE_TEXT = "text";
 
     /**
+     * 消息类型 — markdown（仅企业微信客户端可见）
+     */
+    public static final String MSG_TYPE_MARKDOWN = "markdown";
+
+    /**
+     * 默认消息类型
+     */
+    public static final String DEFAULT_MSG_TYPE = MSG_TYPE_MARKDOWN;
+
+    /**
+     * text 消息内容字节上限
+     */
+    public static final int TEXT_MAX_BYTES = 2048;
+
+    /**
+     * markdown 消息内容字节上限
+     */
+    public static final int MARKDOWN_MAX_BYTES = 4096;
+
+    /**
+     * 超长截断后缀
+     */
+    public static final String TRUNCATED_SUFFIX = "…（内容过长已截断）";
+
+    /**
      * 默认是否保密消息：0 普通消息
      */
     public static final int DEFAULT_SAFE = 0;
