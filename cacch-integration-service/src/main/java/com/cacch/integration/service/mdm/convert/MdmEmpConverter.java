@@ -47,6 +47,14 @@ public interface MdmEmpConverter {
         return MdmUtils.nullIfBlank(value);
     }
 
+    /**
+     * 复制员工主档（事件 payload 的 before 快照使用，避免后续字段更新污染旧值）
+     *
+     * @param source 原主档 DO
+     * @return 主档副本；入参为 null 时返回 null
+     */
+    MdmEmpDO copyOf(MdmEmpDO source);
+
     // ==================== ODS 规范化 ====================
 
     /**
