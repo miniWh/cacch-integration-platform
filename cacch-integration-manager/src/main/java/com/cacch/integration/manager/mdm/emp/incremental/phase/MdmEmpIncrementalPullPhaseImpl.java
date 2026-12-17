@@ -79,31 +79,35 @@ public class MdmEmpIncrementalPullPhaseImpl implements IMdmEmpIncrementalPullPha
         log.info("【{}】开始本轮增量 Pull 入队, pullBatchNo={}, dates=[{}, {}]",
                 BIZ, pullBatchNo, today, yesterday);
 
-        AtomicInteger addCallCount = new AtomicInteger();
-        AtomicInteger updateCallCount = new AtomicInteger();
+        AtomicInteger addInserted = new AtomicInteger();
+        AtomicInteger addConflicted = new AtomicInteger();
+        AtomicInteger updateInserted = new AtomicInteger();
+        AtomicInteger updateConflicted = new AtomicInteger();
 
         CompletableFuture<Void> cfAdd = CompletableFuture.allOf(
-                runAdditionsAsync(today, pullBatchNo, addCallCount),
-                runAdditionsAsync(yesterday, pullBatchNo, addCallCount)
+                runAdditionsAsync(today, pullBatchNo, addInserted, addConflicted),
+                runAdditionsAsync(yesterday, pullBatchNo, addInserted, addConflicted)
         );
         CompletableFuture<Void> cfUpdIn = CompletableFuture.allOf(
-                runModificationsAsync(today, IhrStaffConstants.STAFF_STATUS_IN_SERVICE, pullBatchNo, updateCallCount),
-                runModificationsAsync(yesterday, IhrStaffConstants.STAFF_STATUS_IN_SERVICE, pullBatchNo, updateCallCount)
+                runModificationsAsync(today, IhrStaffConstants.STAFF_STATUS_IN_SERVICE, pullBatchNo, updateInserted, updateConflicted),
+                runModificationsAsync(yesterday, IhrStaffConstants.STAFF_STATUS_IN_SERVICE, pullBatchNo, updateInserted, updateConflicted)
         );
         CompletableFuture<Void> cfUpdQuit = CompletableFuture.allOf(
-                runModificationsAsync(today, IhrStaffConstants.STAFF_STATUS_QUIT, pullBatchNo, updateCallCount),
-                runModificationsAsync(yesterday, IhrStaffConstants.STAFF_STATUS_QUIT, pullBatchNo, updateCallCount)
+                runModificationsAsync(today, IhrStaffConstants.STAFF_STATUS_QUIT, pullBatchNo, updateInserted, updateConflicted),
+                runModificationsAsync(yesterday, IhrStaffConstants.STAFF_STATUS_QUIT, pullBatchNo, updateInserted, updateConflicted)
         );
 
         CompletableFuture.allOf(cfAdd, cfUpdIn, cfUpdQuit).join();
 
-        int totalCalls = addCallCount.get() + updateCallCount.get();
-        log.info("【{}】Pull 入队完成, pullBatchNo={}, iHR HTTP调用次数={}, 预计入队行>={}",
-                BIZ, pullBatchNo, totalCalls, totalCalls);
-        return new PullIncrementalResult(addCallCount.get(), 0, updateCallCount.get(), 0, pullBatchNo);
+        log.info("【{}】Pull 入队完成, pullBatchNo={}, 新增入队={}, 新增冲突={}, 变更入队={}, 变更冲突={}",
+                BIZ, pullBatchNo, addInserted.get(), addConflicted.get(),
+                updateInserted.get(), updateConflicted.get());
+        return new PullIncrementalResult(addInserted.get(), addConflicted.get(),
+                updateInserted.get(), updateConflicted.get(), pullBatchNo);
     }
 
-    private CompletableFuture<Void> runAdditionsAsync(LocalDate date, String pullBatchNo, AtomicInteger callCounter) {
+    private CompletableFuture<Void> runAdditionsAsync(LocalDate date, String pullBatchNo,
+                                                      AtomicInteger inserted, AtomicInteger conflicted) {
         return CompletableFuture.runAsync(() -> {
             List<String> staffIds = ihrStaffService.fetchAddedStaffIds(date);
             if (CollectionUtils.isEmpty(staffIds)) {
@@ -111,17 +115,22 @@ public class MdmEmpIncrementalPullPhaseImpl implements IMdmEmpIncrementalPullPha
                 return;
             }
             int enqueued = 0;
+            int conflict = 0;
             for (String staffId : staffIds) {
-                incrementalQueueService.enqueueOne(staffId, SOURCE_ADD, 0L, pullBatchNo);
-                enqueued++;
+                if (incrementalQueueService.enqueueOne(staffId, SOURCE_ADD, 0L, pullBatchNo) > 0) {
+                    enqueued++;
+                } else {
+                    conflict++;
+                }
             }
-            callCounter.incrementAndGet();
-            log.info("【{}】additions 入队完成, date={}, 入队={}", BIZ, date, enqueued);
+            inserted.addAndGet(enqueued);
+            conflicted.addAndGet(conflict);
+            log.info("【{}】additions 入队完成, date={}, 入队={}, 冲突={}", BIZ, date, enqueued, conflict);
         });
     }
 
-    private CompletableFuture<Void> runModificationsAsync(LocalDate date, String staffStatus,
-                                                          String pullBatchNo, AtomicInteger callCounter) {
+    private CompletableFuture<Void> runModificationsAsync(LocalDate date, String staffStatus, String pullBatchNo,
+                                                          AtomicInteger inserted, AtomicInteger conflicted) {
         return CompletableFuture.runAsync(() -> {
             List<IhrStaffModificationInfo> mods = ihrStaffService.fetchModifications(date, staffStatus);
             if (CollectionUtils.isEmpty(mods)) {
@@ -129,14 +138,19 @@ public class MdmEmpIncrementalPullPhaseImpl implements IMdmEmpIncrementalPullPha
                 return;
             }
             int enqueued = 0;
+            int conflict = 0;
             for (IhrStaffModificationInfo mod : mods) {
                 long lastUpdate = mod.getLastUpdate() != null ? mod.getLastUpdate() : 0L;
-                incrementalQueueService.enqueueOne(mod.getStaffId(), SOURCE_UPDATE, lastUpdate, pullBatchNo);
-                enqueued++;
+                if (incrementalQueueService.enqueueOne(mod.getStaffId(), SOURCE_UPDATE, lastUpdate, pullBatchNo) > 0) {
+                    enqueued++;
+                } else {
+                    conflict++;
+                }
             }
-            callCounter.incrementAndGet();
-            log.info("【{}】modifications 入队完成, date={}, staffStatus={}, 入队={}",
-                    BIZ, date, staffStatus, enqueued);
+            inserted.addAndGet(enqueued);
+            conflicted.addAndGet(conflict);
+            log.info("【{}】modifications 入队完成, date={}, staffStatus={}, 入队={}, 冲突={}",
+                    BIZ, date, staffStatus, enqueued, conflict);
         });
     }
 }
