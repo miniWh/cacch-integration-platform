@@ -71,6 +71,11 @@ public class MdmDeptIngestServiceImpl implements IMdmDeptIngestService {
     private static final String SAMPLE_SEP = "; ";
 
     /**
+     * 告警样例空值占位符（避免告警正文出现裸 null）
+     */
+    private static final String EMPTY_TEXT = "空";
+
+    /**
      * 静态 ObjectMapper —— 仅用于事件 payload 序列化
      */
     private static final ObjectMapper MAPPER = JsonMapper.builder().build();
@@ -395,7 +400,10 @@ public class MdmDeptIngestServiceImpl implements IMdmDeptIngestService {
     }
 
     /**
-     * 构造停发部门告警样例（deptCode(原因)，最多 {@link MdmDeptCommonConstants#DQ_SAMPLE_LIMIT} 条）
+     * 构造停发部门告警样例（每条含主数据 ID、iHR 源侧标识、部门编码 / 名称与原因，
+     * 最多 {@link MdmDeptCommonConstants#DQ_SAMPLE_LIMIT} 条）
+     *
+     * <p>空值统一显示为「空」，避免出现裸 null 无法定位记录。</p>
      *
      * @return 样例串；无停发部门时返回空串
      */
@@ -410,9 +418,25 @@ public class MdmDeptIngestServiceImpl implements IMdmDeptIngestService {
             if (!builder.isEmpty()) {
                 builder.append(SAMPLE_SEP);
             }
-            builder.append(mdDept.getDeptCode()).append('(').append(mdDept.getDqReason()).append(')');
+            builder.append("deptId=").append(textOf(mdDept.getId()))
+                    .append(", ihrDeptId=").append(textOf(mdDept.getIhrDeptId()))
+                    .append(", ihrUuid=").append(textOf(mdDept.getIhrDeptUuid()))
+                    .append(", deptCode=").append(textOf(mdDept.getDeptCode()))
+                    .append(", deptName=").append(textOf(mdDept.getDeptName()))
+                    .append(", parentDeptId=").append(textOf(mdDept.getParentDeptId()))
+                    .append(", reason=").append(textOf(mdDept.getDqReason()));
         }
         return builder.toString();
+    }
+
+    /**
+     * 告警样本文本化（null 或空串统一返回「空」）
+     *
+     * @param value 待文本化字段值
+     * @return 文本值；null 或空串返回 {@link #EMPTY_TEXT}
+     */
+    private String textOf(Object value) {
+        return value == null || String.valueOf(value).isEmpty() ? EMPTY_TEXT : String.valueOf(value);
     }
 
     /**

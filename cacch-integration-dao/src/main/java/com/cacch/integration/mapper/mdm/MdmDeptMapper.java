@@ -172,14 +172,25 @@ public interface MdmDeptMapper extends BaseMapper<MdmDeptDO> {
     /**
      * 查询指定质量标识的部门主档明细（告警样例用）
      *
+     * <p>附带 iHR 源侧标识：{@code ihr_dept_uuid} 取自 {@code mdm_dept_src_ref}（一个部门仅取一条），
+     * {@code ihr_dept_id} 取自 {@code ods_ihr_dept} 源快照；无映射时对应字段为 null，
+     * 便于告警正文定位到源系统记录。</p>
+     *
      * @param dqFlag 质量标识（0-正常 1-存在质量问题）
      * @param limit  最多返回条数
      * @return 部门主档列表；无匹配时返回空列表
      */
-    @Select("SELECT id, dept_code, dept_name, parent_dept_id, dept_type, dept_status, principal_emp_id, "
-            + "       sequence, src_sys_code, dq_flag, dq_reason, created_at, updated_at, is_deleted "
-            + "FROM mdm_dept "
-            + "WHERE is_deleted = 0 AND dq_flag = #{dqFlag} "
-            + "ORDER BY updated_at DESC, id DESC LIMIT #{limit}")
+    @Select("SELECT d.id, d.dept_code, d.dept_name, d.parent_dept_id, d.dept_type, d.dept_status, "
+            + "       d.principal_emp_id, d.sequence, d.src_sys_code, d.dq_flag, d.dq_reason, "
+            + "       d.created_at, d.updated_at, d.is_deleted, "
+            + "       r.src_entity_id AS ihr_dept_uuid, o.ihr_dept_id AS ihr_dept_id "
+            + "FROM mdm_dept d "
+            + "LEFT JOIN (SELECT DISTINCT ON (dept_id) dept_id, src_entity_id "
+            + "           FROM mdm_dept_src_ref "
+            + "           WHERE is_deleted = 0 AND src_sys_code = 'IHR' AND src_entity_type = 'DEPT' "
+            + "           ORDER BY dept_id, id) r ON r.dept_id = d.id "
+            + "LEFT JOIN ods_ihr_dept o ON o.ihr_dept_uuid = r.src_entity_id AND o.is_deleted = 0 "
+            + "WHERE d.is_deleted = 0 AND d.dq_flag = #{dqFlag} "
+            + "ORDER BY d.updated_at DESC, d.id DESC LIMIT #{limit}")
     List<MdmDeptDO> selectByDqFlag(@Param("dqFlag") int dqFlag, @Param("limit") int limit);
 }

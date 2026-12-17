@@ -77,4 +77,16 @@ public class MdmDeptDO extends BaseDO {
      */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String dqReason;
+
+    /**
+     * iHR 部门 UUID（非表字段，仅质量门禁告警样例查询填充）
+     */
+    @TableField(exist = false)
+    private String ihrDeptUuid;
+
+    /**
+     * iHR 部门 ID（非表字段，仅质量门禁告警样例查询填充）
+     */
+    @TableField(exist = false)
+    private String ihrDeptId;
 }
