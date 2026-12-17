@@ -128,18 +128,6 @@ public enum WebhookAlertEnum {
      */
     HEART_PO_SHEET_WRITE_FAILED("heart", "Heart 待建订单表格回写失败需人工介入", "待建订单表格回写", "heart-po-sheet-write", true),
     /**
-     * 人员增量 Pull 阶段异常
-     */
-    MDM_EMP_PULL("mdm", "人员增量 Pull 异常", "iHR增量Pull入队", "人员主数据拉取", true),
-    /**
-     * 人员增量 Process 阶段异常
-     */
-    MDM_EMP_PROCESS("mdm", "人员增量 Process 异常", "iHR增量Process落库", "人员主数据处理", true),
-    /**
-     * 人员增量 Process 阶段部分失败
-     */
-    MDM_EMP_PROCESS_PARTIAL("mdm", "人员增量 Process 部分失败", "iHR增量Process落库", "人员主数据处理", true),
-    /**
      * 用友 NC Token 获取失败
      */
     NC_TOKEN_FAILED("nc", "用友NC Token获取失败", "NC Token获取", "nc-token", true),
