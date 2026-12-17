@@ -29,7 +29,7 @@ public final class MdmEmpIngestResultRecorder {
                               MdmIngestResultEnum ingestResult) {
         switch (ingestResult) {
             case INGESTED -> result.recordSuccess(staffId);
-            case SKIPPED_UNCHANGED, SKIPPED_MISSING_IDCARD -> result.recordSkip(staffId, ingestResult.getDesc());
+            case SKIPPED_UNCHANGED -> result.recordSkip(staffId, ingestResult.getDesc());
             default -> {
                 log.info("【{}】未知落库结果按跳过处理, ihrStaffId={}, result={}", BIZ, staffId, ingestResult);
                 result.recordSkip(staffId, ingestResult.getDesc());

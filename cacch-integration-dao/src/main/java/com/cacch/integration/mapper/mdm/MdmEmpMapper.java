@@ -6,6 +6,7 @@ import com.cacch.integration.entity.mdm.MdmEmpDO;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.util.List;
 
@@ -120,4 +121,91 @@ public interface MdmEmpMapper extends BaseMapper<MdmEmpDO> {
             ORDER BY e.emp_no, t.level_no
             """)
     List<MdmEmpDeptLevelDO> selectDeptLevelsByEmpNo(@Param("empNo") String empNo);
+
+    /**
+     * 全量复算人员数据质量标识（轮末执行，按落库同一口径重算 dq_flag / dq_reason）
+     *
+     * <p>取数规则：mdm_emp → mdm_emp_src_ref（IHR/STAFF）→ ods_ihr_emp 最新快照；
+     * 引用翻译结果取最近一条任职（当前有效优先）的 dept_id / position_id。
+     * 仅更新 dq_flag 或 dq_reason 发生变化的行，返回受影响行数。</p>
+     *
+     * @return 质量标识发生变化的行数
+     */
+    @Update("""
+            WITH latest_assign AS (
+                SELECT DISTINCT ON (a.emp_id)
+                       a.emp_id, a.dept_id, a.position_id
+                FROM mdm_emp_org_assign a
+                WHERE a.is_deleted = 0
+                ORDER BY a.emp_id, (a.valid_to IS NULL) DESC, a.valid_from DESC NULLS LAST, a.id DESC
+            ),
+            staff_ods AS (
+                SELECT DISTINCT ON (r.emp_id)
+                       r.emp_id,
+                       o.ihr_staff_id, o.ihr_staff_no, o.ihr_staff_name, o.ihr_id_card,
+                       o.ihr_status, o.ihr_hire_date, o.ihr_dept_id, o.ihr_position_id
+                FROM mdm_emp_src_ref r
+                LEFT JOIN ods_ihr_emp o ON o.ihr_staff_id = r.src_entity_id AND o.is_deleted = 0
+                WHERE r.is_deleted = 0
+                  AND r.src_sys_code = 'IHR'
+                  AND r.src_entity_type = 'STAFF'
+                ORDER BY r.emp_id, o.updated_at DESC NULLS LAST
+            ),
+            judged AS (
+                SELECT e.id,
+                       CONCAT_WS('；',
+                           CASE WHEN btrim(COALESCE(s.ihr_staff_no, e.emp_no, '')) = ''
+                                THEN '工号为空' END,
+                           CASE WHEN btrim(COALESCE(s.ihr_staff_name, e.emp_name, '')) = ''
+                                THEN '姓名为空' END,
+                           CASE WHEN btrim(COALESCE(s.ihr_id_card, e.id_card, '')) = ''
+                                THEN '证件号缺失' END,
+                           CASE WHEN s.emp_id IS NULL OR s.ihr_staff_id IS NULL
+                                THEN '源数据缺失' END,
+                           CASE WHEN s.ihr_status IS NOT NULL
+                                 AND s.ihr_status NOT IN ('IN_SERVICE', 'QUIT')
+                                THEN '员工状态非法(' || s.ihr_status || ')' END,
+                           CASE WHEN s.ihr_status = 'IN_SERVICE' AND s.ihr_hire_date IS NULL
+                                THEN '在职无入职日期' END,
+                           CASE WHEN COALESCE(s.ihr_dept_id, '') <> '' AND a.dept_id IS NULL
+                                THEN '部门无法翻译(' || s.ihr_dept_id || ')' END,
+                           CASE WHEN COALESCE(s.ihr_position_id, '') <> '' AND a.position_id IS NULL
+                                THEN '岗位无法翻译(' || s.ihr_position_id || ')' END
+                       ) AS reason
+                FROM mdm_emp e
+                LEFT JOIN staff_ods s ON s.emp_id = e.id
+                LEFT JOIN latest_assign a ON a.emp_id = e.id
+                WHERE e.is_deleted = 0
+            )
+            UPDATE mdm_emp m
+            SET dq_flag = CASE WHEN COALESCE(j.reason, '') = '' THEN 0 ELSE 1 END,
+                dq_reason = NULLIF(j.reason, ''),
+                updated_at = NOW()
+            FROM judged j
+            WHERE m.id = j.id
+              AND (m.dq_flag IS DISTINCT FROM CASE WHEN COALESCE(j.reason, '') = '' THEN 0 ELSE 1 END
+                   OR m.dq_reason IS DISTINCT FROM NULLIF(j.reason, ''))
+            """)
+    int refreshQualityFlags();
+
+    /**
+     * 按质量标识查询人员主键集合（用于复算前后停发集合对比）
+     *
+     * @param dqFlag 质量标识：0-正常 1-存在质量问题
+     * @return 人员主键列表
+     */
+    @Select("SELECT id FROM mdm_emp WHERE is_deleted = 0 AND dq_flag = #{dqFlag}")
+    List<Long> selectIdsByDqFlag(@Param("dqFlag") int dqFlag);
+
+    /**
+     * 按质量标识查询人员样例（告警文案用）
+     *
+     * @param dqFlag 质量标识：0-正常 1-存在质量问题
+     * @param limit  返回条数上限
+     * @return 人员样例（仅填充 id / empNo / empName / dqReason）
+     */
+    @Select("SELECT id AS id, emp_no AS empNo, emp_name AS empName, dq_reason AS dqReason "
+            + "FROM mdm_emp WHERE is_deleted = 0 AND dq_flag = #{dqFlag} "
+            + "ORDER BY updated_at DESC, id DESC LIMIT #{limit}")
+    List<MdmEmpDO> selectByDqFlag(@Param("dqFlag") int dqFlag, @Param("limit") int limit);
 }

@@ -37,6 +37,11 @@ public class MdmEmpOrgAssignDO {
     private String orgCode;
 
     /**
+     * 部门内部主键（关联 mdm_dept.id，翻译失败为空）
+     */
+    private Long deptId;
+
+    /**
      * 组织名称（iHR departmentName）
      */
     private String orgName;
@@ -45,6 +50,11 @@ public class MdmEmpOrgAssignDO {
      * 职位编码（iHR positionId）
      */
     private String positionCode;
+
+    /**
+     * 岗位内部主键（关联 mdm_position.id，翻译失败为空）
+     */
+    private Long positionId;
 
     /**
      * 职位名称（iHR positionName）

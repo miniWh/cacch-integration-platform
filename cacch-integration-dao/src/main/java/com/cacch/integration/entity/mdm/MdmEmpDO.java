@@ -1,5 +1,7 @@
 package com.cacch.integration.entity.mdm;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.cacch.integration.entity.base.BaseDO;
 import lombok.Data;
@@ -85,7 +87,13 @@ public class MdmEmpDO extends BaseDO {
     private LocalDate probationEndDate;
 
     /**
-     * 首次建档来源系统：IHR / WECOM / OA ...
+     * 数据质量标记：0-正常 1-存在质量问题（停发事件）
      */
-    private String srcSysCode;
+    private Integer dqFlag;
+
+    /**
+     * 数据质量问题原因（dqFlag=1 时有值；质量恢复为正常时需要显式置空）
+     */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String dqReason;
 }

@@ -91,11 +91,9 @@ public interface MdmEmpConverter {
      * 构造 MdmEmpDO（首次建档时调用；id 由 MyBatis-Plus ASSIGN_ID 自动填充）
      *
      * @param basic         iHR 员工基本信息 DTO
-     * @param srcSysCode    首次建档来源系统（如 IHR）
      * @param firstHireDate 首次入职日期（Service 解析好传入）
      */
     @BeanMapping(nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
-    @Mapping(target = "srcSysCode", source = "srcSysCode")
     @Mapping(target = "firstHireDate", source = "firstHireDate")
     @Mapping(target = "empNo", expression = "java(nullIfBlank(basic.getStaffNo()))")
     @Mapping(target = "empName", expression = "java(nullIfBlank(basic.getStaffName()))")
@@ -109,7 +107,7 @@ public interface MdmEmpConverter {
     @Mapping(target = "idCard", expression = "java(nullIfBlank(basic.getIdCardNo()))")
     @Mapping(target = "probationEndDate", expression = "java(toLocalDate(basic.getProbationEndDate(), basic.getStaffId(), \"probationEndDate\"))")
     @Mapping(target = "leaveDate", expression = "java(toLocalDate(basic.getLeaveDate(), basic.getStaffId(), \"leaveDate\"))")
-    MdmEmpDO toNewMdEmp(IhrStaffBasicInfo basic, String srcSysCode, LocalDate firstHireDate);
+    MdmEmpDO toNewMdEmp(IhrStaffBasicInfo basic, LocalDate firstHireDate);
 
     /**
      * 更新 MdmEmpDO 基础人属性（已有主档增量覆盖）
@@ -141,6 +139,8 @@ public interface MdmEmpConverter {
      * @param basic         iHR 员工基本信息 DTO（departmentName / positionId / positionName 复用）
      * @param empId         关联 mdm_emp.id
      * @param orgCode       组织编码（ods_ihr_dept 映射出的部门编码；映射缺失时为部门 ID 字符串）
+     * @param deptId        部门内部主键（翻译失败为 null）
+     * @param positionId    岗位内部主键（翻译失败为 null）
      * @param assignStatus  任职状态常量
      * @param principalFlag 主任职标记
      * @param validFrom     生效起始日
@@ -150,6 +150,8 @@ public interface MdmEmpConverter {
     @BeanMapping(nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
     @Mapping(target = "empId", source = "empId")
     @Mapping(target = "orgCode", source = "orgCode")
+    @Mapping(target = "deptId", source = "deptId")
+    @Mapping(target = "positionId", source = "positionId")
     @Mapping(target = "orgName", expression = "java(nullIfBlank(basic.getDepartmentName()))")
     @Mapping(target = "positionCode", expression = "java(nullIfBlank(basic.getPositionId()))")
     @Mapping(target = "positionName", expression = "java(nullIfBlank(basic.getPositionName()))")
@@ -157,6 +159,6 @@ public interface MdmEmpConverter {
     @Mapping(target = "principalFlag", source = "principalFlag")
     @Mapping(target = "validFrom", source = "validFrom")
     @Mapping(target = "validTo", source = "validTo")
-    MdmEmpOrgAssignDO toAssign(IhrStaffBasicInfo basic, Long empId, String orgCode, String assignStatus,
-                               String principalFlag, LocalDate validFrom, LocalDate validTo);
+    MdmEmpOrgAssignDO toAssign(IhrStaffBasicInfo basic, Long empId, String orgCode, Long deptId, Long positionId,
+                               String assignStatus, String principalFlag, LocalDate validFrom, LocalDate validTo);
 }

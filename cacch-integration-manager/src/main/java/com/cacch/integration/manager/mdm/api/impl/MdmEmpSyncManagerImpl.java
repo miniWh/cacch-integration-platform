@@ -13,6 +13,7 @@ import com.cacch.integration.manager.mdm.emp.incremental.model.PullRunMode;
 import com.cacch.integration.manager.mdm.emp.incremental.support.MdmEmpIngestPrepareCoordinator;
 import com.cacch.integration.manager.mdm.emp.incremental.support.MdmEmpIngestResultRecorder;
 import com.cacch.integration.manager.mdm.emp.incremental.support.MdmEmpSyncExecutionGuard;
+import com.cacch.integration.manager.mdm.support.MdmEmpSyncAlerter;
 import com.cacch.integration.service.ihr.api.IIhrStaffService;
 import com.cacch.integration.service.mdm.api.IMdmEmpIngestService;
 import lombok.RequiredArgsConstructor;
@@ -43,6 +44,7 @@ public class MdmEmpSyncManagerImpl implements IMdmEmpSyncManager {
     private final MdmEmpIngestPrepareCoordinator ingestPrepareCoordinator;
     private final IIhrStaffService ihrStaffService;
     private final IMdmEmpIngestService mdmEmpIngestService;
+    private final MdmEmpSyncAlerter empSyncAlerter;
 
     @Override
     public BatchProcessResult<String> pullAndIngest() {
@@ -111,9 +113,33 @@ public class MdmEmpSyncManagerImpl implements IMdmEmpSyncManager {
             }
         }
 
+        backfillQuality(etlBatchNo);
+
         log.info("【{}】本轮拉取落库完成, batchNo={}, 总数={}, 成功={}, 跳过={}, 失败={}",
                 BIZ, etlBatchNo, result.getTotalCount(), result.getSuccessCount(),
                 result.getSkipCount(), result.getFailureCount());
         return result;
+    }
+
+    /**
+     * 轮末引用回填与质量复算 —— 回填任职行部门/岗位内部主键，复算质量标识并补发恢复者事件；
+     * 停发事件数大于 0 时触发告警，回填异常仅记录并告警，不影响本轮落库结果。
+     *
+     * @param etlBatchNo ETL 批次号
+     */
+    private void backfillQuality(String etlBatchNo) {
+        try {
+            IMdmEmpIngestService.EmpBackfillResult backfill = mdmEmpIngestService.backfillQuality(etlBatchNo);
+            log.info("【{}】轮末质量回填完成, batchNo={}, 引用回填={}, 恢复补发={}, 停发={}",
+                    BIZ, etlBatchNo, backfill.refilledCount(), backfill.restoredCount(), backfill.blockedCount());
+            if (backfill.blockedCount() > 0) {
+                empSyncAlerter.alertPublishBlocked(etlBatchNo,
+                        "停发事件数=" + backfill.blockedCount() + ", 样例=" + backfill.blockedSample());
+            }
+        } catch (Exception e) {
+            log.info("【{}】轮末质量回填终止, batchNo={}, reason={}", BIZ, etlBatchNo, e.getMessage());
+            log.error("【{}】轮末质量回填失败, batchNo={}", BIZ, etlBatchNo, e);
+            empSyncAlerter.alertBackfillFailure(etlBatchNo, e);
+        }
     }
 }

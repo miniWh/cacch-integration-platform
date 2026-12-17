@@ -6,9 +6,11 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.cacch.integration.common.constant.ihr.IhrStaffConstants;
 import com.cacch.integration.common.constant.mdm.MdmCommonConstants;
+import com.cacch.integration.common.constant.mdm.MdmEmpCommonConstants;
 import com.cacch.integration.common.constant.mdm.MdmEmpOrgAssignConstants;
 import com.cacch.integration.common.constant.mdm.MdmEmpEventConstants;
 import com.cacch.integration.common.constant.mdm.MdmEmpLogConstants;
+import com.cacch.integration.common.constant.mdm.MdmPositionCommonConstants;
 import com.cacch.integration.common.enums.mdm.MdmIngestResultEnum;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.common.result.ResultCode;
@@ -16,15 +18,19 @@ import com.cacch.integration.common.utils.mdm.MdmEmpUtils;
 import com.cacch.integration.entity.mdm.MdmEmpDO;
 import com.cacch.integration.entity.mdm.MdmEmpEventDO;
 import com.cacch.integration.entity.mdm.MdmEmpOrgAssignDO;
+import com.cacch.integration.entity.mdm.MdmDeptDO;
 import com.cacch.integration.entity.mdm.MdmEmpSrcRefDO;
+import com.cacch.integration.entity.mdm.MdmPositionSrcRefDO;
 import com.cacch.integration.entity.mdm.OdsIhrDeptDO;
 import com.cacch.integration.entity.mdm.OdsIhrEmpDO;
 import com.cacch.integration.entity.mdm.StgIhrEmpDO;
 import com.cacch.integration.integration.ihr.client.dto.IhrStaffBasicInfo;
+import com.cacch.integration.mapper.mdm.MdmDeptMapper;
 import com.cacch.integration.mapper.mdm.MdmEmpEventMapper;
 import com.cacch.integration.mapper.mdm.MdmEmpMapper;
 import com.cacch.integration.mapper.mdm.MdmEmpOrgAssignMapper;
 import com.cacch.integration.mapper.mdm.MdmEmpSrcRefMapper;
+import com.cacch.integration.mapper.mdm.MdmPositionSrcRefMapper;
 import com.cacch.integration.mapper.mdm.OdsIhrDeptMapper;
 import com.cacch.integration.mapper.mdm.OdsIhrEmpMapper;
 import com.cacch.integration.mapper.mdm.StgIhrEmpMapper;
@@ -45,18 +51,24 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 人员主数据（MDM）单员工落库 Service 实现
  *
  * <p>单员工事务粒度（纯 DB 操作，无 HTTP / Redis），由 Manager 编排调用。
- * 链路：stg 贴源 → rowHash 幂等短路 → ods upsert → 证件号质检 →
+ * 链路：引用翻译 → 数据质检 → rowHash 与 dqFlag 幂等短路 → stg 贴源 → ods upsert →
  * src_ref 匹配主档（src_sys_code + src_entity_id）→ mdm_emp upsert →
- * src_ref insertIgnore → 任职拉链 → mdm_emp_event。</p>
+ * src_ref insertIgnore → 任职拉链 → mdm_emp_event（质量异常时停发）。</p>
+ *
+ * <p>轮末 {@link #backfillQuality(String)} 回填任职引用、复算质量标识，
+ * 并对质量恢复正常的员工补发事件。</p>
  *
  * <p>主键策略：手写 SQL（stg / ods / mdm_emp_event / src_ref）由本类调用
  * {@link IdWorker#getId()} 预生成雪花主键；走 BaseMapper 的
@@ -75,6 +87,11 @@ public class MdmEmpIngestServiceImpl implements IMdmEmpIngestService {
      * rowHash / payload 构造用字段分隔符
      */
     private static final String FIELD_SEP = "|";
+
+    /**
+     * 数据质量问题原因分隔符
+     */
+    private static final String DQ_REASON_SEP = "；";
 
     /**
      * src_ref 匹配：来源系统编码与实体类型（IHR 员工域）
@@ -98,6 +115,8 @@ public class MdmEmpIngestServiceImpl implements IMdmEmpIngestService {
     private final MdmEmpOrgAssignMapper mdEmpOrgAssignMapper;
     private final MdmEmpEventMapper sysEventMapper;
     private final MdmEmpSrcRefMapper mdEmpSrcRefMapper;
+    private final MdmDeptMapper mdDeptMapper;
+    private final MdmPositionSrcRefMapper mdPositionSrcRefMapper;
     private final MdmEmpConverter mdmEmpConverter;
 
     @Override
@@ -105,17 +124,32 @@ public class MdmEmpIngestServiceImpl implements IMdmEmpIngestService {
     public MdmIngestResultEnum ingestOne(IhrStaffBasicInfo basic, String rawJson, String etlBatchNo) {
         String staffId = basic.getStaffId();
 
-        // 1. rowHash 比对 —— 未变化则幂等短路（不写贴源层，避免日度全量产生重复 stg 数据）
+        // 1. 行哈希 + 引用翻译 + 数据质检（质检结论参与幂等短路判断）
         String rowHash = buildRowHash(basic);
         OdsIhrEmpDO existing = odsIhrEmpMapper.selectOne(new LambdaQueryWrapper<OdsIhrEmpDO>()
                 .eq(OdsIhrEmpDO::getIhrStaffId, staffId)
                 .last("LIMIT 1"));
-        if (existing != null && rowHash.equals(existing.getRowHash())) {
-            log.info("【{}】ods 数据无变化, 幂等跳过后续处理（含贴源）, ihrStaffId={}, batchNo={}", BIZ, staffId, etlBatchNo);
+        OrgReference orgRef = resolveOrgReference(basic.getDepartmentId(), staffId);
+        Long mdmPositionId = resolvePositionId(basic.getPositionId(), staffId);
+        String dqReason = judgeQuality(basic, orgRef, mdmPositionId);
+        int dqFlag = StringUtils.hasText(dqReason) ? MdmEmpCommonConstants.DQ_FLAG_ABNORMAL : MdmEmpCommonConstants.DQ_FLAG_NORMAL;
+
+        // 2. src_ref 匹配主档（质量标识需与主档当前值比对，故先于短路查询）
+        MdmEmpSrcRefDO srcRef = mdEmpSrcRefMapper.selectByBusinessKey(
+                MdmCommonConstants.SRC_SYS_CODE_IHR, SRC_ENTITY_TYPE_STAFF, staffId);
+        MdmEmpDO mdEmp = srcRef == null ? null : mdEmpMapper.selectById(srcRef.getEmpId());
+
+        // 3. 幂等短路 —— 内容与质量标识均未变化（不写贴源层，避免日度全量产生重复 stg 数据）
+        if (existing != null && rowHash.equals(existing.getRowHash())
+                && mdEmp != null && Objects.equals(mdEmp.getDqFlag(), dqFlag)) {
+            log.info("【{}】ods 数据与质量标识均无变化, 幂等跳过后续处理（含贴源）, ihrStaffId={}, batchNo={}", BIZ, staffId, etlBatchNo);
             return MdmIngestResultEnum.SKIPPED_UNCHANGED;
         }
+        if (dqFlag == MdmEmpCommonConstants.DQ_FLAG_ABNORMAL) {
+            log.warn("【{}】数据质量异常, 主档照常落库并停发变更事件, ihrStaffId={}, staffNo={}, reason={}", BIZ, staffId, basic.getStaffNo(), dqReason);
+        }
 
-        // 2. stg 贴源（仅变更数据进入；同批次重复报文幂等吞掉）
+        // 4. stg 贴源（仅变更数据进入；同批次重复报文幂等吞掉）
         StgIhrEmpDO stg = new StgIhrEmpDO();
         stg.setId(IdWorker.getId());
         stg.setEtlBatchNo(etlBatchNo);
@@ -124,67 +158,61 @@ public class MdmEmpIngestServiceImpl implements IMdmEmpIngestService {
         stg.setHttpStatus(HttpStatus.OK.value());
         stgIhrEmpMapper.insertIgnore(stg);
 
-        // 3. 数据质检
-        boolean idCardMissing = !StringUtils.hasText(basic.getIdCardNo());
-        boolean quitWithoutLeave = IhrStaffConstants.STAFF_STATUS_QUIT.equals(basic.getStaffStatus())
-                && !StringUtils.hasText(basic.getLeaveDate());
-        if (idCardMissing) {
-            log.warn("【{}】证件号缺失, 无法建立主档（缺安全存储字段）, ihrStaffId={}, staffNo={}",
-                    BIZ, staffId, basic.getStaffNo());
-            log.info("【{}】质检致命项终止本员工主档与事件处理, ihrStaffId={}, batchNo={}", BIZ, staffId, etlBatchNo);
-        } else if (quitWithoutLeave) {
-            log.warn("【{}】离职状态但离职日期缺失, 置数据质量标记, ihrStaffId={}, staffNo={}",
-                    BIZ, staffId, basic.getStaffNo());
-            log.info("【{}】质检非致命项, 继续落库, ihrStaffId={}, batchNo={}", BIZ, staffId, etlBatchNo);
-        }
-
-        // 4. ods 规范化 upsert（verNo 递增）
+        // 5. ods 规范化 upsert（verNo 递增）
         OdsIhrEmpDO ods = mdmEmpConverter.toOds(basic, IdWorker.getId(), rowHash,
-                existing == null || existing.getVerNo() == null ? 1 : existing.getVerNo() + 1,
-                idCardMissing || quitWithoutLeave ? 1 : 0);
+                existing == null || existing.getVerNo() == null ? 1 : existing.getVerNo() + 1, dqFlag);
         odsIhrEmpMapper.upsert(ods);
 
-        if (idCardMissing) {
-            return MdmIngestResultEnum.SKIPPED_MISSING_IDCARD;
-        }
-
-        // 5. src_ref 匹配主档
-        //    先查 src_ref 拿 emp_id → 查 mdm_emp.id；无 src_ref 则主档不存在，走 INSERT
-        MdmEmpSrcRefDO srcRef = mdEmpSrcRefMapper.selectByBusinessKey(
-                MdmCommonConstants.SRC_SYS_CODE_IHR, SRC_ENTITY_TYPE_STAFF, staffId);
-        MdmEmpDO mdEmp = null;
-        if (srcRef != null) {
-            mdEmp = mdEmpMapper.selectOne(new LambdaQueryWrapper<MdmEmpDO>()
-                    .eq(MdmEmpDO::getId, srcRef.getEmpId())
-                    .last("LIMIT 1"));
-        }
+        // 6. mdm_emp 主档 upsert（落库即带质量标识，供事件门禁与轮末复算使用）
         boolean mdExisted = mdEmp != null;
         LocalDate enrollInDate = MdmEmpUtils.parseDate(basic.getEnrollInDate(), staffId, "enrollInDate");
         LocalDate probationEndDate = MdmEmpUtils.parseDate(basic.getProbationEndDate(), staffId, "probationEndDate");
         LocalDate leaveDate = MdmEmpUtils.parseDate(basic.getLeaveDate(), staffId, "leaveDate");
 
         if (mdEmp == null) {
-            // 首次建档：构造完整主档 DO
-            // 证件号明文存储，敏感字段对外查询/导出侧脱敏）
-            mdEmp = mdmEmpConverter.toNewMdEmp(basic, MdmCommonConstants.SRC_SYS_CODE_IHR, enrollInDate);
+            mdEmp = mdmEmpConverter.toNewMdEmp(basic, enrollInDate);
+            applyDerivedFields(mdEmp, dqFlag, dqReason);
             mdEmpMapper.insert(mdEmp);
-            log.info("【{}】新建主档, empId={}, ihrStaffId={}, batchNo={}", BIZ, mdEmp.getId(), staffId, etlBatchNo);
+            log.info("【{}】新建主档, empId={}, ihrStaffId={}, dqFlag={}, batchNo={}", BIZ, mdEmp.getId(), staffId, dqFlag, etlBatchNo);
         } else {
-            // 已有主档：增量覆盖可变属性字段（srcSysCode / firstHireDate 保留）
             mdmEmpConverter.updateBasicInfo(basic, mdEmp);
+            applyDerivedFields(mdEmp, dqFlag, dqReason);
             mdEmpMapper.updateById(mdEmp);
         }
 
-        // 6. src_ref 幂等插入（主档建立后立即建立映射，保证后续全链路可查）
-        mdEmpSrcRefMapper.insertIgnore(IdWorker.getId(), mdEmp.getId(),
-                MdmCommonConstants.SRC_SYS_CODE_IHR, SRC_ENTITY_TYPE_STAFF, staffId);
+        // 7. src_ref 幂等插入（主档建立后立即建立映射，保证后续全链路可查）
+        mdEmpSrcRefMapper.insertIgnore(IdWorker.getId(), mdEmp.getId(), MdmCommonConstants.SRC_SYS_CODE_IHR, SRC_ENTITY_TYPE_STAFF, staffId);
 
-        // 7. 任职拉链判定 + 事件产生
-        String eventType = resolveAssignAndEvent(mdEmp, basic, enrollInDate, probationEndDate, leaveDate, mdExisted, etlBatchNo, rowHash);
+        // 8. 任职拉链判定 + 事件产生（质量异常时事件在 insertEvent 内停发）
+        String eventType = resolveAssignAndEvent(mdEmp, basic, orgRef, mdmPositionId, enrollInDate,
+                probationEndDate, leaveDate, mdExisted, etlBatchNo, rowHash, dqFlag);
 
-        log.info("【{}】单员工落库完成, ihrStaffId={}, empId={}, eventType={}, mdExisted={}, batchNo={}",
-                BIZ, staffId, mdEmp.getId(), eventType, mdExisted, etlBatchNo);
+        log.info("【{}】单员工落库完成, ihrStaffId={}, empId={}, eventType={}, mdExisted={}, dqFlag={}, batchNo={}",
+                BIZ, staffId, mdEmp.getId(), eventType, mdExisted, dqFlag, etlBatchNo);
         return MdmIngestResultEnum.INGESTED;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRED, timeout = 30)
+    public EmpBackfillResult backfillQuality(String etlBatchNo) {
+        // 1. 回填任职行缺失的内部引用主键（部门 / 岗位晚到场景）
+        int refilled = mdEmpOrgAssignMapper.backfillReferences();
+
+        // 2. 复算前停发集合
+        List<Long> blockedBefore = mdEmpMapper.selectIdsByDqFlag(MdmEmpCommonConstants.DQ_FLAG_ABNORMAL);
+
+        // 3. 全量复算质量标识
+        int refreshed = mdEmpMapper.refreshQualityFlags();
+
+        // 4. 复算后停发集合 → 差集即质量恢复者
+        List<Long> blockedAfter = mdEmpMapper.selectIdsByDqFlag(MdmEmpCommonConstants.DQ_FLAG_ABNORMAL);
+        int reissued = reissueRestoredEvents(blockedBefore, blockedAfter, etlBatchNo);
+
+        // 5. 停发样例（告警文案）
+        String blockedSample = buildBlockedSample();
+        log.info("【{}】轮末质量回填完成, batchNo={}, 引用回填={}, 质量变更={}, 恢复补发={}, 停发={}",
+                BIZ, etlBatchNo, refilled, refreshed, reissued, blockedAfter.size());
+        return new EmpBackfillResult(refilled, reissued, blockedAfter.size(), blockedSample);
     }
 
     /**
@@ -259,20 +287,23 @@ public class MdmEmpIngestServiceImpl implements IMdmEmpIngestService {
      *
      * @param mdEmp            主档 DO（已落库，含 id）
      * @param basic            iHR 员工基本信息
+     * @param orgRef           解析后的组织引用（部门编码 + 部门内部主键）
+     * @param mdmPositionId    岗位内部主键（翻译失败为 null）
      * @param enrollInDate     解析后的入职日期（可为 null）
      * @param probationEndDate 解析后的试用结束日期（可为 null）
      * @param leaveDate        解析后的离职日期（可为 null）
      * @param mdExisted        主档是否已存在（区分 HIRE / REHIRE）
      * @param etlBatchNo       ETL 批次号
      * @param rowHash          行哈希（事件幂等键组成部分）
+     * @param dqFlag           质量标识（1-停发事件）
      * @return 事件类型（HIRE / REHIRE / LEAVE / TRANSFER / UPDATE）
      */
-    private String resolveAssignAndEvent(MdmEmpDO mdEmp, IhrStaffBasicInfo basic, LocalDate enrollInDate,
-                                         LocalDate probationEndDate, LocalDate leaveDate,
-                                         boolean mdExisted, String etlBatchNo, String rowHash) {
+    private String resolveAssignAndEvent(MdmEmpDO mdEmp, IhrStaffBasicInfo basic, OrgReference orgRef, Long mdmPositionId,
+                                         LocalDate enrollInDate, LocalDate probationEndDate, LocalDate leaveDate,
+                                         boolean mdExisted, String etlBatchNo, String rowHash, int dqFlag) {
         String staffId = basic.getStaffId();
         Long empId = mdEmp.getId();
-        String orgCode = resolveOrgCode(basic.getDepartmentId(), staffId);
+        String orgCode = orgRef.orgCode();
         String orgName = MdmUtils.nullIfBlank(basic.getDepartmentName());
         String positionCode = MdmUtils.nullIfBlank(basic.getPositionId());
         String positionName = MdmUtils.nullIfBlank(basic.getPositionName());
@@ -297,20 +328,20 @@ public class MdmEmpIngestServiceImpl implements IMdmEmpIngestService {
                 eventType = MdmEventConstants.EVENT_TYPE_UPDATE;
                 insertEvent(mdEmp, basic, eventType, MdmEventConstants.CHANGE_LEVEL_NORMAL,
                         lastEnded.getOrgCode(), lastEnded.getOrgName(), lastEnded.getPositionCode(), lastEnded.getPositionName(),
-                        lastEnded.getValidFrom(), lastEnded.getValidTo(), etlBatchNo, rowHash);
+                        lastEnded.getValidFrom(), lastEnded.getValidTo(), etlBatchNo, rowHash, dqFlag);
             } else {
                 // 首次同步即离职：开一行完整封口的任职行（validFrom=入职日, validTo=离职日）
-                insertAssign(empId, basic, orgCode, enrollInDate, probationEndDate, leaveDate, leaveDate);
+                insertAssign(empId, basic, orgRef, mdmPositionId, enrollInDate, probationEndDate, leaveDate, leaveDate);
                 eventType = MdmEmpEventConstants.EVENT_TYPE_LEAVE;
                 insertEvent(mdEmp, basic, eventType, MdmEventConstants.CHANGE_LEVEL_HIGH,
-                        orgCode, orgName, positionCode, positionName, enrollInDate, leaveDate, etlBatchNo, rowHash);
+                        orgCode, orgName, positionCode, positionName, enrollInDate, leaveDate, etlBatchNo, rowHash, dqFlag);
             }
         } else if (active == null) {
             // 新开任职（首次建档或再入职）
-            insertAssign(empId, basic, orgCode, enrollInDate, probationEndDate, leaveDate, null);
+            insertAssign(empId, basic, orgRef, mdmPositionId, enrollInDate, probationEndDate, leaveDate, null);
             eventType = mdExisted ? MdmEmpEventConstants.EVENT_TYPE_REHIRE : MdmEmpEventConstants.EVENT_TYPE_HIRE;
             insertEvent(mdEmp, basic, eventType, MdmEventConstants.CHANGE_LEVEL_HIGH,
-                    orgCode, orgName, positionCode, positionName, enrollInDate, null, etlBatchNo, rowHash);
+                    orgCode, orgName, positionCode, positionName, enrollInDate, null, etlBatchNo, rowHash, dqFlag);
         } else if (quit) {
             // 离职关链；离职日期缺失时保留有效行（validTo 语义为 NULL=当前有效）
             if (leaveDate != null) {
@@ -323,7 +354,7 @@ public class MdmEmpIngestServiceImpl implements IMdmEmpIngestService {
             eventType = MdmEmpEventConstants.EVENT_TYPE_LEAVE;
             insertEvent(mdEmp, basic, eventType, MdmEventConstants.CHANGE_LEVEL_HIGH,
                     active.getOrgCode(), active.getOrgName(), active.getPositionCode(), active.getPositionName(),
-                    active.getValidFrom(), leaveDate, etlBatchNo, rowHash);
+                    active.getValidFrom(), leaveDate, etlBatchNo, rowHash, dqFlag);
         } else if (!Objects.equals(active.getOrgCode(), orgCode)
                 || !Objects.equals(active.getPositionCode(), positionCode)) {
             // 调岗：以当天为调岗生效日，旧行关链 + 新开行（iHR 无调岗日期字段，SCD2 以批次日为界）
@@ -331,19 +362,25 @@ public class MdmEmpIngestServiceImpl implements IMdmEmpIngestService {
             active.setValidTo(transferDate);
             active.setAssignStatus(MdmEmpOrgAssignConstants.ASSIGN_STATUS_ENDED);
             mdEmpOrgAssignMapper.updateById(active);
-            insertAssign(empId, basic, orgCode, transferDate, probationEndDate, leaveDate, null);
+            insertAssign(empId, basic, orgRef, mdmPositionId, transferDate, probationEndDate, leaveDate, null);
             eventType = MdmEmpEventConstants.EVENT_TYPE_TRANSFER;
             insertEvent(mdEmp, basic, eventType, MdmEventConstants.CHANGE_LEVEL_NORMAL,
-                    orgCode, orgName, positionCode, positionName, transferDate, null, etlBatchNo, rowHash);
+                    orgCode, orgName, positionCode, positionName, transferDate, null, etlBatchNo, rowHash, dqFlag);
         } else {
-            // 属性更新：仅刷新当前行的组织/职位名称
+            // 属性更新：刷新当前行的组织/职位名称与内部引用
             active.setOrgName(orgName);
             active.setPositionName(positionName);
+            if (orgRef.deptId() != null) {
+                active.setDeptId(orgRef.deptId());
+            }
+            if (mdmPositionId != null) {
+                active.setPositionId(mdmPositionId);
+            }
             active.setAssignStatus(deriveAssignStatus(basic.getStaffStatus(), enrollInDate, probationEndDate, leaveDate));
             mdEmpOrgAssignMapper.updateById(active);
             eventType = MdmEventConstants.EVENT_TYPE_UPDATE;
             insertEvent(mdEmp, basic, eventType, MdmEventConstants.CHANGE_LEVEL_NORMAL,
-                    orgCode, orgName, positionCode, positionName, active.getValidFrom(), null, etlBatchNo, rowHash);
+                    orgCode, orgName, positionCode, positionName, active.getValidFrom(), null, etlBatchNo, rowHash, dqFlag);
         }
         return eventType;
     }
@@ -353,60 +390,194 @@ public class MdmEmpIngestServiceImpl implements IMdmEmpIngestService {
      *
      * @param empId            关联 mdm_emp.id
      * @param basic            iHR 员工基本信息（Converter 复用 departmentName / positionId / positionName）
-     * @param orgCode          组织编码（解析后的部门编码；映射缺失时为部门 ID 字符串）
+     * @param orgRef           解析后的组织引用（部门编码 + 部门内部主键）
+     * @param mdmPositionId    岗位内部主键（翻译失败时为 null）
      * @param validFrom        任职生效起始日（入职场景=入职日期；调岗场景=调岗生效日）
      * @param probationEndDate 解析后的试用结束日期
      * @param leaveDate        解析后的离职日期
      * @param validTo          任职生效截止日；null 表示当前有效（首次同步已离职场景传离职日形成完整封口行）
      */
-    private void insertAssign(Long empId, IhrStaffBasicInfo basic, String orgCode, LocalDate validFrom,
-                              LocalDate probationEndDate, LocalDate leaveDate, LocalDate validTo) {
-        MdmEmpOrgAssignDO assign = mdmEmpConverter.toAssign(basic, empId, orgCode,
+    private void insertAssign(Long empId, IhrStaffBasicInfo basic, OrgReference orgRef, Long mdmPositionId,
+                              LocalDate validFrom, LocalDate probationEndDate, LocalDate leaveDate, LocalDate validTo) {
+        MdmEmpOrgAssignDO assign = mdmEmpConverter.toAssign(basic, empId, orgRef.orgCode(), orgRef.deptId(), mdmPositionId,
                 deriveAssignStatus(basic.getStaffStatus(), validFrom, probationEndDate, leaveDate),
                 MdmEmpOrgAssignConstants.PRINCIPAL_FLAG_YES, validFrom, validTo);
         mdEmpOrgAssignMapper.insert(assign);
     }
 
     /**
-     * 解析任职组织编码 —— iHR departmentId 优先映射为部门编码（ods_ihr_dept.ihr_dept_id → department_code）
+     * 解析任职组织引用 —— iHR departmentId 优先映射为部门编码
+     * （ods_ihr_dept.ihr_dept_id → department_code），再按编码回查部门主档内部主键。
      *
      * <p>映射缺失（部门主数据未同步或 iHR 新增滞后）时回退部门 ID 字符串并打 INFO 提示，
-     * 不阻断员工落库。</p>
+     * 不阻断员工落库；部门主档尚未建立的场景 deptId 为 null，由轮末回填补齐。</p>
      *
      * @param departmentId iHR 部门 ID（Long，可为 null）
      * @param staffId      员工 ID（日志定位用）
-     * @return 部门编码；映射缺失时回退部门 ID 字符串；入参为空时返回 null
+     * @return 组织引用（编码回退部门 ID；内部主键可为 null；resolved 表示是否翻译成功）
      */
-    private String resolveOrgCode(Long departmentId, String staffId) {
+    private OrgReference resolveOrgReference(Long departmentId, String staffId) {
         String ihrDeptId = MdmEmpUtils.longToStringSafe(departmentId);
         if (!StringUtils.hasText(ihrDeptId)) {
-            return null;
+            return new OrgReference(null, null);
         }
         OdsIhrDeptDO odsDept = odsIhrDeptMapper.selectOne(new LambdaQueryWrapper<OdsIhrDeptDO>()
                 .eq(OdsIhrDeptDO::getIhrDeptId, ihrDeptId)
                 .last("LIMIT 1"));
         if (odsDept != null && StringUtils.hasText(odsDept.getDepartmentCode())) {
-            return odsDept.getDepartmentCode();
+            String orgCode = odsDept.getDepartmentCode();
+            return new OrgReference(orgCode, selectLatestDeptId(orgCode));
         }
         log.info("【{}】部门编码映射缺失, 回退部门ID, ihrStaffId={}, ihrDeptId={}", BIZ, staffId, ihrDeptId);
-        return ihrDeptId;
+        return new OrgReference(ihrDeptId, null);
     }
 
     /**
-     * 写入变更事件（幂等键冲突时静默吞掉）
+     * 按部门编码取部门主档 ID（部门晚到场景返回 null，由轮末回填补齐）。
+     *
+     * @param orgCode 部门编码
+     * @return 部门主档 ID（可为 null）
+     */
+    private Long selectLatestDeptId(String orgCode) {
+        MdmDeptDO dept = mdDeptMapper.selectOne(new LambdaQueryWrapper<MdmDeptDO>()
+                .eq(MdmDeptDO::getDeptCode, orgCode)
+                .orderByDesc(MdmDeptDO::getId)
+                .last("LIMIT 1"));
+        return dept == null ? null : dept.getId();
+    }
+
+    /**
+     * 解析岗位内部主键 —— 按 iHR 岗位 ID 查岗位映射（岗位晚到场景返回 null，由轮末回填补齐）。
+     *
+     * @param ihrPositionId iHR 岗位 ID（可为 null）
+     * @param staffId       员工 ID（日志定位用）
+     * @return 岗位主档 ID（可为 null）
+     */
+    private Long resolvePositionId(String ihrPositionId, String staffId) {
+        if (!StringUtils.hasText(ihrPositionId)) {
+            return null;
+        }
+        MdmPositionSrcRefDO positionRef = mdPositionSrcRefMapper.selectByBusinessKey(
+                MdmCommonConstants.SRC_SYS_CODE_IHR, MdmPositionCommonConstants.SRC_ENTITY_TYPE_POSITION, ihrPositionId);
+        if (positionRef == null) {
+            log.info("【{}】iHR 岗位未建立主档映射, 岗位内部主键留空, ihrStaffId={}, ihrPositionId={}",
+                    BIZ, staffId, ihrPositionId);
+            return null;
+        }
+        return positionRef.getPositionId();
+    }
+
+    /**
+     * 数据质检 —— 返回拼接后的异常原因串，空串表示质量正常。
+     *
+     * <p>离职但无离职日期按正常处理，不作为质量问题项。</p>
+     *
+     * @param basic         iHR 员工基本信息
+     * @param orgRef        解析后的组织引用
+     * @param mdmPositionId 岗位内部主键
+     * @return 异常原因串（空串表示正常）
+     */
+    private String judgeQuality(IhrStaffBasicInfo basic, OrgReference orgRef, Long mdmPositionId) {
+        List<String> reasons = new ArrayList<>();
+        if (!StringUtils.hasText(basic.getStaffNo())) {
+            reasons.add("工号为空");
+        }
+        if (!StringUtils.hasText(basic.getStaffName())) {
+            reasons.add("姓名为空");
+        }
+        if (!StringUtils.hasText(basic.getIdCardNo())) {
+            reasons.add("证件号缺失");
+        }
+        if (!StringUtils.hasText(basic.getStaffStatus())) {
+            reasons.add("源数据缺失");
+        } else if (!IhrStaffConstants.STAFF_STATUS_IN_SERVICE.equals(basic.getStaffStatus())
+                && !IhrStaffConstants.STAFF_STATUS_QUIT.equals(basic.getStaffStatus())) {
+            reasons.add("员工状态非法(" + basic.getStaffStatus() + ")");
+        }
+        if (IhrStaffConstants.STAFF_STATUS_IN_SERVICE.equals(basic.getStaffStatus())
+                && !StringUtils.hasText(basic.getEnrollInDate())) {
+            reasons.add("在职无入职日期");
+        }
+        if (StringUtils.hasText(MdmEmpUtils.longToStringSafe(basic.getDepartmentId())) && orgRef.deptId() == null) {
+            reasons.add("部门无法翻译(" + basic.getDepartmentId() + ")");
+        }
+        if (StringUtils.hasText(basic.getPositionId()) && mdmPositionId == null) {
+            reasons.add("岗位无法翻译(" + basic.getPositionId() + ")");
+        }
+        return String.join(DQ_REASON_SEP, reasons);
+    }
+
+    /**
+     * 写入派生字段（质量标识与质量原因）。
+     *
+     * @param mdEmp    员工主档 DO
+     * @param dqFlag   质量标识（0-正常，1-异常）
+     * @param dqReason 异常原因串（正常时置空）
+     */
+    private void applyDerivedFields(MdmEmpDO mdEmp, int dqFlag, String dqReason) {
+        mdEmp.setDqFlag(dqFlag);
+        mdEmp.setDqReason(StringUtils.hasText(dqReason) ? dqReason : null);
+    }
+
+    /**
+     * 写入变更事件（质量异常时停发；幂等键冲突时静默吞掉）
      *
      * <p>eventId = SHA-256(empId:eventType:rowHash)：内容不变的事件重复产生时
      * 幂等去重，真实内容变化（rowHash 变化）则生成新事件。</p>
+     *
+     * @param mdEmp        员工主档 DO
+     * @param basic        iHR 员工基本信息
+     * @param eventType    事件类型
+     * @param changeLevel  变更级别（HIGH / NORMAL）
+     * @param orgCode      组织编码
+     * @param orgName      组织名称
+     * @param positionCode 岗位编码
+     * @param positionName 岗位名称
+     * @param validFrom    任职生效日期
+     * @param validTo      任职失效日期
+     * @param etlBatchNo   ETL 批次号
+     * @param rowHash      行哈希（首发事件幂等键组成部分）
+     * @param dqFlag       质量标识（1-停发事件）
      */
     private void insertEvent(MdmEmpDO mdEmp, IhrStaffBasicInfo basic, String eventType, String changeLevel,
                              String orgCode, String orgName, String positionCode, String positionName,
-                             LocalDate validFrom, LocalDate validTo, String etlBatchNo, String rowHash) {
-        Long empId = mdEmp.getId();
+                             LocalDate validFrom, LocalDate validTo, String etlBatchNo, String rowHash, int dqFlag) {
+        if (dqFlag == MdmEmpCommonConstants.DQ_FLAG_ABNORMAL) {
+            log.info("【{}】数据质量异常, 停发变更事件, empId={}, eventType={}, batchNo={}",
+                    BIZ, mdEmp.getId(), eventType, etlBatchNo);
+            return;
+        }
+        persistEvent(mdEmp.getId(), mdEmp.getEmpNo(), mdEmp.getEmpName(), basic.getStaffStatus(),
+                eventType, changeLevel, orgCode, orgName, positionCode, positionName,
+                validFrom, validTo, etlBatchNo, rowHash);
+    }
+
+    /**
+     * 事件落库（幂等键冲突时静默吞掉）。
+     *
+     * @param empId        员工主档 ID
+     * @param empNo        工号
+     * @param empName      姓名
+     * @param staffStatus  员工状态
+     * @param eventType    事件类型
+     * @param changeLevel  变更级别
+     * @param orgCode      组织编码
+     * @param orgName      组织名称
+     * @param positionCode 岗位编码
+     * @param positionName 岗位名称
+     * @param validFrom    任职生效日期
+     * @param validTo      任职失效日期
+     * @param etlBatchNo   ETL 批次号
+     * @param idBasis      幂等键依据（首发用 rowHash，补发用 etlBatchNo）
+     */
+    private void persistEvent(Long empId, String empNo, String empName, String staffStatus, String eventType,
+                              String changeLevel, String orgCode, String orgName, String positionCode, String positionName,
+                              LocalDate validFrom, LocalDate validTo, String etlBatchNo, String idBasis) {
         Map<String, Object> payloadMap = new LinkedHashMap<>();
         payloadMap.put("empId", empId);
-        payloadMap.put("empNo", mdEmp.getEmpNo());
-        payloadMap.put("empName", mdEmp.getEmpName());
-        payloadMap.put("staffStatus", basic.getStaffStatus());
+        payloadMap.put("empNo", empNo);
+        payloadMap.put("empName", empName);
+        payloadMap.put("staffStatus", staffStatus);
         payloadMap.put("orgCode", orgCode);
         payloadMap.put("orgName", orgName);
         payloadMap.put("positionCode", positionCode);
@@ -423,14 +594,14 @@ public class MdmEmpIngestServiceImpl implements IMdmEmpIngestService {
             throw new BizException(ResultCode.SYSTEM_ERROR, "事件 payload 序列化失败");
         }
 
-        String eventId = MdmUtils.sha256Hex(empId + ":" + eventType + ":" + rowHash);
+        String eventId = MdmUtils.sha256Hex(empId + ":" + eventType + ":" + idBasis);
         MdmEmpEventDO event = new MdmEmpEventDO();
         event.setId(IdWorker.getId());
         event.setEventId(eventId);
         event.setEventType(eventType);
         event.setChangeLevel(changeLevel);
         event.setEmpId(empId);
-        event.setEmpNo(mdEmp.getEmpNo());
+        event.setEmpNo(empNo);
         event.setPayload(payload);
         event.setEtlBatchNo(etlBatchNo);
         event.setStatus(MdmEventConstants.EVENT_STATUS_PENDING);
@@ -439,6 +610,118 @@ public class MdmEmpIngestServiceImpl implements IMdmEmpIngestService {
             log.info("【{}】事件已存在, 幂等跳过, empId={}, eventType={}, eventId={}",
                     BIZ, empId, eventType, eventId);
         }
+    }
+
+    /**
+     * 质量恢复补发事件 —— 首发事件（无历史事件）按在职/离职取 HIRE / LEAVE + HIGH，
+     * 否则按 UPDATE + NORMAL；幂等键依据用批次号，保证同一批次重复执行结果一致。
+     *
+     * @param blockedBefore 复算前停发员工主键列表
+     * @param blockedAfter  复算后停发员工主键列表
+     * @param etlBatchNo    ETL 批次号（补发事件幂等键组成部分）
+     * @return 实际补发事件数
+     */
+    private int reissueRestoredEvents(List<Long> blockedBefore, List<Long> blockedAfter, String etlBatchNo) {
+        if (blockedBefore.isEmpty()) {
+            return 0;
+        }
+        Set<Long> stillBlocked = new HashSet<>(blockedAfter);
+        int reissued = 0;
+        for (Long empId : blockedBefore) {
+            if (stillBlocked.contains(empId)) {
+                continue;
+            }
+            MdmEmpDO mdEmp = mdEmpMapper.selectById(empId);
+            String staffId = loadStaffIdByEmpId(empId);
+            MdmEmpOrgAssignDO latest = selectLatestAssign(empId);
+            if (mdEmp == null || !StringUtils.hasText(staffId) || latest == null) {
+                log.info("【{}】质量恢复员工缺少主档/来源映射/任职行, 跳过补发事件, empId={}, ihrStaffId={}",
+                        BIZ, empId, staffId);
+                continue;
+            }
+            boolean quit = mdEmp.getLeaveDate() != null;
+            String staffStatus = quit ? IhrStaffConstants.STAFF_STATUS_QUIT : IhrStaffConstants.STAFF_STATUS_IN_SERVICE;
+            boolean firstPublish = sysEventMapper.countByEmpId(empId) == 0;
+            String eventType;
+            String changeLevel;
+            if (firstPublish) {
+                eventType = quit ? MdmEmpEventConstants.EVENT_TYPE_LEAVE : MdmEmpEventConstants.EVENT_TYPE_HIRE;
+                changeLevel = MdmEventConstants.CHANGE_LEVEL_HIGH;
+            } else {
+                eventType = MdmEventConstants.EVENT_TYPE_UPDATE;
+                changeLevel = MdmEventConstants.CHANGE_LEVEL_NORMAL;
+            }
+            persistEvent(empId, mdEmp.getEmpNo(), mdEmp.getEmpName(), staffStatus,
+                    eventType, changeLevel, latest.getOrgCode(), latest.getOrgName(),
+                    latest.getPositionCode(), latest.getPositionName(),
+                    latest.getValidFrom(), latest.getValidTo(), etlBatchNo, etlBatchNo);
+            reissued++;
+            log.info("【{}】质量恢复补发事件, empId={}, ihrStaffId={}, eventType={}, batchNo={}",
+                    BIZ, empId, staffId, eventType, etlBatchNo);
+        }
+        return reissued;
+    }
+
+    /**
+     * 按员工主档 ID 反查 iHR 员工标识。
+     *
+     * @param empId 员工主档 ID
+     * @return iHR 员工标识（无映射时为 null）
+     */
+    private String loadStaffIdByEmpId(Long empId) {
+        MdmEmpSrcRefDO srcRef = mdEmpSrcRefMapper.selectOne(new LambdaQueryWrapper<MdmEmpSrcRefDO>()
+                .eq(MdmEmpSrcRefDO::getEmpId, empId)
+                .eq(MdmEmpSrcRefDO::getSrcSysCode, MdmCommonConstants.SRC_SYS_CODE_IHR)
+                .eq(MdmEmpSrcRefDO::getSrcEntityType, SRC_ENTITY_TYPE_STAFF)
+                .last("LIMIT 1"));
+        return srcRef == null ? null : srcRef.getSrcEntityId();
+    }
+
+    /**
+     * 查询员工当前有效/最近一条任职行。
+     *
+     * @param empId 员工主档 ID
+     * @return 任职行（无任职记录时为 null）
+     */
+    private MdmEmpOrgAssignDO selectLatestAssign(Long empId) {
+        return mdEmpOrgAssignMapper.selectOne(new LambdaQueryWrapper<MdmEmpOrgAssignDO>()
+                .eq(MdmEmpOrgAssignDO::getEmpId, empId)
+                .orderByDesc(MdmEmpOrgAssignDO::getValidFrom)
+                .orderByDesc(MdmEmpOrgAssignDO::getId)
+                .last("LIMIT 1"));
+    }
+
+    /**
+     * 构造停发事件样例（每条含主数据 ID、iHR 源侧标识、工号 / 姓名与原因，
+     * 最多 {@link MdmEmpCommonConstants#DQ_SAMPLE_LIMIT} 条）
+     *
+     * <p>空值统一显示为「空」，避免出现裸 null 无法定位记录。</p>
+     *
+     * @return 样例串；无停发员工时返回空串
+     */
+    private String buildBlockedSample() {
+        List<MdmEmpDO> samples = mdEmpMapper.selectByDqFlag(MdmEmpCommonConstants.DQ_FLAG_ABNORMAL,
+                MdmEmpCommonConstants.DQ_SAMPLE_LIMIT);
+        if (samples.isEmpty()) {
+            return "";
+        }
+        return samples.stream()
+                .map(emp -> "empId=" + emp.getId()
+                        + ", ihrStaffId=" + blankToEmpty(loadStaffIdByEmpId(emp.getId()))
+                        + ", 工号=" + blankToEmpty(emp.getEmpNo())
+                        + ", 姓名=" + blankToEmpty(emp.getEmpName())
+                        + ", 原因=" + blankToEmpty(emp.getDqReason()))
+                .collect(Collectors.joining("; "));
+    }
+
+    /**
+     * 空值占位（告警文案用）
+     *
+     * @param value 原始值
+     * @return 非空原值，空值返回「空」
+     */
+    private static String blankToEmpty(String value) {
+        return StringUtils.hasText(value) ? value : "空";
     }
 
     /**
@@ -487,5 +770,14 @@ public class MdmEmpIngestServiceImpl implements IMdmEmpIngestService {
             return MdmEmpOrgAssignConstants.ASSIGN_STATUS_PROBATION;
         }
         return MdmEmpOrgAssignConstants.ASSIGN_STATUS_ACTIVE;
+    }
+
+    /**
+     * 组织引用（部门编码 + 部门内部主键）
+     *
+     * @param orgCode 部门编码（翻译失败时回退部门 ID 字符串）
+     * @param deptId  部门主档 ID（部门主数据未建立时为 null，由轮末回填补齐）
+     */
+    private record OrgReference(String orgCode, Long deptId) {
     }
 }

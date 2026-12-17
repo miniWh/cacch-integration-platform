@@ -16,25 +16,38 @@ public interface IMdmEmpIngestService {
     /**
      * 单员工落库（单员工事务粒度，纯 DB 操作）
      *
-     * <p>处理顺序：rowHash 比对幂等短路（未变化不写贴源）→ stg 贴源（幂等）→ ods upsert →
-     * 证件号质检 → mdm_emp 主档 upsert（按 idHash 识别自然人）→
+     * <p>处理顺序：rowHash 与质量标识比对幂等短路（未变化不写贴源）→ 引用翻译 →
+     * 数据质检 → stg 贴源（幂等）→ ods upsert → mdm_emp 主档 upsert →
      * 任职拉链判定（HIRE/REHIRE/LEAVE/TRANSFER/UPDATE）→ mdm_emp_event 幂等插入。</p>
      *
      * <p>幂等与质检规则：
      * <ul>
-     *     <li>rowHash 未变化：跳过后续所有处理（不写 stg 贴源层）</li>
-     *     <li>证件号缺失：致命项，stg/ods 落库后终止，不产主档与事件</li>
-     *     <li>离职无离职日期：置 dq_flag=1 后继续</li>
-     *     <li>事件幂等键 = SHA-256(mdCode:eventType:rowHash)，重复事件吞掉</li>
+     *     <li>rowHash 与 dqFlag 均未变化：跳过后续所有处理（不写 stg 贴源层）</li>
+     *     <li>数据质量异常：主档、来源映射、任职行照常写入，仅停发变更事件</li>
+     *     <li>离职无离职日期：按正常数据处理（非质量问题项）</li>
+     *     <li>事件幂等键 = SHA-256(empId:eventType:idBasis)，落库时 idBasis 为 rowHash，补发时为批次号</li>
      * </ul></p>
      *
      * @param basic      iHR 员工基本信息（非 null）
      * @param rawJson    iHR 原始响应报文原文（贴源用，可为 null）
      * @param etlBatchNo ETL 批次号（本轮拉取唯一）
-     * @return 落库结果（已落库 / 无变化跳过 / 证件号缺失跳过）
+     * @return 落库结果（已落库 / 无变化跳过）
      * @throws com.cacch.integration.common.exception.BizException DB 写入失败等不可恢复错误时抛出（事务回滚）
      */
     MdmIngestResultEnum ingestOne(IhrStaffBasicInfo basic, String rawJson, String etlBatchNo);
+
+    /**
+     * 轮末质量回填与恢复补发（全量同步批次结束后调用）
+     *
+     * <p>处理顺序：回填任职行缺失的部门/岗位内部主键 → 按落库同一口径全量复算
+     * mdm_emp.dq_flag/dq_reason → 对比复算前后的停发集合，对恢复正常的员工补发事件
+     * （首次发布按在职状态取 HIRE/LEAVE + HIGH，否则 UPDATE + NORMAL，幂等键以批次号为基准）
+     * → 取停发样例供告警使用。</p>
+     *
+     * @param etlBatchNo ETL 批次号（本轮拉取唯一，用于补发事件幂等键）
+     * @return 回填数量、恢复补发数量、停发数量与停发样例
+     */
+    EmpBackfillResult backfillQuality(String etlBatchNo);
 
     /**
      * 批量查询员工上一快照的部门 ID（ods_ihr_emp.ihr_dept_id）
@@ -58,4 +71,15 @@ public interface IMdmEmpIngestService {
      * @return staffId → 上一快照 ihr_position_id（iHR 职位 uuid）；无快照的员工不含 key
      */
     Map<String, String> findPrevPositionIdByStaffIds(Collection<String> staffIds);
+
+    /**
+     * 轮末质量回填结果
+     *
+     * @param refilledCount 任职行内部引用回填数量
+     * @param restoredCount 质量恢复并补发事件的员工数量
+     * @param blockedCount  复算后仍停发事件的员工数量
+     * @param blockedSample 停发样例（最多 5 条，供告警展示）
+     */
+    record EmpBackfillResult(int refilledCount, int restoredCount, int blockedCount, String blockedSample) {
+    }
 }

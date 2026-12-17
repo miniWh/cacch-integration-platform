@@ -5,6 +5,7 @@ import com.cacch.integration.entity.mdm.MdmEmpEventDO;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 /**
  * 人员主数据变更事件 Mapper
@@ -27,4 +28,13 @@ public interface MdmEmpEventMapper extends BaseMapper<MdmEmpEventDO> {
             "VALUES (#{e.id}, #{e.eventId}, #{e.eventType}, #{e.changeLevel}, #{e.empId}, #{e.empNo}, CAST(#{e.payload} AS JSONB), #{e.etlBatchNo}, #{e.status}, NOW(), NOW(), 0) " +
             "ON CONFLICT (event_id) DO NOTHING")
     int insertIgnore(@Param("e") MdmEmpEventDO e);
+
+    /**
+     * 统计人员已发布事件数（判定首次发布 / 后续更新）
+     *
+     * @param empId 人员主档主键
+     * @return 事件条数
+     */
+    @Select("SELECT COUNT(1) FROM mdm_emp_event WHERE emp_id = #{empId} AND is_deleted = 0")
+    int countByEmpId(@Param("empId") Long empId);
 }
