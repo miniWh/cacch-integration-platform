@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * <p>固化全量同步编排流程（子类不得改变顺序）：
  * 互斥（防重入）→ 生成批次号 → 拉取源系统全量 → 空清单守卫 → 逐条落库（逐条隔离失败）
- * → 失败守卫 → 停用比对 → ods/mdm 一致性核对 → 汇总日志。</p>
+ * → 轮末钩子（可选）→ 失败守卫 → 停用比对 → ods/mdm 一致性核对 → 汇总日志。</p>
  *
  * <p>双守卫语义：源系统返回空清单时跳过停用比对（防源系统异常返回空导致误停用全量）；
  * 本轮存在落库失败时跳过停用比对与核对（防个别数据失败被误判为已删除）。</p>
@@ -121,6 +121,9 @@ public abstract class AbstractMdmFullSyncManager<S, V, R> {
             }
         }
 
+        // 轮末钩子（默认空实现）：引用回填、质量门禁复算等需整批数据到齐后才能执行的收尾动作
+        doAfterIngest(etlBatchNo);
+
         // 停用比对与一致性核对（守卫：本轮存在落库失败时整体跳过，防个别数据失败被误判为已删除）
         int disabledCount = 0;
         V verify = null;
@@ -177,6 +180,32 @@ public abstract class AbstractMdmFullSyncManager<S, V, R> {
             alerter().alertVerifyWithOdsFailure(etlBatchNo, e);
             throw e;
         }
+    }
+
+    /**
+     * 执行轮末钩子，异常时告警但不抛出（不影响同步结果语义）
+     *
+     * @param etlBatchNo ETL 批次号
+     */
+    private void doAfterIngest(String etlBatchNo) {
+        try {
+            afterIngest(etlBatchNo);
+        } catch (RuntimeException e) {
+            log.info("【{}】轮末钩子终止, batchNo={}, reason={}", bizName(), etlBatchNo, e.getMessage());
+            log.error("【{}】轮末钩子执行失败, batchNo={}", bizName(), etlBatchNo, e);
+            alerter().alertBackfillFailure(etlBatchNo, e);
+        }
+    }
+
+    /**
+     * 轮末钩子 —— 逐条落库结束后、失败守卫与停用比对之前调用（默认空实现）
+     *
+     * <p>典型用途：引用回填、数据质量门禁复算等需要整批数据到齐后才能执行的收尾动作。
+     * 执行异常由模板兜底（记 ERROR + 告警），不改变本轮同步结果与异常语义。</p>
+     *
+     * @param etlBatchNo ETL 批次号
+     */
+    protected void afterIngest(String etlBatchNo) {
     }
 
     /**

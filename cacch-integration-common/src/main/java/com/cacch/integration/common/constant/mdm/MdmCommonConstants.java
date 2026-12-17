@@ -22,6 +22,11 @@ public final class MdmCommonConstants {
     public static final String SRC_SYS_CODE_IHR = "IHR";
 
     /**
+     * 源系统实体类型：员工（src_ref 映射用，跨子域共用）
+     */
+    public static final String SRC_ENTITY_TYPE_STAFF = "STAFF";
+
+    /**
      * ETL 批次号时间格式（精确到毫秒，保证单轮批次唯一）
      */
     private static final DateTimeFormatter BATCH_NO_FMT = DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS");

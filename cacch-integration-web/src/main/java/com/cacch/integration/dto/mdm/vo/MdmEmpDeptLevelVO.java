@@ -36,9 +36,9 @@ public class MdmEmpDeptLevelVO {
     private String deptName;
 
     /**
-     * 部门负责人 ID（iHR staffId）
+     * 部门负责人 ID（mdm_emp.id）
      */
-    private String principalStaffId;
+    private Long principalEmpId;
 
     /**
      * 部门负责人编号

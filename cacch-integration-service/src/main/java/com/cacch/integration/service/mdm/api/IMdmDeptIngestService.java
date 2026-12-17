@@ -18,10 +18,11 @@ public interface IMdmDeptIngestService {
      *
      * <p>幂等规则：
      * <ul>
-     *     <li>rowHash 未变化：跳过后续所有处理（不写 stg 贴源层）</li>
-     *     <li>事件幂等键 = SHA-256(deptUuid:eventType:rowHash)，重复事件吞掉</li>
-     *     <li>parentDeptCode 直接存 iHR parentDepartmentCode，不做主键自引用，
-     *         父部门晚于子部门到达（乱序建档）不阻断落库</li>
+     *     <li>rowHash 与数据质量标识均未变化：跳过后续所有处理（不写 stg 贴源层）</li>
+     *     <li>事件幂等键 = SHA-256(deptUuid:eventType:idBasis)，重复事件重置为待消费</li>
+     *     <li>主档只存主数据侧标识：iHR parentDepartmentCode 翻译为 parentDeptId（mdm_dept.id），
+     *         iHR staffId 经员工来源映射翻译为 principalEmpId（mdm_emp.id），翻译不到置空</li>
+     *     <li>数据质量不达标（dqFlag=1）只停发事件，主档与来源映射照常写入</li>
      * </ul></p>
      *
      * @param dept       iHR 部门实体（非 null，须包含 uuid）
@@ -56,6 +57,35 @@ public interface IMdmDeptIngestService {
      * @return 核对结果（两侧数量 + 双向缺失 uuid 列表）
      */
     DeptVerifyResult verifyWithOds();
+
+    /**
+     * 引用回填与数据质量门禁复算（全量同步轮末调用）
+     *
+     * <p>处理三件事：
+     * <ol>
+     *     <li>引用回填：按 ods 源快照补齐主档为空的上级部门 ID / 负责人 ID，
+     *         解决同批次父子部门乱序到达、负责人主档晚于部门建档</li>
+     *     <li>质量复算：按落库同一口径重算 {@code dq_flag} / {@code dq_reason}</li>
+     *     <li>恢复补发：质量由异常转正常的部门补发变更事件（事件幂等键含批次号，
+     *         重复补发不会被吞掉）；由正常转异常的只停发事件，等待人工修正</li>
+     * </ol></p>
+     *
+     * @param etlBatchNo ETL 批次号（补发事件幂等键组成部分）
+     * @return 回填与门禁结果
+     * @throws com.cacch.integration.common.exception.BizException DB 写入失败或事件 payload 序列化失败时抛出（事务回滚）
+     */
+    DeptBackfillResult backfillReferences(String etlBatchNo);
+
+    /**
+     * 引用回填与数据质量门禁结果
+     *
+     * @param refilledCount 本轮补齐上级部门 / 负责人引用的记录数
+     * @param restoredCount 本轮质量恢复并补发事件的记录数
+     * @param blockedCount  仍处于停发状态（dqFlag=1）的记录数
+     * @param blockedSample 停发明细样例（{@code deptCode(原因)}，以「; 」分隔；无停发时为空串）
+     */
+    record DeptBackfillResult(int refilledCount, int restoredCount, int blockedCount, String blockedSample) {
+    }
 
     /**
      * 一致性核对结果

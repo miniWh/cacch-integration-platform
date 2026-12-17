@@ -19,7 +19,27 @@ public final class MdmDeptCommonConstants {
     public static final String SRC_ENTITY_TYPE_DEPT = "DEPT";
 
     /**
+     * 部门启用状态
+     */
+    public static final String DEPT_STATUS_ENABLED = "ENABLE";
+
+    /**
      * 部门停用状态
      */
     public static final String DEPT_STATUS_DISABLED = "DISABLE";
+
+    /**
+     * 数据质量标识：正常（允许发布变更事件）
+     */
+    public static final int DQ_FLAG_NORMAL = 0;
+
+    /**
+     * 数据质量标识：存在质量问题（停发变更事件，等待人工修正）
+     */
+    public static final int DQ_FLAG_ABNORMAL = 1;
+
+    /**
+     * 数据质量问题告警样例条数上限
+     */
+    public static final int DQ_SAMPLE_LIMIT = 5;
 }

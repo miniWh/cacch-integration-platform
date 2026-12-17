@@ -1,11 +1,11 @@
 package com.cacch.integration.service.mdm.api.impl;
 
-import com.cacch.integration.common.constant.mdm.MdmCommonConstants;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import com.cacch.integration.common.constant.mdm.MdmCommonConstants;
 import com.cacch.integration.common.constant.mdm.MdmDeptCommonConstants;
-import com.cacch.integration.common.constant.mdm.MdmEventConstants;
 import com.cacch.integration.common.constant.mdm.MdmDeptLogConstants;
+import com.cacch.integration.common.constant.mdm.MdmEventConstants;
 import com.cacch.integration.common.enums.mdm.MdmIngestResultEnum;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.common.result.ResultCode;
@@ -30,6 +30,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.CollectionUtils;
+import org.springframework.util.StringUtils;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -60,6 +61,16 @@ public class MdmDeptIngestServiceImpl implements IMdmDeptIngestService {
     private static final String FIELD_SEP = "|";
 
     /**
+     * 数据质量问题原因分隔符
+     */
+    private static final String DQ_REASON_SEP = "；";
+
+    /**
+     * 告警样例条目分隔符
+     */
+    private static final String SAMPLE_SEP = "; ";
+
+    /**
      * 静态 ObjectMapper —— 仅用于事件 payload 序列化
      */
     private static final ObjectMapper MAPPER = JsonMapper.builder().build();
@@ -76,17 +87,29 @@ public class MdmDeptIngestServiceImpl implements IMdmDeptIngestService {
     public MdmIngestResultEnum ingestOne(IhrDepartment dept, String rawJson, String etlBatchNo) {
         String deptUuid = dept.getUuid();
 
-        // 1. rowHash 比对 —— 未变化则幂等短路（不写贴源层，避免每轮同步产生重复 stg 数据）
+        // 1. 定位已有记录 —— ods 行哈希用于变更短路，mdm 主档用于质量标识比对
         String rowHash = buildRowHash(dept);
         OdsIhrDeptDO existing = odsIhrDeptMapper.selectOne(new LambdaQueryWrapper<OdsIhrDeptDO>()
                 .eq(OdsIhrDeptDO::getIhrDeptUuid, deptUuid)
                 .last("LIMIT 1"));
-        if (existing != null && rowHash.equals(existing.getRowHash())) {
-            log.info("【{}】ods 数据无变化, 幂等跳过后续处理（含贴源）, ihrDeptUuid={}, batchNo={}", BIZ, deptUuid, etlBatchNo);
+        MdmDeptSrcRefDO srcRef = mdmDeptSrcRefMapper.selectByBusinessKey(
+                MdmCommonConstants.SRC_SYS_CODE_IHR, MdmDeptCommonConstants.SRC_ENTITY_TYPE_DEPT, deptUuid);
+        MdmDeptDO mdDept = srcRef == null ? null : mdmDeptMapper.selectById(srcRef.getDeptId());
+
+        // 2. 源标识翻译（主档只存主数据侧引用）与数据质量判定
+        Long parentDeptId = resolveParentDeptId(dept.getParentDepartmentCode());
+        Long principalEmpId = resolvePrincipalEmpId(dept.getPrincipalStaffId());
+        String dqReason = judgeQuality(dept, parentDeptId, principalEmpId);
+        int dqFlag = dqReason == null ? MdmDeptCommonConstants.DQ_FLAG_NORMAL : MdmDeptCommonConstants.DQ_FLAG_ABNORMAL;
+
+        // 3. 未变化且质量判定一致则幂等短路（不写贴源层，避免每轮同步产生重复 stg 数据）
+        if (existing != null && rowHash.equals(existing.getRowHash())
+                && mdDept != null && Integer.valueOf(dqFlag).equals(mdDept.getDqFlag())) {
+            log.info("【{}】ods 数据与质量标识均无变化, 幂等跳过后续处理（含贴源）, ihrDeptUuid={}, batchNo={}", BIZ, deptUuid, etlBatchNo);
             return MdmIngestResultEnum.SKIPPED_UNCHANGED;
         }
 
-        // 2. stg 贴源（仅变更数据进入；同批次重复报文幂等吞掉）
+        // 4. stg 贴源（仅变更数据进入；同批次重复报文幂等吞掉）
         StgIhrDeptDO stg = new StgIhrDeptDO();
         stg.setId(IdWorker.getId());
         stg.setEtlBatchNo(etlBatchNo);
@@ -95,43 +118,44 @@ public class MdmDeptIngestServiceImpl implements IMdmDeptIngestService {
         stg.setHttpStatus(HttpStatus.OK.value());
         stgIhrDeptMapper.insertIgnore(stg);
 
-        // 3. ods 规范化 upsert（verNo 递增；dqFlag 当前恒 0，部门域暂无致命质检项）
+        // 5. ods 规范化 upsert（verNo 递增；ods 侧 dqFlag 恒 0，质检门禁只作用于主档与事件）
         OdsIhrDeptDO ods = mdmDeptConverter.toOds(dept, IdWorker.getId(), rowHash,
                 existing == null || existing.getVerNo() == null ? 1 : existing.getVerNo() + 1);
         odsIhrDeptMapper.upsert(ods);
 
-        // 4. mdm_dept 主档 upsert（经 src_ref 定位唯一部门；parentDeptCode 存编码不做自引用，乱序建档安全）
-        MdmDeptSrcRefDO srcRef = mdmDeptSrcRefMapper.selectByBusinessKey(
-                MdmCommonConstants.SRC_SYS_CODE_IHR, MdmDeptCommonConstants.SRC_ENTITY_TYPE_DEPT, deptUuid);
-        MdmDeptDO mdDept = null;
-        if (srcRef != null) {
-            mdDept = mdmDeptMapper.selectById(srcRef.getDeptId());
-        }
+        // 6. mdm_dept 主档 upsert（经 src_ref 定位唯一部门；上级部门/负责人存主数据侧雪花 ID）
         boolean mdExisted = mdDept != null;
         String eventType;
         String changeLevel;
         if (mdDept == null) {
             mdDept = mdmDeptConverter.toNewMdDept(dept, MdmCommonConstants.SRC_SYS_CODE_IHR);
+            applyDerivedFields(mdDept, parentDeptId, principalEmpId, dqFlag, dqReason);
             mdmDeptMapper.insert(mdDept);
             eventType = MdmEventConstants.EVENT_TYPE_CREATE;
             changeLevel = MdmEventConstants.CHANGE_LEVEL_HIGH;
             log.info("【{}】新建部门主档, deptId={}, ihrDeptUuid={}, batchNo={}", BIZ, mdDept.getId(), deptUuid, etlBatchNo);
         } else {
             mdmDeptConverter.updateBasicInfo(dept, mdDept);
+            applyDerivedFields(mdDept, parentDeptId, principalEmpId, dqFlag, dqReason);
             mdmDeptMapper.updateById(mdDept);
             eventType = MdmEventConstants.EVENT_TYPE_UPDATE;
             changeLevel = MdmEventConstants.CHANGE_LEVEL_NORMAL;
         }
 
-        // 4.1 src_ref 幂等插入（主档建立后立即建立来源映射，保证后续定位与多源追溯可查）
+        // 6.1 src_ref 幂等插入（主档建立后立即建立来源映射，保证后续定位与多源追溯可查）
         mdmDeptSrcRefMapper.insertIgnore(IdWorker.getId(), mdDept.getId(),
                 MdmCommonConstants.SRC_SYS_CODE_IHR, MdmDeptCommonConstants.SRC_ENTITY_TYPE_DEPT, deptUuid);
 
-        // 5. 事件幂等插入
-        insertEvent(mdDept, deptUuid, eventType, changeLevel, etlBatchNo, rowHash);
+        // 7. 事件发布门禁：质量不达标只停发事件，主档与来源映射照常写入
+        if (dqFlag == MdmDeptCommonConstants.DQ_FLAG_NORMAL) {
+            insertEvent(mdDept, deptUuid, eventType, changeLevel, etlBatchNo, rowHash);
+        } else {
+            log.info("【{}】数据质量不达标, 停发变更事件, deptId={}, ihrDeptUuid={}, reason={}, batchNo={}",
+                    BIZ, mdDept.getId(), deptUuid, dqReason, etlBatchNo);
+        }
 
-        log.info("【{}】单部门落库完成, ihrDeptUuid={}, deptId={}, eventType={}, mdExisted={}, batchNo={}",
-                BIZ, deptUuid, mdDept.getId(), eventType, mdExisted, etlBatchNo);
+        log.info("【{}】单部门落库完成, ihrDeptUuid={}, deptId={}, eventType={}, dqFlag={}, mdExisted={}, batchNo={}",
+                BIZ, deptUuid, mdDept.getId(), eventType, dqFlag, mdExisted, etlBatchNo);
         return MdmIngestResultEnum.INGESTED;
     }
 
@@ -162,8 +186,7 @@ public class MdmDeptIngestServiceImpl implements IMdmDeptIngestService {
         for (MdmDeptDO mdDept : mdmList) {
             String deptUuid = uuidByDeptId.get(mdDept.getId());
             if (deptUuid == null) {
-                log.info("【{}】部门无 iHR 来源映射, 跳过停用比对, deptId={}, deptCode={}",
-                        BIZ, mdDept.getId(), mdDept.getDeptCode());
+                log.info("【{}】部门无 iHR 来源映射, 跳过停用比对, deptId={}, deptCode={}", BIZ, mdDept.getId(), mdDept.getDeptCode());
                 continue;
             }
             if (aliveDeptUuids.contains(deptUuid)) {
@@ -178,12 +201,39 @@ public class MdmDeptIngestServiceImpl implements IMdmDeptIngestService {
             insertEvent(mdDept, deptUuid, MdmEventConstants.EVENT_TYPE_DISABLE,
                     MdmEventConstants.CHANGE_LEVEL_HIGH, etlBatchNo, etlBatchNo);
             disabled++;
-            log.info("【{}】部门停用完成, deptId={}, ihrDeptUuid={}, deptCode={}, batchNo={}",
-                    BIZ, mdDept.getId(), deptUuid, mdDept.getDeptCode(), etlBatchNo);
+            log.info("【{}】部门停用完成, deptId={}, ihrDeptUuid={}, deptCode={}, batchNo={}", BIZ, mdDept.getId(), deptUuid, mdDept.getDeptCode(), etlBatchNo);
         }
-        log.info("【{}】停用比对完成, 停用数={}, 既往已停用数={}, 存活集大小={}, batchNo={}",
-                BIZ, disabled, alreadyDisabled, aliveDeptUuids.size(), etlBatchNo);
+        log.info("【{}】停用比对完成, 停用数={}, 既往已停用数={}, 存活集大小={}, batchNo={}", BIZ, disabled, alreadyDisabled, aliveDeptUuids.size(), etlBatchNo);
         return disabled;
+    }
+
+    /**
+     * 引用回填与数据质量门禁复算（全量同步轮末执行）
+     *
+     * <p>先按 ods 源快照补齐主档为空的上级部门 / 负责人引用，再按落库同一口径
+     * 重算质量标识，最后对「质量由异常转正常」的部门补发事件：</p>
+     * <ul>
+     *     <li>该部门此前无任何事件（从未发布过）→ CREATE/HIGH</li>
+     *     <li>该部门此前有事件（曾发布过）→ UPDATE/NORMAL</li>
+     * </ul>
+     * <p>补发事件幂等键的 idBasis 采用批次号，与落库场景的 rowHash 区分，
+     * 保证同一批数据恢复后仍能补发；由正常转异常的部门只停发事件，等待人工修正。</p>
+     *
+     * @param etlBatchNo ETL 批次号（补发事件幂等键组成部分）
+     * @return 回填与门禁结果
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRED, timeout = 30)
+    public DeptBackfillResult backfillReferences(String etlBatchNo) {
+        int refilled = mdmDeptMapper.backfillReferences();
+        List<Long> blockedBefore = mdmDeptMapper.selectDeptIdsByDqFlag(MdmDeptCommonConstants.DQ_FLAG_ABNORMAL);
+        int judged = mdmDeptMapper.refreshQualityFlags();
+        List<Long> blockedAfter = mdmDeptMapper.selectDeptIdsByDqFlag(MdmDeptCommonConstants.DQ_FLAG_ABNORMAL);
+        int restored = reissueRestoredEvents(blockedBefore, blockedAfter, etlBatchNo);
+        String blockedSample = buildBlockedSample();
+        log.info("【{}】引用回填与质量门禁完成, 回填数={}, 判定变更数={}, 恢复补发数={}, 停发数={}, batchNo={}",
+                BIZ, refilled, judged, restored, blockedAfter.size(), etlBatchNo);
+        return new DeptBackfillResult(refilled, restored, blockedAfter.size(), blockedSample);
     }
 
     /**
@@ -227,18 +277,157 @@ public class MdmDeptIngestServiceImpl implements IMdmDeptIngestService {
     }
 
     /**
-     * 写入变更事件（幂等键冲突时静默吞掉）
+     * 翻译上级部门：iHR {@code parentDepartmentCode} → {@code mdm_dept.id}
+     *
+     * <p>根部门（上级编码为空）翻译结果为空且不算质量问题；有编码但查不到
+     * 视为质量问题（由质量门禁停发事件）。</p>
+     *
+     * @param parentDepartmentCode iHR 上级部门编码
+     * @return 上级部门主数据 ID；根部门或翻译不到时返回 null
+     */
+    private Long resolveParentDeptId(String parentDepartmentCode) {
+        if (!StringUtils.hasText(parentDepartmentCode)) {
+            return null;
+        }
+        return mdmDeptMapper.selectLatestIdByDeptCode(parentDepartmentCode);
+    }
+
+    /**
+     * 翻译部门负责人：iHR {@code staffId} → 员工来源映射 → {@code mdm_emp.id}
+     *
+     * @param principalStaffId iHR 负责人 staffId
+     * @return 员工主数据 ID；未配置负责人或翻译不到时返回 null
+     */
+    private Long resolvePrincipalEmpId(String principalStaffId) {
+        if (!StringUtils.hasText(principalStaffId)) {
+            return null;
+        }
+        return mdmDeptMapper.selectEmpIdBySrcEntity(MdmCommonConstants.SRC_SYS_CODE_IHR,
+                MdmCommonConstants.SRC_ENTITY_TYPE_STAFF, principalStaffId);
+    }
+
+    /**
+     * 数据质量判定 —— 返回空表示可正常发布事件
+     *
+     * <p>判定口径：编码/名称/状态非法为硬异常；上级部门编码、负责人 staffId
+     * 有值但翻译不到同样视为硬异常（下游按 id 引用会断链）；为空视为软异常，
+     * 允许发布。</p>
+     *
+     * @param dept           iHR 部门实体
+     * @param parentDeptId   翻译后的上级部门 ID
+     * @param principalEmpId 翻译后的负责人 ID
+     * @return 质量原因（多个以「；」分隔）；正常时返回 null
+     */
+    private String judgeQuality(IhrDepartment dept, Long parentDeptId, Long principalEmpId) {
+        List<String> reasons = new ArrayList<>();
+        if (!StringUtils.hasText(dept.getDepartmentCode())) {
+            reasons.add("部门编码为空");
+        }
+        if (!StringUtils.hasText(dept.getName())) {
+            reasons.add("部门名称为空");
+        }
+        String deptStatus = dept.getDepartmentStatus();
+        if (!MdmDeptCommonConstants.DEPT_STATUS_ENABLED.equals(deptStatus)
+                && !MdmDeptCommonConstants.DEPT_STATUS_DISABLED.equals(deptStatus)) {
+            reasons.add("部门状态非法(值=" + (deptStatus == null ? "空" : deptStatus) + ")");
+        }
+        if (StringUtils.hasText(dept.getParentDepartmentCode()) && parentDeptId == null) {
+            reasons.add("上级部门编码无法翻译(" + dept.getParentDepartmentCode() + ")");
+        }
+        if (StringUtils.hasText(dept.getPrincipalStaffId()) && principalEmpId == null) {
+            reasons.add("负责人无法翻译(" + dept.getPrincipalStaffId() + ")");
+        }
+        return reasons.isEmpty() ? null : String.join(DQ_REASON_SEP, reasons);
+    }
+
+    /**
+     * 写入主档派生字段（引用 ID 与质量标识，均由本轮 iHR 数据实时翻译 / 判定）
+     *
+     * @param mdDept         待落库的部门主档
+     * @param parentDeptId   上级部门 ID
+     * @param principalEmpId 负责人 ID
+     * @param dqFlag         数据质量标识
+     * @param dqReason       质量问题原因
+     */
+    private void applyDerivedFields(MdmDeptDO mdDept, Long parentDeptId, Long principalEmpId,
+                                    int dqFlag, String dqReason) {
+        mdDept.setParentDeptId(parentDeptId);
+        mdDept.setPrincipalEmpId(principalEmpId);
+        mdDept.setDqFlag(dqFlag);
+        mdDept.setDqReason(dqReason);
+    }
+
+    /**
+     * 对质量恢复的部门补发变更事件
+     *
+     * @param blockedBefore 复算前停发的部门 ID 集合
+     * @param blockedAfter  复算后停发的部门 ID 集合
+     * @param etlBatchNo    ETL 批次号（补发事件幂等键基础串）
+     * @return 成功补发事件的部门数量
+     */
+    private int reissueRestoredEvents(List<Long> blockedBefore, List<Long> blockedAfter, String etlBatchNo) {
+        if (blockedBefore.isEmpty()) {
+            return 0;
+        }
+        Set<Long> stillBlocked = new HashSet<>(blockedAfter);
+        Map<Long, String> uuidByDeptId = loadIhrUuidMap();
+        int restored = 0;
+        for (Long deptId : blockedBefore) {
+            if (stillBlocked.contains(deptId)) {
+                continue;
+            }
+            String deptUuid = uuidByDeptId.get(deptId);
+            MdmDeptDO mdDept = mdmDeptMapper.selectById(deptId);
+            if (mdDept == null || deptUuid == null) {
+                log.info("【{}】质量恢复部门缺少主档或 iHR 来源映射, 跳过补发事件, deptId={}, ihrDeptUuid={}",
+                        BIZ, deptId, deptUuid);
+                continue;
+            }
+            boolean firstPublish = mdmDeptEventMapper.countByDeptId(deptId) == 0;
+            String eventType = firstPublish ? MdmEventConstants.EVENT_TYPE_CREATE : MdmEventConstants.EVENT_TYPE_UPDATE;
+            String changeLevel = firstPublish ? MdmEventConstants.CHANGE_LEVEL_HIGH : MdmEventConstants.CHANGE_LEVEL_NORMAL;
+            insertEvent(mdDept, deptUuid, eventType, changeLevel, etlBatchNo, etlBatchNo);
+            restored++;
+            log.info("【{}】质量恢复补发事件, deptId={}, ihrDeptUuid={}, eventType={}, batchNo={}",
+                    BIZ, deptId, deptUuid, eventType, etlBatchNo);
+        }
+        return restored;
+    }
+
+    /**
+     * 构造停发部门告警样例（deptCode(原因)，最多 {@link MdmDeptCommonConstants#DQ_SAMPLE_LIMIT} 条）
+     *
+     * @return 样例串；无停发部门时返回空串
+     */
+    private String buildBlockedSample() {
+        List<MdmDeptDO> samples = mdmDeptMapper.selectByDqFlag(MdmDeptCommonConstants.DQ_FLAG_ABNORMAL,
+                MdmDeptCommonConstants.DQ_SAMPLE_LIMIT);
+        if (samples.isEmpty()) {
+            return "";
+        }
+        StringBuilder builder = new StringBuilder();
+        for (MdmDeptDO mdDept : samples) {
+            if (!builder.isEmpty()) {
+                builder.append(SAMPLE_SEP);
+            }
+            builder.append(mdDept.getDeptCode()).append('(').append(mdDept.getDqReason()).append(')');
+        }
+        return builder.toString();
+    }
+
+    /**
+     * 写入变更事件（幂等键冲突时重置为待消费）
      *
      * <p>eventId = SHA-256(deptUuid:eventType:idBasis)：落库场景 idBasis 为 rowHash
-     * （内容不变的事件重复产生时幂等去重）；停用场景 idBasis 为 etlBatchNo
-     * （同批次同部门仅一条 DISABLE 事件）。</p>
+     * （内容不变的事件重复产生时命中同一条）；停用与质量恢复补发场景 idBasis 为 etlBatchNo
+     * （同批次同部门仅一条）。命中已有事件时重置 status=PENDING，保证恢复后能被重新消费。</p>
      *
      * @param mdDept      部门主档 DO（已落库，含 id）
      * @param deptUuid    iHR 部门 uuid（来源标识，经入参传递——主档本体不再存储）
      * @param eventType   事件类型（CREATE / UPDATE / DISABLE）
      * @param changeLevel 变更级别（HIGH / NORMAL）
      * @param etlBatchNo  ETL 批次号
-     * @param idBasis     事件幂等键基础串（落库场景传 rowHash，停用场景传 etlBatchNo）
+     * @param idBasis     事件幂等键基础串（落库场景传 rowHash，停用 / 补发场景传 etlBatchNo）
      */
     private void insertEvent(MdmDeptDO mdDept, String deptUuid, String eventType, String changeLevel,
                              String etlBatchNo, String idBasis) {
@@ -269,11 +458,7 @@ public class MdmDeptIngestServiceImpl implements IMdmDeptIngestService {
         event.setPayload(payload);
         event.setEtlBatchNo(etlBatchNo);
         event.setStatus(MdmEventConstants.EVENT_STATUS_PENDING);
-        int rows = mdmDeptEventMapper.insertIgnore(event);
-        if (rows == 0) {
-            log.info("【{}】事件已存在, 幂等跳过, deptId={}, eventType={}, eventId={}",
-                    BIZ, deptId, eventType, eventId);
-        }
+        mdmDeptEventMapper.upsertPending(event);
     }
 
     /**
@@ -282,7 +467,8 @@ public class MdmDeptIngestServiceImpl implements IMdmDeptIngestService {
      *
      * <p>覆盖部门档案的关键字段集合，任一变化即视为行变更；
      * null 统一按空串参与拼接，保证哈希稳定；
-     * 排除 lastUpdate / createdDate 等 iHR 侧技术时间戳，避免无业务含义的哈希漂移。</p>
+     * 排除 lastUpdate / createdDate 等 iHR 侧技术时间戳，避免无业务含义的哈希漂移。
+     * 数据质量标识不参与哈希，由落库短路条件单独比对。</p>
      *
      * @param dept iHR 部门实体
      * @return 64 位小写 hex 行哈希

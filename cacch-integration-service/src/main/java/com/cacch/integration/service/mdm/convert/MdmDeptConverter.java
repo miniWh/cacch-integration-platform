@@ -84,10 +84,8 @@ public interface MdmDeptConverter {
     @Mapping(target = "srcSysCode", source = "srcSysCode")
     @Mapping(target = "deptCode", expression = "java(nullIfBlank(dept.getDepartmentCode()))")
     @Mapping(target = "deptName", expression = "java(nullIfBlank(dept.getName()))")
-    @Mapping(target = "parentDeptCode", expression = "java(nullIfBlank(dept.getParentDepartmentCode()))")
     @Mapping(target = "deptType", expression = "java(nullIfBlank(dept.getType()))")
     @Mapping(target = "deptStatus", expression = "java(nullIfBlank(dept.getDepartmentStatus()))")
-    @Mapping(target = "principalStaffId", expression = "java(nullIfBlank(dept.getPrincipalStaffId()))")
     @Mapping(target = "sequence", source = "dept.sequence")
     MdmDeptDO toNewMdDept(IhrDepartment dept, String srcSysCode);
 
@@ -104,10 +102,8 @@ public interface MdmDeptConverter {
     @Mapping(target = "id", ignore = true)
     @Mapping(target = "deptCode", expression = "java(nullIfBlank(dept.getDepartmentCode()))")
     @Mapping(target = "deptName", expression = "java(nullIfBlank(dept.getName()))")
-    @Mapping(target = "parentDeptCode", expression = "java(nullIfBlank(dept.getParentDepartmentCode()))")
     @Mapping(target = "deptType", expression = "java(nullIfBlank(dept.getType()))")
     @Mapping(target = "deptStatus", expression = "java(nullIfBlank(dept.getDepartmentStatus()))")
-    @Mapping(target = "principalStaffId", expression = "java(nullIfBlank(dept.getPrincipalStaffId()))")
     @Mapping(target = "sequence", source = "dept.sequence")
     void updateBasicInfo(IhrDepartment dept, @MappingTarget MdmDeptDO target);
 }

@@ -51,4 +51,20 @@ public interface MdmSyncAlerter {
      * @param verifySummary 核对结果摘要
      */
     void alertVerifyMismatch(String etlBatchNo, String verifySummary);
+
+    /**
+     * 数据质量问题导致变更事件停发（轮末汇总，等待人工修正）
+     *
+     * @param etlBatchNo     ETL 批次号
+     * @param blockedSummary 停发数量与明细样例摘要
+     */
+    void alertPublishBlocked(String etlBatchNo, String blockedSummary);
+
+    /**
+     * 轮末引用回填 / 质量门禁复算失败
+     *
+     * @param etlBatchNo ETL 批次号
+     * @param error      执行异常
+     */
+    void alertBackfillFailure(String etlBatchNo, Throwable error);
 }

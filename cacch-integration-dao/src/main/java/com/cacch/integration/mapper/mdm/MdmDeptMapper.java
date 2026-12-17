@@ -3,6 +3,11 @@ package com.cacch.integration.mapper.mdm;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.cacch.integration.entity.mdm.MdmDeptDO;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+import java.util.List;
 
 /**
  * 部门主数据主档 Mapper
@@ -11,4 +16,170 @@ import org.apache.ibatis.annotations.Mapper;
  */
 @Mapper
 public interface MdmDeptMapper extends BaseMapper<MdmDeptDO> {
+
+    /**
+     * 按部门编码取最新主档 ID（dept_code 无唯一约束，按更新时间倒序取一条）
+     *
+     * <p>用于落库时将 iHR {@code parentDepartmentCode} 翻译为主数据侧上级部门 ID。</p>
+     *
+     * @param deptCode 部门编码（非空）
+     * @return 主档 ID；部门不存在时返回 null
+     */
+    @Select("SELECT id FROM mdm_dept "
+            + "WHERE is_deleted = 0 AND dept_code = #{deptCode} "
+            + "ORDER BY updated_at DESC, id DESC LIMIT 1")
+    Long selectLatestIdByDeptCode(@Param("deptCode") String deptCode);
+
+    /**
+     * 按员工来源映射取员工主档 ID（部门负责人翻译）
+     *
+     * <p>翻译口径：iHR staffId → {@code mdm_emp_src_ref} → {@code mdm_emp.id}，
+     * 员工主档缺失或已逻辑删除视为翻译失败。</p>
+     *
+     * @param srcSysCode    来源系统编码（如 IHR）
+     * @param srcEntityType 源系统实体类型（如 STAFF）
+     * @param srcEntityId   源系统实体 ID（如 iHR staffId）
+     * @return 员工主档 ID；翻译不到时返回 null
+     */
+    @Select("SELECT r.emp_id FROM mdm_emp_src_ref r "
+            + "JOIN mdm_emp e ON e.id = r.emp_id AND e.is_deleted = 0 "
+            + "WHERE r.is_deleted = 0 "
+            + "  AND r.src_sys_code = #{srcSysCode} "
+            + "  AND r.src_entity_type = #{srcEntityType} "
+            + "  AND r.src_entity_id = #{srcEntityId} "
+            + "LIMIT 1")
+    Long selectEmpIdBySrcEntity(@Param("srcSysCode") String srcSysCode,
+                                @Param("srcEntityType") String srcEntityType,
+                                @Param("srcEntityId") String srcEntityId);
+
+    /**
+     * 引用回填：按 ods 源快照补齐主档为空的上级部门 ID 与负责人 ID
+     *
+     * <p>仅补齐空值，不覆盖已有翻译结果；上级部门取 {@code mdm_dept.dept_code} 最新一条，
+     * 负责人经 {@code mdm_emp_src_ref} 翻译，翻译不到保持为空（由质量门禁判定）。
+     * 用于解决同批次父子部门乱序到达、负责人主档晚于部门建档的场景。</p>
+     *
+     * @return 实际回填的记录数
+     */
+    @Update("""
+            WITH parent_map AS (
+                SELECT DISTINCT ON (dept_code) dept_code, id
+                FROM mdm_dept
+                WHERE is_deleted = 0
+                  AND dept_code IS NOT NULL
+                  AND dept_code <> ''
+                ORDER BY dept_code, updated_at DESC, id DESC
+            ),
+            src_ods AS (
+                SELECT r.dept_id, o.parent_department_code, o.principal_staff_id
+                FROM mdm_dept_src_ref r
+                JOIN ods_ihr_dept o ON o.ihr_dept_uuid = r.src_entity_id AND o.is_deleted = 0
+                WHERE r.is_deleted = 0
+                  AND r.src_sys_code = 'IHR'
+                  AND r.src_entity_type = 'DEPT'
+            ),
+            emp_map AS (
+                SELECT DISTINCT ON (src_entity_id) src_entity_id, emp_id
+                FROM mdm_emp_src_ref
+                WHERE is_deleted = 0
+                  AND src_sys_code = 'IHR'
+                  AND src_entity_type = 'STAFF'
+                ORDER BY src_entity_id, id
+            )
+            UPDATE mdm_dept d
+            SET parent_dept_id = COALESCE(d.parent_dept_id, pm.id),
+                principal_emp_id = COALESCE(d.principal_emp_id, em.emp_id),
+                updated_at = NOW()
+            FROM src_ods s
+            LEFT JOIN parent_map pm ON pm.dept_code = s.parent_department_code
+            LEFT JOIN emp_map    em ON em.src_entity_id = s.principal_staff_id
+            WHERE d.id = s.dept_id
+              AND d.is_deleted = 0
+              AND ((d.parent_dept_id IS NULL AND pm.id IS NOT NULL)
+                   OR (d.principal_emp_id IS NULL AND em.emp_id IS NOT NULL))
+            """)
+    int backfillReferences();
+
+    /**
+     * 质量门禁复算：按落库同一口径重算全部 iHR 部门主档的 {@code dq_flag} / {@code dq_reason}
+     *
+     * <p>判定项：部门编码、部门名称、部门状态合法性；上级部门编码非空但翻译不到；
+     * 负责人 staffId 非空但翻译不到；ods 源快照缺失。任一项命中即 {@code dq_flag=1}。
+     * 仅更新判定结果发生变化的行。</p>
+     *
+     * @return 实际变更判定结果的记录数
+     */
+    @Update("""
+            WITH judged AS (
+                SELECT DISTINCT ON (d.id)
+                       d.id,
+                       d.dept_code,
+                       d.dept_name,
+                       d.dept_status,
+                       d.parent_dept_id,
+                       d.principal_emp_id,
+                       o.ihr_dept_uuid,
+                       o.parent_department_code,
+                       o.principal_staff_id
+                FROM mdm_dept d
+                LEFT JOIN mdm_dept_src_ref r
+                       ON r.dept_id = d.id
+                      AND r.src_sys_code = 'IHR'
+                      AND r.src_entity_type = 'DEPT'
+                      AND r.is_deleted = 0
+                LEFT JOIN ods_ihr_dept o
+                       ON o.ihr_dept_uuid = r.src_entity_id
+                      AND o.is_deleted = 0
+                WHERE d.is_deleted = 0
+                  AND d.src_sys_code = 'IHR'
+                ORDER BY d.id, o.updated_at DESC NULLS LAST
+            ),
+            reasoned AS (
+                SELECT j.id,
+                       CONCAT_WS('；',
+                           CASE WHEN COALESCE(j.dept_code, '') = '' THEN '部门编码为空' END,
+                           CASE WHEN COALESCE(j.dept_name, '') = '' THEN '部门名称为空' END,
+                           CASE WHEN COALESCE(j.dept_status, '') NOT IN ('ENABLE', 'DISABLE')
+                                THEN '部门状态非法(值=' || COALESCE(j.dept_status, '空') || ')' END,
+                           CASE WHEN j.ihr_dept_uuid IS NULL THEN '源数据缺失(ods_ihr_dept 无记录)' END,
+                           CASE WHEN COALESCE(j.parent_department_code, '') <> '' AND j.parent_dept_id IS NULL
+                                THEN '上级部门编码无法翻译(' || j.parent_department_code || ')' END,
+                           CASE WHEN COALESCE(j.principal_staff_id, '') <> '' AND j.principal_emp_id IS NULL
+                                THEN '负责人无法翻译(' || j.principal_staff_id || ')' END
+                       ) AS reason
+                FROM judged j
+            )
+            UPDATE mdm_dept m
+            SET dq_flag = CASE WHEN x.reason = '' THEN 0 ELSE 1 END,
+                dq_reason = NULLIF(x.reason, ''),
+                updated_at = NOW()
+            FROM reasoned x
+            WHERE m.id = x.id
+              AND (m.dq_flag IS DISTINCT FROM (CASE WHEN x.reason = '' THEN 0 ELSE 1 END)
+                   OR m.dq_reason IS DISTINCT FROM NULLIF(x.reason, ''))
+            """)
+    int refreshQualityFlags();
+
+    /**
+     * 查询指定质量标识的部门主档 ID 集合
+     *
+     * @param dqFlag 质量标识（0-正常 1-存在质量问题）
+     * @return 部门主档 ID 列表；无匹配时返回空列表
+     */
+    @Select("SELECT id FROM mdm_dept WHERE is_deleted = 0 AND dq_flag = #{dqFlag}")
+    List<Long> selectDeptIdsByDqFlag(@Param("dqFlag") int dqFlag);
+
+    /**
+     * 查询指定质量标识的部门主档明细（告警样例用）
+     *
+     * @param dqFlag 质量标识（0-正常 1-存在质量问题）
+     * @param limit  最多返回条数
+     * @return 部门主档列表；无匹配时返回空列表
+     */
+    @Select("SELECT id, dept_code, dept_name, parent_dept_id, dept_type, dept_status, principal_emp_id, "
+            + "       sequence, src_sys_code, dq_flag, dq_reason, created_at, updated_at, is_deleted "
+            + "FROM mdm_dept "
+            + "WHERE is_deleted = 0 AND dq_flag = #{dqFlag} "
+            + "ORDER BY updated_at DESC, id DESC LIMIT #{limit}")
+    List<MdmDeptDO> selectByDqFlag(@Param("dqFlag") int dqFlag, @Param("limit") int limit);
 }

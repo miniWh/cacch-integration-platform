@@ -34,6 +34,16 @@ public final class MdmSyncAlertConstants {
     public static final String STAGE_VERIFY = "一致性核对";
 
     /**
+     * 告警阶段：引用回填
+     */
+    public static final String STAGE_BACKFILL = "引用回填";
+
+    /**
+     * 告警阶段：质量门禁
+     */
+    public static final String STAGE_DQ_GATE = "质量门禁";
+
+    /**
      * 告警正文中失败样例的最大条数
      */
     public static final int ALERT_SAMPLE_LIMIT = 5;

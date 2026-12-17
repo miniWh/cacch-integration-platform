@@ -69,6 +69,18 @@ public abstract class AbstractMdmSyncAlerter implements MdmSyncAlerter {
                 "明细=" + trimText(verifySummary, MdmSyncAlertConstants.ALERT_REASON_MAX_LENGTH)));
     }
 
+    @Override
+    public final void alertPublishBlocked(String etlBatchNo, String blockedSummary) {
+        send(buildContent(etlBatchNo, MdmSyncAlertConstants.STAGE_DQ_GATE,
+                "明细=" + trimText(blockedSummary, MdmSyncAlertConstants.ALERT_REASON_MAX_LENGTH),
+                "处理=请修正数据质量问题后重新同步，质量恢复后自动补发事件"));
+    }
+
+    @Override
+    public final void alertBackfillFailure(String etlBatchNo, Throwable error) {
+        send(buildContent(etlBatchNo, MdmSyncAlertConstants.STAGE_BACKFILL, "原因=" + reasonOf(error)));
+    }
+
     /**
      * 拼装告警正文：批次号 + 阶段 + 各明细行
      *

@@ -78,6 +78,23 @@ public class MdmDeptSyncManagerImpl
         return mdmDeptIngestService.disableMissing(aliveDeptUuids, etlBatchNo);
     }
 
+    /**
+     * 轮末：引用回填 + 质量门禁复算，停发事件时告警人工处理
+     *
+     * <p>部门主档的上级部门 / 负责人以主数据侧 ID 引用，同批次父子部门乱序到达
+     * 或负责人主档晚于部门建档时，需在整批落库后统一回填；质量异常（dqFlag=1）
+     * 只停发变更事件、不影响主档与来源映射写入。</p>
+     *
+     * @param etlBatchNo ETL 批次号
+     */
+    @Override
+    protected void afterIngest(String etlBatchNo) {
+        IMdmDeptIngestService.DeptBackfillResult backfill = mdmDeptIngestService.backfillReferences(etlBatchNo);
+        if (backfill.blockedCount() > 0) {
+            alerter().alertPublishBlocked(etlBatchNo, "停发事件数=" + backfill.blockedCount() + ", 样例=" + backfill.blockedSample());
+        }
+    }
+
     @Override
     protected IMdmDeptIngestService.DeptVerifyResult verifyWithOds() {
         return mdmDeptIngestService.verifyWithOds();

@@ -59,7 +59,7 @@ public interface MdmEmpMapper extends BaseMapper<MdmEmpDO> {
             dept_uniq AS (
                 -- dept_code 无唯一约束，按更新时间取最新一条去重
                 SELECT DISTINCT ON (dept_code)
-                       dept_code, dept_name, parent_dept_code, principal_staff_id
+                       id, dept_code, dept_name, parent_dept_id, principal_emp_id
                 FROM mdm_dept
                 WHERE is_deleted = 0
                   AND dept_code IS NOT NULL
@@ -70,8 +70,8 @@ public interface MdmEmpMapper extends BaseMapper<MdmEmpDO> {
                 -- 锚点：本人最近任职部门；部门主档缺失时用任职行编码/名称兜底
                 SELECT COALESCE(d.dept_code, ca.org_code)               AS dept_code,
                        COALESCE(d.dept_name, ca.org_name, ca.org_code)  AS dept_name,
-                       d.parent_dept_code,
-                       d.principal_staff_id,
+                       d.parent_dept_id,
+                       d.principal_emp_id,
                        1 AS level_no,
                        ARRAY[COALESCE(d.dept_code, ca.org_code)::text]  AS path_codes
                 FROM cur_assign ca
@@ -79,42 +79,43 @@ public interface MdmEmpMapper extends BaseMapper<MdmEmpDO> {
             
                 UNION ALL
             
-                -- 递归：逐级向上取上级部门
+                -- 递归：逐级向上取上级部门（父子关系走主数据侧 mdm_dept.parent_dept_id）
                 SELECT p.dept_code,
                        p.dept_name,
-                       p.parent_dept_code,
-                       p.principal_staff_id,
+                       p.parent_dept_id,
+                       p.principal_emp_id,
                        t.level_no + 1,
                        t.path_codes || p.dept_code::text
                 FROM dept_uniq p
-                JOIN dept_tree t ON p.dept_code = t.parent_dept_code
+                JOIN dept_tree t ON p.id = t.parent_dept_id
                 WHERE t.level_no < 20
                   AND NOT (p.dept_code::text = ANY(t.path_codes))
             ),
             leader AS (
-                -- 负责人 staffId → 人员主档工号、姓名
-                SELECT r.src_entity_id AS staff_id,
-                       MIN(e2.emp_no)   AS leader_no,
-                       MIN(e2.emp_name) AS leader_name
+                -- 负责人（mdm_emp.id）→ 人员主档工号、姓名；src_ref 提供 iHR staffId 用于 ods 兜底
+                SELECT r.emp_id,
+                       MIN(r.src_entity_id) AS staff_id,
+                       MIN(e2.emp_no)       AS leader_no,
+                       MIN(e2.emp_name)     AS leader_name
                 FROM mdm_emp_src_ref r
                 JOIN mdm_emp e2 ON e2.id = r.emp_id AND e2.is_deleted = 0
                 WHERE r.is_deleted = 0
                   AND r.src_sys_code = 'IHR'
                   AND r.src_entity_type = 'STAFF'
-                GROUP BY r.src_entity_id
+                GROUP BY r.emp_id
             )
             SELECT e.emp_no                                                   AS emp_no,
                    e.emp_name                                                 AS emp_name,
                    t.level_no                                                 AS level_no,
                    t.dept_code                                                AS dept_code,
                    t.dept_name                                                AS dept_name,
-                   t.principal_staff_id                                       AS principal_staff_id,
+                   t.principal_emp_id                                         AS principal_emp_id,
                    COALESCE(l.leader_no, o.ihr_staff_no)                       AS leader_no,
                    COALESCE(l.leader_name, o.ihr_staff_name)                   AS leader_name
             FROM emp e
             LEFT JOIN dept_tree t ON TRUE
-            LEFT JOIN leader    l ON l.staff_id = t.principal_staff_id
-            LEFT JOIN ods_ihr_emp o ON o.ihr_staff_id = t.principal_staff_id
+            LEFT JOIN leader    l ON l.emp_id = t.principal_emp_id
+            LEFT JOIN ods_ihr_emp o ON o.ihr_staff_id = l.staff_id
                                    AND o.is_deleted = 0
             ORDER BY e.emp_no, t.level_no
             """)
