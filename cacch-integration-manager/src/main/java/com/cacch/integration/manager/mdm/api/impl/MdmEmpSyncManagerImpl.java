@@ -5,11 +5,7 @@ import com.cacch.integration.common.constant.mdm.MdmEmpLogConstants;
 import com.cacch.integration.common.dto.batch.BatchProcessResult;
 import com.cacch.integration.integration.ihr.client.dto.IhrStaffBasicResponse;
 import com.cacch.integration.manager.mdm.api.IMdmEmpSyncManager;
-import com.cacch.integration.manager.mdm.emp.incremental.api.IMdmEmpIncrementalProcessPhase;
-import com.cacch.integration.manager.mdm.emp.incremental.api.IMdmEmpIncrementalPullPhase;
 import com.cacch.integration.manager.mdm.emp.incremental.api.IMdmEmpIncrementalSyncUseCase;
-import com.cacch.integration.manager.mdm.emp.incremental.model.IncrementalPullPhaseResult;
-import com.cacch.integration.manager.mdm.emp.incremental.model.PullRunMode;
 import com.cacch.integration.manager.mdm.emp.incremental.support.MdmEmpIngestPrepareCoordinator;
 import com.cacch.integration.manager.mdm.emp.incremental.support.MdmEmpIngestResultRecorder;
 import com.cacch.integration.manager.mdm.emp.incremental.support.MdmEmpSyncExecutionGuard;
@@ -39,8 +35,6 @@ public class MdmEmpSyncManagerImpl implements IMdmEmpSyncManager {
 
     private final MdmEmpSyncExecutionGuard executionGuard;
     private final IMdmEmpIncrementalSyncUseCase incrementalSyncUseCase;
-    private final IMdmEmpIncrementalPullPhase pullPhase;
-    private final IMdmEmpIncrementalProcessPhase processPhase;
     private final MdmEmpIngestPrepareCoordinator ingestPrepareCoordinator;
     private final IIhrStaffService ihrStaffService;
     private final IMdmEmpIngestService mdmEmpIngestService;
@@ -50,17 +44,6 @@ public class MdmEmpSyncManagerImpl implements IMdmEmpSyncManager {
     public BatchProcessResult<String> pullAndIngest() {
         log.info("【{}】全量触发", BIZ);
         return executionGuard.executeFullSync(this::doPullAndIngest);
-    }
-
-    @Override
-    public PullIncrementalResult pullIncrementalToQueue() {
-        IncrementalPullPhaseResult outcome = pullPhase.run(PullRunMode.FAIL_FAST);
-        return outcome.pullResult();
-    }
-
-    @Override
-    public BatchProcessResult<String> processIncrementalFromQueue(int limit) {
-        return processPhase.run(limit).batchResult();
     }
 
     @Override
