@@ -42,4 +42,9 @@ public final class MdmDeptCommonConstants {
      * 数据质量问题告警样例条数上限
      */
     public static final int DQ_SAMPLE_LIMIT = 5;
+
+    /**
+     * iHR 根部门ID（该部门无部门编码属正常，整体跳过质量校验）
+     */
+    public static final String IHR_ROOT_DEPT_ID = "0";
 }

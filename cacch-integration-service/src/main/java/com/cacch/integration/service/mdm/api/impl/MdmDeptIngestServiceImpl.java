@@ -318,12 +318,17 @@ public class MdmDeptIngestServiceImpl implements IMdmDeptIngestService {
      * 有值但翻译不到同样视为硬异常（下游按 id 引用会断链）；为空视为软异常，
      * 允许发布。</p>
      *
+     * <p>根部门（iHR 部门ID 为 0）整体跳过质量校验，直接判为正常。</p>
+     *
      * @param dept           iHR 部门实体
      * @param parentDeptId   翻译后的上级部门 ID
      * @param principalEmpId 翻译后的负责人 ID
      * @return 质量原因（多个以「；」分隔）；正常时返回 null
      */
     private String judgeQuality(IhrDepartment dept, Long parentDeptId, Long principalEmpId) {
+        if (MdmDeptCommonConstants.IHR_ROOT_DEPT_ID.equals(dept.getId())) {
+            return null;
+        }
         List<String> reasons = new ArrayList<>();
         if (!StringUtils.hasText(dept.getDepartmentCode())) {
             reasons.add("部门编码为空");

@@ -105,6 +105,7 @@ public interface MdmDeptMapper extends BaseMapper<MdmDeptDO> {
      *
      * <p>判定项：部门编码、部门名称、部门状态合法性；上级部门编码非空但翻译不到；
      * 负责人 staffId 非空但翻译不到；ods 源快照缺失。任一项命中即 {@code dq_flag=1}。
+     * 根部门（ods {@code ihr_dept_id='0'}）整体跳过判定，恒为正常。
      * 仅更新判定结果发生变化的行。</p>
      *
      * @return 实际变更判定结果的记录数
@@ -119,6 +120,7 @@ public interface MdmDeptMapper extends BaseMapper<MdmDeptDO> {
                        d.parent_dept_id,
                        d.principal_emp_id,
                        o.ihr_dept_uuid,
+                       o.ihr_dept_id,
                        o.parent_department_code,
                        o.principal_staff_id
                 FROM mdm_dept d
@@ -136,17 +138,19 @@ public interface MdmDeptMapper extends BaseMapper<MdmDeptDO> {
             ),
             reasoned AS (
                 SELECT j.id,
-                       CONCAT_WS('；',
-                           CASE WHEN COALESCE(j.dept_code, '') = '' THEN '部门编码为空' END,
-                           CASE WHEN COALESCE(j.dept_name, '') = '' THEN '部门名称为空' END,
-                           CASE WHEN COALESCE(j.dept_status, '') NOT IN ('ENABLE', 'DISABLE')
-                                THEN '部门状态非法(值=' || COALESCE(j.dept_status, '空') || ')' END,
-                           CASE WHEN j.ihr_dept_uuid IS NULL THEN '源数据缺失(ods_ihr_dept 无记录)' END,
-                           CASE WHEN COALESCE(j.parent_department_code, '') <> '' AND j.parent_dept_id IS NULL
-                                THEN '上级部门编码无法翻译(' || j.parent_department_code || ')' END,
-                           CASE WHEN COALESCE(j.principal_staff_id, '') <> '' AND j.principal_emp_id IS NULL
-                                THEN '负责人无法翻译(' || j.principal_staff_id || ')' END
-                       ) AS reason
+                       CASE WHEN COALESCE(j.ihr_dept_id, '') = '0' THEN ''
+                            ELSE CONCAT_WS('；',
+                                CASE WHEN COALESCE(j.dept_code, '') = '' THEN '部门编码为空' END,
+                                CASE WHEN COALESCE(j.dept_name, '') = '' THEN '部门名称为空' END,
+                                CASE WHEN COALESCE(j.dept_status, '') NOT IN ('ENABLE', 'DISABLE')
+                                     THEN '部门状态非法(值=' || COALESCE(j.dept_status, '空') || ')' END,
+                                CASE WHEN j.ihr_dept_uuid IS NULL THEN '源数据缺失(ods_ihr_dept 无记录)' END,
+                                CASE WHEN COALESCE(j.parent_department_code, '') <> '' AND j.parent_dept_id IS NULL
+                                     THEN '上级部门编码无法翻译(' || j.parent_department_code || ')' END,
+                                CASE WHEN COALESCE(j.principal_staff_id, '') <> '' AND j.principal_emp_id IS NULL
+                                     THEN '负责人无法翻译(' || j.principal_staff_id || ')' END
+                            )
+                       END AS reason
                 FROM judged j
             )
             UPDATE mdm_dept m
