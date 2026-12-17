@@ -129,6 +129,8 @@ public class MdmDeptIngestServiceImpl implements IMdmDeptIngestService {
         odsIhrDeptMapper.upsert(ods);
 
         // 6. mdm_dept 主档 upsert（经 src_ref 定位唯一部门；上级部门/负责人存主数据侧雪花 ID）
+        // 更新前留存主档快照，供事件 payload 的 before 使用（新建时为空）
+        Map<String, Object> before = toSnapshot(mdDept);
         boolean mdExisted = mdDept != null;
         String eventType;
         String changeLevel;
@@ -153,7 +155,7 @@ public class MdmDeptIngestServiceImpl implements IMdmDeptIngestService {
 
         // 7. 事件发布门禁：质量不达标只停发事件，主档与来源映射照常写入
         if (dqFlag == MdmDeptCommonConstants.DQ_FLAG_NORMAL) {
-            insertEvent(mdDept, deptUuid, eventType, changeLevel, etlBatchNo, rowHash);
+            insertEvent(mdDept, before, false, deptUuid, eventType, changeLevel, etlBatchNo, rowHash);
         } else {
             log.info("【{}】数据质量不达标, 停发变更事件, deptId={}, ihrDeptUuid={}, reason={}, batchNo={}",
                     BIZ, mdDept.getId(), deptUuid, dqReason, etlBatchNo);
@@ -201,9 +203,11 @@ public class MdmDeptIngestServiceImpl implements IMdmDeptIngestService {
                 alreadyDisabled++;
                 continue;
             }
+            // 停用前留存主档快照，供事件 payload 的 before 使用
+            Map<String, Object> before = toSnapshot(mdDept);
             mdDept.setDeptStatus(MdmDeptCommonConstants.DEPT_STATUS_DISABLED);
             mdmDeptMapper.updateById(mdDept);
-            insertEvent(mdDept, deptUuid, MdmEventConstants.EVENT_TYPE_DISABLE,
+            insertEvent(mdDept, before, false, deptUuid, MdmEventConstants.EVENT_TYPE_DISABLE,
                     MdmEventConstants.CHANGE_LEVEL_HIGH, etlBatchNo, etlBatchNo);
             disabled++;
             log.info("【{}】部门停用完成, deptId={}, ihrDeptUuid={}, deptCode={}, batchNo={}", BIZ, mdDept.getId(), deptUuid, mdDept.getDeptCode(), etlBatchNo);
@@ -396,7 +400,7 @@ public class MdmDeptIngestServiceImpl implements IMdmDeptIngestService {
             boolean firstPublish = mdmDeptEventMapper.countByDeptId(deptId) == 0;
             String eventType = firstPublish ? MdmEventConstants.EVENT_TYPE_CREATE : MdmEventConstants.EVENT_TYPE_UPDATE;
             String changeLevel = firstPublish ? MdmEventConstants.CHANGE_LEVEL_HIGH : MdmEventConstants.CHANGE_LEVEL_NORMAL;
-            insertEvent(mdDept, deptUuid, eventType, changeLevel, etlBatchNo, etlBatchNo);
+            insertEvent(mdDept, toSnapshot(mdDept), true, deptUuid, eventType, changeLevel, etlBatchNo, etlBatchNo);
             restored++;
             log.info("【{}】质量恢复补发事件, deptId={}, ihrDeptUuid={}, eventType={}, batchNo={}",
                     BIZ, deptId, deptUuid, eventType, etlBatchNo);
@@ -451,22 +455,33 @@ public class MdmDeptIngestServiceImpl implements IMdmDeptIngestService {
      * （内容不变的事件重复产生时命中同一条）；停用与质量恢复补发场景 idBasis 为 etlBatchNo
      * （同批次同部门仅一条）。命中已有事件时重置 status=PENDING，保证恢复后能被重新消费。</p>
      *
+     * <p>payload 与岗位 / 职级 / 职务域一致，为 {@code meta + before + after} 审计快照：
+     * meta 含定位键与补发标识，before / after 为业务字段有序快照（新建时 before 为 null，
+     * 质量恢复补发时 before 与 after 相同）。</p>
+     *
      * @param mdDept      部门主档 DO（已落库，含 id）
+     * @param before      变更前业务字段快照（新建场景传 null）
+     * @param reissue     是否为质量恢复补发事件（true 表示内容未变、仅补发）
      * @param deptUuid    iHR 部门 uuid（来源标识，经入参传递——主档本体不再存储）
      * @param eventType   事件类型（CREATE / UPDATE / DISABLE）
      * @param changeLevel 变更级别（HIGH / NORMAL）
      * @param etlBatchNo  ETL 批次号
      * @param idBasis     事件幂等键基础串（落库场景传 rowHash，停用 / 补发场景传 etlBatchNo）
      */
-    private void insertEvent(MdmDeptDO mdDept, String deptUuid, String eventType, String changeLevel,
+    private void insertEvent(MdmDeptDO mdDept, Map<String, Object> before, boolean reissue,
+                             String deptUuid, String eventType, String changeLevel,
                              String etlBatchNo, String idBasis) {
         Long deptId = mdDept.getId();
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("deptId", deptId);
+        meta.put("deptUuid", deptUuid);
+        meta.put("etlBatchNo", etlBatchNo);
+        meta.put("reissue", reissue);
+
         Map<String, Object> payloadMap = new LinkedHashMap<>();
-        payloadMap.put("deptId", deptId);
-        payloadMap.put("deptUuid", deptUuid);
-        payloadMap.put("deptCode", mdDept.getDeptCode());
-        payloadMap.put("deptName", mdDept.getDeptName());
-        payloadMap.put("etlBatchNo", etlBatchNo);
+        payloadMap.put("meta", meta);
+        payloadMap.put("before", before);
+        payloadMap.put("after", toSnapshot(mdDept));
 
         String payload;
         try {
@@ -488,6 +503,30 @@ public class MdmDeptIngestServiceImpl implements IMdmDeptIngestService {
         event.setEtlBatchNo(etlBatchNo);
         event.setStatus(MdmEventConstants.EVENT_STATUS_PENDING);
         mdmDeptEventMapper.upsertPending(event);
+    }
+
+    /**
+     * 构造主档审计快照（事件 payload 的 before / after 使用）
+     *
+     * <p>仅纳入业务字段，剔除 id / 技术时间戳 / 逻辑删除标记 / 质量治理标记等
+     * 无审计价值字段；字段顺序固定，便于人工比对。</p>
+     *
+     * @param mdDept 部门主档 DO（可为 null）
+     * @return 业务字段有序快照；入参为 null 时返回 null
+     */
+    private Map<String, Object> toSnapshot(MdmDeptDO mdDept) {
+        if (mdDept == null) {
+            return null;
+        }
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("deptCode", mdDept.getDeptCode());
+        snapshot.put("deptName", mdDept.getDeptName());
+        snapshot.put("parentDeptId", mdDept.getParentDeptId());
+        snapshot.put("deptType", mdDept.getDeptType());
+        snapshot.put("deptStatus", mdDept.getDeptStatus());
+        snapshot.put("principalEmpId", mdDept.getPrincipalEmpId());
+        snapshot.put("sequence", mdDept.getSequence());
+        return snapshot;
     }
 
     /**
