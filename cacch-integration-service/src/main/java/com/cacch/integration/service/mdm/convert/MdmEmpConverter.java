@@ -141,6 +141,7 @@ public interface MdmEmpConverter {
      * @param orgCode       组织编码（ods_ihr_dept 映射出的部门编码；映射缺失时为部门 ID 字符串）
      * @param deptId        部门内部主键（翻译失败为 null）
      * @param positionId    岗位内部主键（翻译失败为 null）
+     * @param positionCode  职位编码（mdm_position.position_code；翻译失败回退 iHR 岗位ID）
      * @param assignStatus  任职状态常量
      * @param principalFlag 主任职标记
      * @param validFrom     生效起始日
@@ -153,12 +154,13 @@ public interface MdmEmpConverter {
     @Mapping(target = "deptId", source = "deptId")
     @Mapping(target = "positionId", source = "positionId")
     @Mapping(target = "orgName", expression = "java(nullIfBlank(basic.getDepartmentName()))")
-    @Mapping(target = "positionCode", expression = "java(nullIfBlank(basic.getPositionId()))")
+    @Mapping(target = "positionCode", source = "positionCode")
     @Mapping(target = "positionName", expression = "java(nullIfBlank(basic.getPositionName()))")
     @Mapping(target = "assignStatus", source = "assignStatus")
     @Mapping(target = "principalFlag", source = "principalFlag")
     @Mapping(target = "validFrom", source = "validFrom")
     @Mapping(target = "validTo", source = "validTo")
     MdmEmpOrgAssignDO toAssign(IhrStaffBasicInfo basic, Long empId, String orgCode, Long deptId, Long positionId,
-                               String assignStatus, String principalFlag, LocalDate validFrom, LocalDate validTo);
+                               String positionCode, String assignStatus, String principalFlag,
+                               LocalDate validFrom, LocalDate validTo);
 }
