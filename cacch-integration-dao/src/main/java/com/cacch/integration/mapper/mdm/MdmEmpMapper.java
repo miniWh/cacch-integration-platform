@@ -8,6 +8,7 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -198,14 +199,69 @@ public interface MdmEmpMapper extends BaseMapper<MdmEmpDO> {
     List<Long> selectIdsByDqFlag(@Param("dqFlag") int dqFlag);
 
     /**
-     * 按质量标识查询人员样例（告警文案用）
+     * 统计需告警的停发人员数（排除历史离职人员）
      *
-     * @param dqFlag 质量标识：0-正常 1-存在质量问题
-     * @param limit  返回条数上限
+     * <p>取数规则：mdm_emp → mdm_emp_src_ref（IHR/STAFF）→ ods_ihr_emp 最新快照。
+     * 源状态为 QUIT、离职日期非空且早于 {@code quitBefore}（不含当日）的人员不计入告警，
+     * 但其 dq_flag 仍保持 1（继续停发事件，避免触发质量恢复补发）；无快照或状态非离职仍纳入统计。</p>
+     *
+     * @param dqFlag     质量标识：0-正常 1-存在质量问题
+     * @param quitBefore 离职日期豁免阈值（不含当日）
+     * @return 需告警的停发人员数
+     */
+    @Select("""
+            WITH latest_ods AS (
+                SELECT DISTINCT ON (r.emp_id)
+                       r.emp_id, o.ihr_status, o.ihr_leave_date
+                FROM mdm_emp_src_ref r
+                LEFT JOIN ods_ihr_emp o ON o.ihr_staff_id = r.src_entity_id AND o.is_deleted = 0
+                WHERE r.is_deleted = 0
+                  AND r.src_sys_code = 'IHR'
+                  AND r.src_entity_type = 'STAFF'
+                ORDER BY r.emp_id, o.updated_at DESC NULLS LAST
+            )
+            SELECT COUNT(1)
+            FROM mdm_emp e
+            LEFT JOIN latest_ods s ON s.emp_id = e.id
+            WHERE e.is_deleted = 0
+              AND e.dq_flag = #{dqFlag}
+              AND NOT (s.ihr_status = 'QUIT'
+                       AND s.ihr_leave_date IS NOT NULL
+                       AND s.ihr_leave_date < #{quitBefore})
+            """)
+    int countAlertableBlocked(@Param("dqFlag") int dqFlag, @Param("quitBefore") LocalDate quitBefore);
+
+    /**
+     * 查询需告警的停发人员样例（告警文案用，排除历史离职人员）
+     *
+     * @param dqFlag     质量标识：0-正常 1-存在质量问题
+     * @param quitBefore 离职日期豁免阈值（不含当日）
+     * @param limit      返回条数上限
      * @return 人员样例（仅填充 id / empNo / empName / dqReason）
      */
-    @Select("SELECT id AS id, emp_no AS empNo, emp_name AS empName, dq_reason AS dqReason "
-            + "FROM mdm_emp WHERE is_deleted = 0 AND dq_flag = #{dqFlag} "
-            + "ORDER BY updated_at DESC, id DESC LIMIT #{limit}")
-    List<MdmEmpDO> selectByDqFlag(@Param("dqFlag") int dqFlag, @Param("limit") int limit);
+    @Select("""
+            WITH latest_ods AS (
+                SELECT DISTINCT ON (r.emp_id)
+                       r.emp_id, o.ihr_status, o.ihr_leave_date
+                FROM mdm_emp_src_ref r
+                LEFT JOIN ods_ihr_emp o ON o.ihr_staff_id = r.src_entity_id AND o.is_deleted = 0
+                WHERE r.is_deleted = 0
+                  AND r.src_sys_code = 'IHR'
+                  AND r.src_entity_type = 'STAFF'
+                ORDER BY r.emp_id, o.updated_at DESC NULLS LAST
+            )
+            SELECT e.id AS id, e.emp_no AS empNo, e.emp_name AS empName, e.dq_reason AS dqReason
+            FROM mdm_emp e
+            LEFT JOIN latest_ods s ON s.emp_id = e.id
+            WHERE e.is_deleted = 0
+              AND e.dq_flag = #{dqFlag}
+              AND NOT (s.ihr_status = 'QUIT'
+                       AND s.ihr_leave_date IS NOT NULL
+                       AND s.ihr_leave_date < #{quitBefore})
+            ORDER BY e.updated_at DESC, e.id DESC
+            LIMIT #{limit}
+            """)
+    List<MdmEmpDO> selectAlertableBlocked(@Param("dqFlag") int dqFlag,
+                                          @Param("quitBefore") LocalDate quitBefore,
+                                          @Param("limit") int limit);
 }

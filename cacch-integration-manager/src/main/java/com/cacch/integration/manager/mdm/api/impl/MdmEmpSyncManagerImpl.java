@@ -113,11 +113,12 @@ public class MdmEmpSyncManagerImpl implements IMdmEmpSyncManager {
     private void backfillQuality(String etlBatchNo) {
         try {
             IMdmEmpIngestService.EmpBackfillResult backfill = mdmEmpIngestService.backfillQuality(etlBatchNo);
-            log.info("【{}】轮末质量回填完成, batchNo={}, 引用回填={}, 恢复补发={}, 停发={}",
+            log.info("【{}】轮末质量回填完成, batchNo={}, 引用回填={}, 恢复补发={}, 需告警停发={}",
                     BIZ, etlBatchNo, backfill.refilledCount(), backfill.restoredCount(), backfill.blockedCount());
             if (backfill.blockedCount() > 0) {
                 empSyncAlerter.alertPublishBlocked(etlBatchNo,
-                        "停发事件数=" + backfill.blockedCount() + ", 样例=" + backfill.blockedSample());
+                        "停发事件数=" + backfill.blockedCount()
+                                + "（已排除2024-01-31前离职人员）, 样例=" + backfill.blockedSample());
             }
         } catch (Exception e) {
             log.info("【{}】轮末质量回填终止, batchNo={}, reason={}", BIZ, etlBatchNo, e.getMessage());

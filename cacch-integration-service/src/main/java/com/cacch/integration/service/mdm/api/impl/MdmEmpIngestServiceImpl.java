@@ -213,11 +213,13 @@ public class MdmEmpIngestServiceImpl implements IMdmEmpIngestService {
         List<Long> blockedAfter = mdEmpMapper.selectIdsByDqFlag(MdmEmpCommonConstants.DQ_FLAG_ABNORMAL);
         int reissued = reissueRestoredEvents(blockedBefore, blockedAfter, etlBatchNo);
 
-        // 5. 停发样例（告警文案）
+        // 5. 需告警的停发人员数（排除 2024-01-31 前离职人员：其 dqFlag 保持 1，事件继续停发）
+        int alertBlocked = mdEmpMapper.countAlertableBlocked(MdmEmpCommonConstants.DQ_FLAG_ABNORMAL,
+                MdmEmpCommonConstants.DQ_ALERT_EXEMPT_QUIT_BEFORE);
         String blockedSample = buildBlockedSample();
-        log.info("【{}】轮末质量回填完成, batchNo={}, 引用回填={}, 质量变更={}, 恢复补发={}, 停发={}",
-                BIZ, etlBatchNo, refilled, refreshed, reissued, blockedAfter.size());
-        return new EmpBackfillResult(refilled, reissued, blockedAfter.size(), blockedSample);
+        log.info("【{}】轮末质量回填完成, batchNo={}, 引用回填={}, 质量变更={}, 恢复补发={}, 停发总数={}, 需告警停发={}",
+                BIZ, etlBatchNo, refilled, refreshed, reissued, blockedAfter.size(), alertBlocked);
+        return new EmpBackfillResult(refilled, reissued, alertBlocked, blockedSample);
     }
 
     /**
@@ -755,15 +757,15 @@ public class MdmEmpIngestServiceImpl implements IMdmEmpIngestService {
 
     /**
      * 构造停发事件样例（每条含主数据 ID、iHR 源侧标识、工号 / 姓名与原因，
-     * 最多 {@link MdmEmpCommonConstants#DQ_SAMPLE_LIMIT} 条）
+     * 最多 {@link MdmEmpCommonConstants#DQ_SAMPLE_LIMIT} 条；排除 2024-01-31 前离职人员）
      *
      * <p>空值统一显示为「空」，避免出现裸 null 无法定位记录。</p>
      *
      * @return 样例串；无停发员工时返回空串
      */
     private String buildBlockedSample() {
-        List<MdmEmpDO> samples = mdEmpMapper.selectByDqFlag(MdmEmpCommonConstants.DQ_FLAG_ABNORMAL,
-                MdmEmpCommonConstants.DQ_SAMPLE_LIMIT);
+        List<MdmEmpDO> samples = mdEmpMapper.selectAlertableBlocked(MdmEmpCommonConstants.DQ_FLAG_ABNORMAL,
+                MdmEmpCommonConstants.DQ_ALERT_EXEMPT_QUIT_BEFORE, MdmEmpCommonConstants.DQ_SAMPLE_LIMIT);
         if (samples.isEmpty()) {
             return "";
         }

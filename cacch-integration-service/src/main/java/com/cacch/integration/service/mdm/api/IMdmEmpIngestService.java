@@ -44,8 +44,11 @@ public interface IMdmEmpIngestService {
      * （首次发布按在职状态取 HIRE/LEAVE + HIGH，否则 UPDATE + NORMAL，幂等键以批次号为基准）
      * → 取停发样例供告警使用。</p>
      *
+     * <p>告警口径：停发数量与样例排除「离职日期早于 2024-01-31（不含当日）且状态为 QUIT」的历史离职人员，
+     * 该类人员 dq_flag 仍保持 1（事件继续停发，不触发质量恢复补发），仅不再重复告警。</p>
+     *
      * @param etlBatchNo ETL 批次号（本轮拉取唯一，用于补发事件幂等键）
-     * @return 回填数量、恢复补发数量、停发数量与停发样例
+     * @return 回填数量、恢复补发数量、需告警的停发数量与停发样例
      */
     EmpBackfillResult backfillQuality(String etlBatchNo);
 
@@ -77,8 +80,8 @@ public interface IMdmEmpIngestService {
      *
      * @param refilledCount 任职行内部引用回填数量
      * @param restoredCount 质量恢复并补发事件的员工数量
-     * @param blockedCount  复算后仍停发事件的员工数量
-     * @param blockedSample 停发样例（最多 5 条，供告警展示）
+     * @param blockedCount  复算后仍需告警的停发事件员工数量（已排除 2024-01-31 前离职人员）
+     * @param blockedSample 停发样例（最多 5 条，供告警展示，已排除 2024-01-31 前离职人员）
      */
     record EmpBackfillResult(int refilledCount, int restoredCount, int blockedCount, String blockedSample) {
     }
