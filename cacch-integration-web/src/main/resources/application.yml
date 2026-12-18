@@ -124,6 +124,22 @@ ihr:
   # esb-redis 模式必配：ESB access_token 完整 Redis Key（test 环境在 application-test.yml 配置）
   esb-token-key: ${IHR_ESB_TOKEN_KEY:}
 
+# ==================== 人员主数据（MDM）部门变更事件分发 ====================
+# 由 ESB 定时调用 /api/v1/mdm/dept-dispatch/trigger 触发；enabled=false 时接口空跑，不影响主数据同步
+# 新增下游需同时实现 IDeptEventTargetHandler 并加入 targets
+mdm:
+  event-dispatch:
+    enabled: ${MDM_EVENT_DISPATCH_ENABLED:true}
+    # 单轮分发事件上限 / 单下游认领明细上限
+    batch-size: ${MDM_EVENT_DISPATCH_BATCH_SIZE:50}
+    # PROCESSING 超时回置阈值（分钟），进程中断后兜底
+    stale-minutes: ${MDM_EVENT_DISPATCH_STALE_MINUTES:30}
+    # 同一投递失败通知最小间隔（分钟）
+    alert-interval-minutes: ${MDM_EVENT_DISPATCH_ALERT_INTERVAL_MINUTES:30}
+    # 下游系统编码清单
+    targets:
+      - WECOM
+
 # ==================== Moka 开放平台（公共占位） ====================
 # 实际值请在 application-{profile}.yml 中覆盖；鉴权使用 HTTP Basic Auth（api-key 作为 username，password 为空）
 # api-key 是 Moka 机构私密凭证，拥有访问所有 API 的权限，必须由环境变量 MOKA_API_KEY 注入，禁止记入日志

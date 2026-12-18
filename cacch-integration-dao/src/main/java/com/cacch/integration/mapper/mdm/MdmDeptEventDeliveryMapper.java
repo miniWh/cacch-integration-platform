@@ -1,0 +1,109 @@
+package com.cacch.integration.mapper.mdm;
+
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.cacch.integration.entity.mdm.MdmDeptEventDeliveryDO;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+import java.util.List;
+
+/**
+ * 部门事件投递明细 Mapper
+ *
+ * @author hongfu_zhou@cacch.com
+ */
+@Mapper
+public interface MdmDeptEventDeliveryMapper extends BaseMapper<MdmDeptEventDeliveryDO> {
+
+    /**
+     * 幂等写入投递明细：同一事件 + 下游唯一，已存在则忽略
+     *
+     * @param d 投递明细 DO（须含 id / eventId / deptId / targetSysCode / eventType / status）
+     * @return 影响行数（0 表示已存在）
+     */
+    @Insert("INSERT INTO mdm_dept_event_delivery "
+            + "(id, event_id, dept_id, target_sys_code, event_type, status, retry_count, created_at, updated_at, is_deleted) "
+            + "VALUES (#{d.id}, #{d.eventId}, #{d.deptId}, #{d.targetSysCode}, #{d.eventType}, #{d.status}, 0, NOW(), NOW(), 0) "
+            + "ON CONFLICT (event_id, target_sys_code) DO NOTHING")
+    int insertIgnore(@Param("d") MdmDeptEventDeliveryDO d);
+
+    /**
+     * 认领待投递明细：按「事件类型优先级 → 部门层级深度 → 创建时间」排序
+     *
+     * <p>使用 {@code FOR UPDATE SKIP LOCKED} 保证多实例并发安全；
+     * 递归 CTE 计算部门层级深度，父部门优先被认领；{@code p.lvl < 20} 防止脏数据成环导致无限递归。</p>
+     *
+     * @param target 下游系统编码
+     * @param limit  单轮认领条数
+     * @return 已置为 PROCESSING 的投递明细
+     */
+    @Select("WITH RECURSIVE dept_depth AS ("
+            + "  SELECT id, 0 AS lvl FROM mdm_dept WHERE parent_dept_id IS NULL AND is_deleted = 0"
+            + "  UNION ALL"
+            + "  SELECT d.id, p.lvl + 1 FROM mdm_dept d"
+            + "  JOIN dept_depth p ON d.parent_dept_id = p.id"
+            + "  WHERE d.is_deleted = 0 AND p.lvl < 20"
+            + "), picked AS ("
+            + "  SELECT dv.id FROM mdm_dept_event_delivery dv"
+            + "  LEFT JOIN dept_depth dd ON dd.id = dv.dept_id"
+            + "  WHERE dv.target_sys_code = #{target}"
+            + "    AND dv.status IN ('PENDING', 'FAILED')"
+            + "    AND dv.is_deleted = 0"
+            + "  ORDER BY CASE dv.event_type WHEN 'CREATE' THEN 1 WHEN 'UPDATE' THEN 2 ELSE 3 END,"
+            + "           COALESCE(dd.lvl, 0), dv.created_at"
+            + "  LIMIT #{limit}"
+            + "  FOR UPDATE OF dv SKIP LOCKED"
+            + ") "
+            + "UPDATE mdm_dept_event_delivery dv SET status = 'PROCESSING', updated_at = NOW() "
+            + "FROM picked WHERE dv.id = picked.id "
+            + "RETURNING dv.*")
+    List<MdmDeptEventDeliveryDO> claimPendingBatch(@Param("target") String target, @Param("limit") int limit);
+
+    /**
+     * 超时回置：将长时间停留在 PROCESSING 的明细恢复为 PENDING（进程崩溃兜底）
+     *
+     * @param minutes 超时阈值（分钟）
+     * @return 回置条数
+     */
+    @Update("UPDATE mdm_dept_event_delivery SET status = 'PENDING', updated_at = NOW() "
+            + "WHERE status = 'PROCESSING' AND is_deleted = 0 "
+            + "  AND updated_at < NOW() - (#{minutes} || ' minutes')::interval")
+    int resetStaleProcessing(@Param("minutes") int minutes);
+
+    /**
+     * 标记投递成功
+     *
+     * @param id 投递明细 ID
+     */
+    @Update("UPDATE mdm_dept_event_delivery "
+            + "SET status = 'PROCESSED', last_error = NULL, updated_at = NOW() "
+            + "WHERE id = #{id}")
+    void markProcessed(@Param("id") Long id);
+
+    /**
+     * 标记投递失败：累加重试次数并记录原因（可重试回 PENDING，业务失败置 FAILED）
+     *
+     * @param id     投递明细 ID
+     * @param status 目标状态（PENDING / FAILED）
+     * @param error  失败原因（已截断）
+     */
+    @Update("UPDATE mdm_dept_event_delivery "
+            + "SET status = #{status}, retry_count = retry_count + 1, last_error = #{error}, updated_at = NOW() "
+            + "WHERE id = #{id}")
+    void markFailure(@Param("id") Long id, @Param("status") String status, @Param("error") String error);
+
+    /**
+     * 抢占失败通知配额（同一投递按间隔去重）
+     *
+     * @param id      投递明细 ID
+     * @param minutes 最小通知间隔（分钟）
+     * @return 影响行数，1 表示本次允许发送通知
+     */
+    @Update("UPDATE mdm_dept_event_delivery SET last_alert_at = NOW(), updated_at = NOW() "
+            + "WHERE id = #{id} "
+            + "  AND (last_alert_at IS NULL OR last_alert_at < NOW() - (#{minutes} || ' minutes')::interval)")
+    int markAlerted(@Param("id") Long id, @Param("minutes") int minutes);
+}

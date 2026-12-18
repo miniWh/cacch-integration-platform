@@ -501,7 +501,7 @@ public class MdmDeptIngestServiceImpl implements IMdmDeptIngestService {
         event.setDeptCode(mdDept.getDeptCode());
         event.setPayload(payload);
         event.setEtlBatchNo(etlBatchNo);
-        event.setStatus(MdmEventConstants.EVENT_STATUS_PENDING);
+        event.setStatus(MdmEventConstants.EVENT_STATUS_NEW);
         mdmDeptEventMapper.upsertPending(event);
     }
 

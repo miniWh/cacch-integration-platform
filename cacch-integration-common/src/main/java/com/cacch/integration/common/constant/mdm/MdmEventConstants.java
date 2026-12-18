@@ -43,7 +43,19 @@ public final class MdmEventConstants {
     // ==================== 事件处理状态（mdm_*_event.status） ====================
 
     /**
-     * 待消费（初始状态）
+     * 待消费（初始状态，人员 / 岗位事件表沿用）
      */
     public static final String EVENT_STATUS_PENDING = "PENDING";
+    /**
+     * 待分发（部门事件初始状态，等待生成下游投递明细）
+     */
+    public static final String EVENT_STATUS_NEW = "NEW";
+    /**
+     * 已分发（已为全部启用下游生成投递明细）
+     */
+    public static final String EVENT_STATUS_DISPATCHED = "DISPATCHED";
+    /**
+     * 不分发（历史归档，人工决定是否重置为 NEW 重放）
+     */
+    public static final String EVENT_STATUS_IGNORED = "IGNORED";
 }

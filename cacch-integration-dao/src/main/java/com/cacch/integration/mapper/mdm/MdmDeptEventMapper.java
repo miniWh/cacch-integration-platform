@@ -6,6 +6,9 @@ import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+import java.util.List;
 
 /**
  * 部门主数据变更事件 Mapper
@@ -37,4 +40,35 @@ public interface MdmDeptEventMapper extends BaseMapper<MdmDeptEventDO> {
      */
     @Select("SELECT COUNT(1) FROM mdm_dept_event WHERE is_deleted = 0 AND dept_id = #{deptId}")
     int countByDeptId(@Param("deptId") Long deptId);
+
+    /**
+     * 查询待分发事件（status = NEW）
+     *
+     * @param limit 单轮上限
+     * @return 待分发事件列表，按创建时间升序
+     */
+    @Select("SELECT * FROM mdm_dept_event WHERE status = 'NEW' AND is_deleted = 0 "
+            + "ORDER BY created_at LIMIT #{limit}")
+    List<MdmDeptEventDO> selectNewEvents(@Param("limit") int limit);
+
+    /**
+     * 标记事件已分发（NEW → DISPATCHED）
+     *
+     * @param eventIds 事件幂等键列表
+     */
+    @Update("<script>UPDATE mdm_dept_event SET status = 'DISPATCHED', updated_at = NOW() "
+            + "WHERE is_deleted = 0 AND event_id IN "
+            + "<foreach collection='eventIds' item='id' open='(' separator=',' close=')'>#{id}</foreach>"
+            + "</script>")
+    void markDispatched(@Param("eventIds") List<String> eventIds);
+
+    /**
+     * 人工重放：把不分发事件重置为待分发（IGNORED → NEW）
+     *
+     * @param eventId 事件幂等键
+     * @return 影响行数，1 表示重置成功
+     */
+    @Update("UPDATE mdm_dept_event SET status = 'NEW', updated_at = NOW() "
+            + "WHERE event_id = #{eventId} AND status = 'IGNORED' AND is_deleted = 0")
+    int reopenIgnored(@Param("eventId") String eventId);
 }
