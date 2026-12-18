@@ -116,10 +116,18 @@ public interface IMdmDeptEventDispatchService {
     IhrDeptIdPair findIhrDeptIdPair(Long deptId);
 
     /**
-     * 记录下游接口请求参数（观察期只留档，不发起调用）
+     * 记录下游接口请求参数
      *
      * @param deliveryId  投递明细 ID
      * @param requestJson 请求参数 JSON 文本
      */
     void recordRequest(Long deliveryId, String requestJson);
+
+    /**
+     * 记录下游接口响应参数
+     *
+     * @param deliveryId   投递明细 ID
+     * @param responseJson 响应参数 JSON 文本
+     */
+    void recordResponse(Long deliveryId, String responseJson);
 }

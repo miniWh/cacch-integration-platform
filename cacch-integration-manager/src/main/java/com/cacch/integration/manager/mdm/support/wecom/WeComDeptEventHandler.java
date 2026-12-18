@@ -13,7 +13,9 @@ import com.cacch.integration.entity.mdm.IhrDeptIdPair;
 import com.cacch.integration.entity.mdm.MdmDeptDO;
 import com.cacch.integration.entity.mdm.MdmDeptEventDeliveryDO;
 import com.cacch.integration.integration.wecom.client.dto.dept.WeComDeptCreateRequest;
+import com.cacch.integration.integration.wecom.client.dto.dept.WeComDeptCreateResponse;
 import com.cacch.integration.integration.wecom.client.dto.dept.WeComDeptUpdateRequest;
+import com.cacch.integration.integration.wecom.client.dto.smartsheet.WeComBaseResponse;
 import com.cacch.integration.manager.mdm.support.IDeptEventTargetHandler;
 import com.cacch.integration.manager.mdm.support.model.TargetDispatchResult;
 import com.cacch.integration.manager.wecom.api.IWeComTokenManager;
@@ -36,8 +38,7 @@ import java.util.Map;
  * 不解析事件 payload。企微部门 id 与 iHR 部门 id 为同一套编号，接口的 id / parentid
  * 直接取 iHR 值，不再经 {@code mdm_dept_target_ref} 翻译。</p>
  *
- * <p>当前为观察期：只组装请求参数并落库 {@code mdm_dept_event_delivery.request_body}，
- * 暂不调用企微接口，用于核对平台参数与企微侧实际参数是否一致。</p>
+ * <p>请求与响应参数均落库 {@code mdm_dept_event_delivery}，用于问题回溯。</p>
  *
  * @author hongfu_zhou@cacch.com
  */
@@ -94,18 +95,21 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
             }
             return update(dept, delivery, ihrDeptId, ihrParentId);
         } catch (WeComDeptBizException e) {
+            recordErrorResponse(delivery, e.getErrCode(), e.getMessage());
             return classifyBizException(dept, delivery, e.getErrCode(), e.getMessage());
         } catch (BizException e) {
             log.info("【{}】投递终止, deptId={}, 事件类型={}, reason={}", BIZ, dept.getId(), delivery.getEventType(), e.getMessage());
+            recordErrorResponse(delivery, null, e.getMessage());
             return TargetDispatchResult.retry(e.getMessage());
         } catch (Exception e) {
             log.error("【{}】投递异常, deptId={}, 事件类型={}", BIZ, dept.getId(), delivery.getEventType(), e);
+            recordErrorResponse(delivery, null, e.getMessage());
             return TargetDispatchResult.retry("投递异常: " + e.getMessage());
         }
     }
 
     /**
-     * 组装创建请求并留档（观察期不调用企微接口）
+     * 组装创建请求、调用企微并回写下游映射
      *
      * @param dept        部门主档
      * @param delivery    投递明细
@@ -119,18 +123,17 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
         request.setName(dept.getDeptName());
         request.setParentId(ihrParentId);
         request.setOrder(resolveOrder(dept));
-        // TODO 观察期：参数核对完成后恢复以下调用
-        // String accessToken = accessToken();
-        // long wecomDeptId = weComDeptService.createDept(accessToken, request);
-        // mdmDeptEventDispatchService.saveTargetRef(dept.getId(), targetSysCode(), String.valueOf(wecomDeptId));
         recordRequest(delivery, request);
-        log.info("【{}】创建请求已留档（观察期未调用企微）, deptId={}, deptName={}, iHR部门ID={}, iHR上级部门ID={}",
-                BIZ, dept.getId(), dept.getDeptName(), ihrDeptId, ihrParentId);
+        WeComDeptCreateResponse response = weComDeptService.createDept(accessToken(), request);
+        recordResponse(delivery, response);
+        mdmDeptEventDispatchService.saveTargetRef(dept.getId(), targetSysCode(), String.valueOf(response.getId()));
+        log.info("【{}】创建部门完成, deptId={}, deptName={}, iHR部门ID={}, iHR上级部门ID={}, wecomDeptId={}",
+                BIZ, dept.getId(), dept.getDeptName(), ihrDeptId, ihrParentId, response.getId());
         return TargetDispatchResult.ok();
     }
 
     /**
-     * 组装更新请求并留档（观察期不调用企微接口）
+     * 组装更新请求并调用企微
      *
      * @param dept        部门主档
      * @param delivery    投递明细
@@ -145,17 +148,16 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
         request.setName(dept.getDeptName());
         request.setParentId(ihrParentId);
         request.setOrder(resolveOrder(dept));
-        // TODO 观察期：参数核对完成后恢复以下调用
-        // String accessToken = accessToken();
-        // weComDeptService.updateDept(accessToken, request);
         recordRequest(delivery, request);
-        log.info("【{}】更新请求已留档（观察期未调用企微）, deptId={}, deptName={}, iHR部门ID={}, iHR上级部门ID={}",
+        WeComBaseResponse response = weComDeptService.updateDept(accessToken(), request);
+        recordResponse(delivery, response);
+        log.info("【{}】更新部门完成, deptId={}, deptName={}, iHR部门ID={}, iHR上级部门ID={}",
                 BIZ, dept.getId(), dept.getDeptName(), ihrDeptId, ihrParentId);
         return TargetDispatchResult.ok();
     }
 
     /**
-     * 组装删除请求并留档（观察期不调用企微接口）
+     * 组装删除请求、调用企微并清理下游映射
      *
      * <p>删除接口只有 {@code id} 一个参数，不含 parentid；缺少 iHR 部门 ID 说明从未同步，
      * 视为已完成。</p>
@@ -172,12 +174,11 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
         }
         Map<String, Object> request = new LinkedHashMap<>();
         request.put("id", ihrDeptId);
-        // TODO 观察期：参数核对完成后恢复以下调用
-        // String accessToken = accessToken();
-        // weComDeptService.deleteDept(accessToken, ihrDeptId);
-        // mdmDeptEventDispatchService.removeTargetRef(dept.getId(), targetSysCode());
         recordRequest(delivery, request);
-        log.info("【{}】删除请求已留档（观察期未调用企微）, deptId={}, iHR部门ID={}", BIZ, dept.getId(), ihrDeptId);
+        WeComBaseResponse response = weComDeptService.deleteDept(accessToken(), ihrDeptId);
+        recordResponse(delivery, response);
+        mdmDeptEventDispatchService.removeTargetRef(dept.getId(), targetSysCode());
+        log.info("【{}】删除部门完成, deptId={}, iHR部门ID={}", BIZ, dept.getId(), ihrDeptId);
         return TargetDispatchResult.ok();
     }
 
@@ -193,6 +194,37 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
         } catch (Exception e) {
             log.warn("【{}】请求参数留档失败, deliveryId={}", BIZ, delivery.getId(), e);
         }
+    }
+
+    /**
+     * 响应参数留档，序列化或写库失败不影响主流程
+     *
+     * @param delivery 投递明细
+     * @param body     响应参数对象
+     */
+    private void recordResponse(MdmDeptEventDeliveryDO delivery, Object body) {
+        try {
+            mdmDeptEventDispatchService.recordResponse(delivery.getId(), MAPPER.writeValueAsString(body));
+        } catch (Exception e) {
+            log.warn("【{}】响应参数留档失败, deliveryId={}", BIZ, delivery.getId(), e);
+        }
+    }
+
+    /**
+     * 记录失败响应，便于按 errcode 回溯
+     *
+     * @param delivery 投递明细
+     * @param errCode  企微错误码，非企微异常传 null
+     * @param message  错误信息
+     */
+    private void recordErrorResponse(MdmDeptEventDeliveryDO delivery, Integer errCode, String message) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("success", false);
+        if (errCode != null) {
+            body.put("errcode", errCode);
+        }
+        body.put("errmsg", message);
+        recordResponse(delivery, body);
     }
 
     /**

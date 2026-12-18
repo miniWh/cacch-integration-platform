@@ -28,7 +28,7 @@ public class WeComDeptServiceImpl implements IWeComDeptService {
     private final WeComDeptClient weComDeptClient;
 
     @Override
-    public long createDept(String accessToken, WeComDeptCreateRequest request) {
+    public WeComDeptCreateResponse createDept(String accessToken, WeComDeptCreateRequest request) {
         WeComDeptCreateResponse response = weComDeptClient.createDept(accessToken, request);
         assertWeComSuccess(response, "创建部门");
         if (response.getId() == null) {
@@ -37,21 +37,23 @@ public class WeComDeptServiceImpl implements IWeComDeptService {
             throw new BizException(ResultCode.INTEGRATION_ERROR, "企业微信创建部门响应缺少部门 id");
         }
         log.info("【{}】创建部门完成, 部门名称={}, wecomDeptId={}", BIZ, request.getName(), response.getId());
-        return response.getId();
+        return response;
     }
 
     @Override
-    public void updateDept(String accessToken, WeComDeptUpdateRequest request) {
+    public WeComBaseResponse updateDept(String accessToken, WeComDeptUpdateRequest request) {
         WeComBaseResponse response = weComDeptClient.updateDept(accessToken, request);
         assertWeComSuccess(response, "更新部门");
         log.info("【{}】更新部门完成, wecomDeptId={}, 部门名称={}", BIZ, request.getId(), request.getName());
+        return response;
     }
 
     @Override
-    public void deleteDept(String accessToken, long wecomDeptId) {
+    public WeComBaseResponse deleteDept(String accessToken, long wecomDeptId) {
         WeComBaseResponse response = weComDeptClient.deleteDept(accessToken, wecomDeptId);
         assertWeComSuccess(response, "删除部门");
         log.info("【{}】删除部门完成, wecomDeptId={}", BIZ, wecomDeptId);
+        return response;
     }
 
     /**

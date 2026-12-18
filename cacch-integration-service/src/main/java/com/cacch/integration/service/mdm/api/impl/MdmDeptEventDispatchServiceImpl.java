@@ -163,6 +163,13 @@ public class MdmDeptEventDispatchServiceImpl implements IMdmDeptEventDispatchSer
         log.debug("【{}】请求参数已留档, deliveryId={}, 请求参数={}", BIZ, deliveryId, requestJson);
     }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW, timeout = 30)
+    public void recordResponse(Long deliveryId, String responseJson) {
+        mdmDeptEventDeliveryMapper.recordResponse(deliveryId, responseJson);
+        log.debug("【{}】响应参数已留档, deliveryId={}, 响应参数={}", BIZ, deliveryId, responseJson);
+    }
+
     /**
      * 截断失败原因，避免超出列长度导致状态更新失败
      *
