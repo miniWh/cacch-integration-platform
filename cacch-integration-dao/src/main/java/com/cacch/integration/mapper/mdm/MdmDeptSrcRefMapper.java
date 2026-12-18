@@ -1,6 +1,7 @@
 package com.cacch.integration.mapper.mdm;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.cacch.integration.entity.mdm.IhrDeptIdPair;
 import com.cacch.integration.entity.mdm.MdmDeptSrcRefDO;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
@@ -50,4 +51,23 @@ public interface MdmDeptSrcRefMapper extends BaseMapper<MdmDeptSrcRefDO> {
                      @Param("srcSysCode") String srcSysCode,
                      @Param("srcEntityType") String srcEntityType,
                      @Param("srcEntityId") String srcEntityId);
+
+    /**
+     * 查询部门主档对应的 iHR 部门编号与上级部门编号
+     *
+     * <p>经 {@code mdm_dept_src_ref}（IHR/DEPT）关联 {@code ods_ihr_dept.ihr_dept_uuid}，
+     * 供企微部门接口直接使用 iHR 编号作为 id / parentid。</p>
+     *
+     * @param deptId 部门主档 ID
+     * @return iHR 部门编号投影；无来源映射返回 null
+     */
+    @Select("SELECT o.ihr_dept_id AS ihr_dept_id, o.parent_id AS ihr_parent_id "
+            + "FROM mdm_dept_src_ref s "
+            + "JOIN ods_ihr_dept o ON o.ihr_dept_uuid = s.src_entity_id AND o.is_deleted = 0 "
+            + "WHERE s.dept_id = #{deptId} "
+            + "  AND s.src_sys_code = 'IHR' "
+            + "  AND s.src_entity_type = 'DEPT' "
+            + "  AND s.is_deleted = 0 "
+            + "LIMIT 1")
+    IhrDeptIdPair selectIhrDeptIdPair(@Param("deptId") Long deptId);
 }

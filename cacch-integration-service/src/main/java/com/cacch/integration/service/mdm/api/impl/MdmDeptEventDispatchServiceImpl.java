@@ -4,12 +4,14 @@ import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.cacch.integration.common.config.mdm.MdmEventDispatchProperties;
 import com.cacch.integration.common.constant.mdm.MdmDeptDispatchConstants;
 import com.cacch.integration.common.constant.mdm.MdmDeptDispatchLogConstants;
+import com.cacch.integration.entity.mdm.IhrDeptIdPair;
 import com.cacch.integration.entity.mdm.MdmDeptDO;
 import com.cacch.integration.entity.mdm.MdmDeptEventDO;
 import com.cacch.integration.entity.mdm.MdmDeptEventDeliveryDO;
 import com.cacch.integration.mapper.mdm.MdmDeptEventDeliveryMapper;
 import com.cacch.integration.mapper.mdm.MdmDeptEventMapper;
 import com.cacch.integration.mapper.mdm.MdmDeptMapper;
+import com.cacch.integration.mapper.mdm.MdmDeptSrcRefMapper;
 import com.cacch.integration.mapper.mdm.MdmDeptTargetRefMapper;
 import com.cacch.integration.service.mdm.api.IMdmDeptEventDispatchService;
 import lombok.RequiredArgsConstructor;
@@ -37,6 +39,8 @@ public class MdmDeptEventDispatchServiceImpl implements IMdmDeptEventDispatchSer
     private final MdmDeptEventDeliveryMapper mdmDeptEventDeliveryMapper;
 
     private final MdmDeptTargetRefMapper mdmDeptTargetRefMapper;
+
+    private final MdmDeptSrcRefMapper mdmDeptSrcRefMapper;
 
     private final MdmDeptMapper mdmDeptMapper;
 
@@ -144,6 +148,19 @@ public class MdmDeptEventDispatchServiceImpl implements IMdmDeptEventDispatchSer
         int count = mdmDeptEventMapper.reopenIgnored(eventId);
         log.info("【{}】事件重放设置完成, eventId={}, 影响行数={}", BIZ, eventId, count);
         return count;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW, readOnly = true, timeout = 10)
+    public IhrDeptIdPair findIhrDeptIdPair(Long deptId) {
+        return mdmDeptSrcRefMapper.selectIhrDeptIdPair(deptId);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW, timeout = 30)
+    public void recordRequest(Long deliveryId, String requestJson) {
+        mdmDeptEventDeliveryMapper.recordRequest(deliveryId, requestJson);
+        log.debug("【{}】请求参数已留档, deliveryId={}, 请求参数={}", BIZ, deliveryId, requestJson);
     }
 
     /**

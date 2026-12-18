@@ -1,5 +1,6 @@
 package com.cacch.integration.service.mdm.api;
 
+import com.cacch.integration.entity.mdm.IhrDeptIdPair;
 import com.cacch.integration.entity.mdm.MdmDeptDO;
 import com.cacch.integration.entity.mdm.MdmDeptEventDeliveryDO;
 
@@ -105,4 +106,20 @@ public interface IMdmDeptEventDispatchService {
      * @return 影响行数，1 表示重置成功
      */
     int reopenIgnoredEvent(String eventId);
+
+    /**
+     * 查询部门主档对应的 iHR 部门编号与上级部门编号
+     *
+     * @param deptId 部门主档 ID
+     * @return iHR 部门编号投影；无来源映射返回 null
+     */
+    IhrDeptIdPair findIhrDeptIdPair(Long deptId);
+
+    /**
+     * 记录下游接口请求参数（观察期只留档，不发起调用）
+     *
+     * @param deliveryId  投递明细 ID
+     * @param requestJson 请求参数 JSON 文本
+     */
+    void recordRequest(Long deliveryId, String requestJson);
 }

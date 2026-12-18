@@ -9,6 +9,7 @@ import com.cacch.integration.common.constant.wecom.WeComDeptConstants;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.common.exception.wecom.WeComDeptBizException;
 import com.cacch.integration.common.result.ResultCode;
+import com.cacch.integration.entity.mdm.IhrDeptIdPair;
 import com.cacch.integration.entity.mdm.MdmDeptDO;
 import com.cacch.integration.entity.mdm.MdmDeptEventDeliveryDO;
 import com.cacch.integration.integration.wecom.client.dto.dept.WeComDeptCreateRequest;
@@ -22,12 +23,21 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * 企微通讯录下游处理器 — 部门新增 / 更新 / 停用同步
  *
- * <p>以 {@code mdm_dept} 当前行与 {@code mdm_dept_target_ref} 为事实来源，
- * 不解析事件 payload；下游映射缺失视场景决定可重试或直接成功。</p>
+ * <p>以 {@code mdm_dept} 当前行与 {@code mdm_dept_src_ref → ods_ihr_dept} 为事实来源，
+ * 不解析事件 payload。企微部门 id 与 iHR 部门 id 为同一套编号，接口的 id / parentid
+ * 直接取 iHR 值，不再经 {@code mdm_dept_target_ref} 翻译。</p>
+ *
+ * <p>当前为观察期：只组装请求参数并落库 {@code mdm_dept_event_delivery.request_body}，
+ * 暂不调用企微接口，用于核对平台参数与企微侧实际参数是否一致。</p>
  *
  * @author hongfu_zhou@cacch.com
  */
@@ -37,6 +47,11 @@ import org.springframework.util.StringUtils;
 public class WeComDeptEventHandler implements IDeptEventTargetHandler {
 
     private static final String BIZ = MdmDeptDispatchLogConstants.LOG_BIZ;
+
+    /**
+     * 静态 ObjectMapper —— 仅用于序列化请求参数留档
+     */
+    private static final ObjectMapper MAPPER = JsonMapper.builder().build();
 
     private final IWeComDeptService weComDeptService;
 
@@ -53,21 +68,31 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
 
     @Override
     public TargetDispatchResult dispatch(MdmDeptDO dept, MdmDeptEventDeliveryDO delivery) {
-        String targetId = mdmDeptEventDispatchService.findTargetId(dept.getId(), targetSysCode());
         try {
-            String accessToken = accessToken();
+            String targetId = mdmDeptEventDispatchService.findTargetId(dept.getId(), targetSysCode());
+            IhrDeptIdPair ihrPair = mdmDeptEventDispatchService.findIhrDeptIdPair(dept.getId());
+            Long ihrDeptId = ihrPair == null ? null : parseIhrId(ihrPair.getIhrDeptId());
             if (MdmEventConstants.EVENT_TYPE_DISABLE.equals(delivery.getEventType())) {
-                return disable(dept, targetId, accessToken);
+                return disable(dept, delivery, ihrDeptId);
             }
-            if (targetId == null && !MdmEventConstants.EVENT_TYPE_CREATE.equals(delivery.getEventType())) {
-                log.info("【{}】投递终止, deptId={}, 事件类型={}, reason=缺少企微部门映射", BIZ, dept.getId(), delivery.getEventType());
-                return TargetDispatchResult.retry("缺少企微部门映射, deptId=" + dept.getId());
+            TargetDispatchResult invalid = validateDept(dept);
+            if (invalid != null) {
+                return invalid;
             }
-            if (targetId == null) {
-                return create(dept, accessToken);
+            if (ihrDeptId == null) {
+                log.info("【{}】投递终止, deptId={}, 事件类型={}, reason=缺少iHR部门ID", BIZ, dept.getId(), delivery.getEventType());
+                return TargetDispatchResult.retry("缺少iHR部门ID, deptId=" + dept.getId());
+            }
+            Long ihrParentId = resolveParentId(ihrPair.getIhrParentId());
+            if (ihrParentId == null) {
+                log.info("【{}】投递终止, deptId={}, reason=iHR上级部门ID非法, ihrParentId={}", BIZ, dept.getId(), ihrPair.getIhrParentId());
+                return TargetDispatchResult.retry("iHR上级部门ID非法, ihrParentId=" + ihrPair.getIhrParentId());
             }
             // 已存在映射时新增事件按更新收敛，保证重复投递幂等
-            return update(dept, targetId, accessToken);
+            if (MdmEventConstants.EVENT_TYPE_CREATE.equals(delivery.getEventType()) && targetId == null) {
+                return create(dept, delivery, ihrDeptId, ihrParentId);
+            }
+            return update(dept, delivery, ihrDeptId, ihrParentId);
         } catch (WeComDeptBizException e) {
             return classifyBizException(dept, delivery, e.getErrCode(), e.getMessage());
         } catch (BizException e) {
@@ -80,91 +105,94 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
     }
 
     /**
-     * 创建企微部门并回写下游映射
+     * 组装创建请求并留档（观察期不调用企微接口）
      *
      * @param dept        部门主档
-     * @param accessToken 通讯录应用 token
+     * @param delivery    投递明细
+     * @param ihrDeptId   iHR 部门 ID
+     * @param ihrParentId iHR 上级部门 ID
      * @return 处理结果
      */
-    private TargetDispatchResult create(MdmDeptDO dept, String accessToken) {
-        TargetDispatchResult invalid = validateDept(dept);
-        if (invalid != null) {
-            return invalid;
-        }
-        Long parentWecomId = resolveParent(dept);
-        if (parentWecomId == null) {
-            log.info("【{}】创建终止, deptId={}, reason=父部门未同步", BIZ, dept.getId());
-            return TargetDispatchResult.retry("父部门尚未同步, parentDeptId=" + dept.getParentDeptId());
-        }
+    private TargetDispatchResult create(MdmDeptDO dept, MdmDeptEventDeliveryDO delivery,
+                                        Long ihrDeptId, Long ihrParentId) {
         WeComDeptCreateRequest request = new WeComDeptCreateRequest();
         request.setName(dept.getDeptName());
-        request.setParentId(parentWecomId);
+        request.setParentId(ihrParentId);
         request.setOrder(resolveOrder(dept));
-        long wecomDeptId = weComDeptService.createDept(accessToken, request);
-        mdmDeptEventDispatchService.saveTargetRef(dept.getId(), targetSysCode(), String.valueOf(wecomDeptId));
-        log.info("【{}】创建完成, deptId={}, deptName={}, wecomDeptId={}", BIZ, dept.getId(), dept.getDeptName(), wecomDeptId);
+        // TODO 观察期：参数核对完成后恢复以下调用
+        // String accessToken = accessToken();
+        // long wecomDeptId = weComDeptService.createDept(accessToken, request);
+        // mdmDeptEventDispatchService.saveTargetRef(dept.getId(), targetSysCode(), String.valueOf(wecomDeptId));
+        recordRequest(delivery, request);
+        log.info("【{}】创建请求已留档（观察期未调用企微）, deptId={}, deptName={}, iHR部门ID={}, iHR上级部门ID={}",
+                BIZ, dept.getId(), dept.getDeptName(), ihrDeptId, ihrParentId);
         return TargetDispatchResult.ok();
     }
 
     /**
-     * 更新企微部门
+     * 组装更新请求并留档（观察期不调用企微接口）
      *
      * @param dept        部门主档
-     * @param targetId    企微部门 id
-     * @param accessToken 通讯录应用 token
+     * @param delivery    投递明细
+     * @param ihrDeptId   iHR 部门 ID
+     * @param ihrParentId iHR 上级部门 ID
      * @return 处理结果
      */
-    private TargetDispatchResult update(MdmDeptDO dept, String targetId, String accessToken) {
-        TargetDispatchResult invalid = validateDept(dept);
-        if (invalid != null) {
-            return invalid;
-        }
-        Long wecomDeptId = parseTargetId(targetId);
-        if (wecomDeptId == null) {
-            log.info("【{}】更新终止, deptId={}, reason=下游部门ID非法, targetId={}", BIZ, dept.getId(), targetId);
-            return TargetDispatchResult.businessFail("企微部门ID非法, targetId=" + targetId);
-        }
-        Long parentWecomId = resolveParent(dept);
-        if (parentWecomId == null) {
-            log.info("【{}】更新终止, deptId={}, reason=父部门未同步", BIZ, dept.getId());
-            return TargetDispatchResult.retry("父部门尚未同步, parentDeptId=" + dept.getParentDeptId());
-        }
+    private TargetDispatchResult update(MdmDeptDO dept, MdmDeptEventDeliveryDO delivery,
+                                        Long ihrDeptId, Long ihrParentId) {
         WeComDeptUpdateRequest request = new WeComDeptUpdateRequest();
-        request.setId(wecomDeptId);
+        request.setId(ihrDeptId);
         request.setName(dept.getDeptName());
-        request.setParentId(parentWecomId);
+        request.setParentId(ihrParentId);
         request.setOrder(resolveOrder(dept));
-        weComDeptService.updateDept(accessToken, request);
-        log.info("【{}】更新完成, deptId={}, deptName={}, wecomDeptId={}", BIZ, dept.getId(), dept.getDeptName(), wecomDeptId);
+        // TODO 观察期：参数核对完成后恢复以下调用
+        // String accessToken = accessToken();
+        // weComDeptService.updateDept(accessToken, request);
+        recordRequest(delivery, request);
+        log.info("【{}】更新请求已留档（观察期未调用企微）, deptId={}, deptName={}, iHR部门ID={}, iHR上级部门ID={}",
+                BIZ, dept.getId(), dept.getDeptName(), ihrDeptId, ihrParentId);
         return TargetDispatchResult.ok();
     }
 
     /**
-     * 删除企微部门并清理下游映射
+     * 组装删除请求并留档（观察期不调用企微接口）
      *
-     * <p>无映射说明从未同步成功，直接视为完成；企微侧约束导致的删除失败按业务失败告警，
-     * 但仍参与下一轮投递。</p>
+     * <p>删除接口只有 {@code id} 一个参数，不含 parentid；缺少 iHR 部门 ID 说明从未同步，
+     * 视为已完成。</p>
      *
-     * @param dept        部门主档
-     * @param targetId    企微部门 id
-     * @param accessToken 通讯录应用 token
+     * @param dept      部门主档
+     * @param delivery  投递明细
+     * @param ihrDeptId iHR 部门 ID
      * @return 处理结果
      */
-    private TargetDispatchResult disable(MdmDeptDO dept, String targetId, String accessToken) {
-        if (targetId == null) {
-            log.info("【{}】停用终止, deptId={}, reason=无企微映射, 视为已同步", BIZ, dept.getId());
+    private TargetDispatchResult disable(MdmDeptDO dept, MdmDeptEventDeliveryDO delivery, Long ihrDeptId) {
+        if (ihrDeptId == null) {
+            log.info("【{}】停用终止, deptId={}, reason=缺少iHR部门ID, 视为未同步", BIZ, dept.getId());
             return TargetDispatchResult.ok();
         }
-        Long wecomDeptId = parseTargetId(targetId);
-        if (wecomDeptId == null) {
-            mdmDeptEventDispatchService.removeTargetRef(dept.getId(), targetSysCode());
-            log.info("【{}】停用完成, deptId={}, reason=下游部门ID非法, 已清理映射", BIZ, dept.getId());
-            return TargetDispatchResult.ok();
-        }
-        weComDeptService.deleteDept(accessToken, wecomDeptId);
-        mdmDeptEventDispatchService.removeTargetRef(dept.getId(), targetSysCode());
-        log.info("【{}】停用完成, deptId={}, wecomDeptId={}", BIZ, dept.getId(), wecomDeptId);
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("id", ihrDeptId);
+        // TODO 观察期：参数核对完成后恢复以下调用
+        // String accessToken = accessToken();
+        // weComDeptService.deleteDept(accessToken, ihrDeptId);
+        // mdmDeptEventDispatchService.removeTargetRef(dept.getId(), targetSysCode());
+        recordRequest(delivery, request);
+        log.info("【{}】删除请求已留档（观察期未调用企微）, deptId={}, iHR部门ID={}", BIZ, dept.getId(), ihrDeptId);
         return TargetDispatchResult.ok();
+    }
+
+    /**
+     * 请求参数留档，序列化或写库失败不影响主流程
+     *
+     * @param delivery 投递明细
+     * @param body     请求参数对象
+     */
+    private void recordRequest(MdmDeptEventDeliveryDO delivery, Object body) {
+        try {
+            mdmDeptEventDispatchService.recordRequest(delivery.getId(), MAPPER.writeValueAsString(body));
+        } catch (Exception e) {
+            log.warn("【{}】请求参数留档失败, deliveryId={}", BIZ, delivery.getId(), e);
+        }
     }
 
     /**
@@ -186,20 +214,33 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
     }
 
     /**
-     * 翻译父部门企微 id
+     * 解析 iHR 上级部门 ID：空值或根部门约定值按企微根部门处理
      *
-     * @param dept 部门主档
-     * @return 企微父部门 id；父部门尚未同步返回 null
+     * @param ihrParentId iHR 上级部门 ID 文本
+     * @return 企微父部门 id；非数字返回 null（按可重试处理）
      */
-    private Long resolveParent(MdmDeptDO dept) {
-        if (dept.getParentDeptId() == null) {
+    private Long resolveParentId(String ihrParentId) {
+        if (!StringUtils.hasText(ihrParentId) || WeComDeptConstants.IHR_ROOT_PARENT_ID.equals(ihrParentId.trim())) {
             return WeComDeptConstants.ROOT_DEPT_ID;
         }
-        String parentTargetId = mdmDeptEventDispatchService.findTargetId(dept.getParentDeptId(), targetSysCode());
-        if (parentTargetId == null) {
+        return parseIhrId(ihrParentId);
+    }
+
+    /**
+     * 解析 iHR 数字编号
+     *
+     * @param value 编号文本
+     * @return 数值 id；空值或非法返回 null
+     */
+    private Long parseIhrId(String value) {
+        if (!StringUtils.hasText(value)) {
             return null;
         }
-        return parseTargetId(parentTargetId);
+        try {
+            return Long.valueOf(value.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     /**
@@ -214,20 +255,6 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
             return WeComDeptConstants.DEFAULT_ORDER;
         }
         return sequence.longValue();
-    }
-
-    /**
-     * 解析下游实体 id 文本
-     *
-     * @param targetId 下游实体 id 文本
-     * @return 数值 id；非法返回 null
-     */
-    private Long parseTargetId(String targetId) {
-        try {
-            return Long.valueOf(targetId);
-        } catch (NumberFormatException e) {
-            return null;
-        }
     }
 
     /**
@@ -250,7 +277,7 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
     }
 
     /**
-     * 获取通讯录应用 access_token
+     * 获取通讯录应用 access_token（观察期暂未使用，恢复调用时启用）
      *
      * @return access_token
      */

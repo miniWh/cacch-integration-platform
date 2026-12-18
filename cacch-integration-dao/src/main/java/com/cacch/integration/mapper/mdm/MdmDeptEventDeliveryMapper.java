@@ -106,4 +106,27 @@ public interface MdmDeptEventDeliveryMapper extends BaseMapper<MdmDeptEventDeliv
             + "WHERE id = #{id} "
             + "  AND (last_alert_at IS NULL OR last_alert_at < NOW() - (#{minutes} || ' minutes')::interval)")
     int markAlerted(@Param("id") Long id, @Param("minutes") int minutes);
+
+    /**
+     * 记录下游接口请求参数（观察期只留档，不发起调用）
+     *
+     * @param id          投递明细 ID
+     * @param requestJson 请求参数 JSON 文本
+     */
+    @Update("UPDATE mdm_dept_event_delivery "
+            + "SET request_body = CAST(#{requestJson} AS JSONB), updated_at = NOW() "
+            + "WHERE id = #{id}")
+    void recordRequest(@Param("id") Long id, @Param("requestJson") String requestJson);
+
+    /**
+     * 记录下游接口响应参数（恢复真实调用后回填）
+     *
+     * @param id           投递明细 ID
+     * @param responseJson 响应参数 JSON 文本
+     * @return 影响行数
+     */
+    @Update("UPDATE mdm_dept_event_delivery "
+            + "SET response_body = CAST(#{responseJson} AS JSONB), updated_at = NOW() "
+            + "WHERE id = #{id}")
+    int recordResponse(@Param("id") Long id, @Param("responseJson") String responseJson);
 }

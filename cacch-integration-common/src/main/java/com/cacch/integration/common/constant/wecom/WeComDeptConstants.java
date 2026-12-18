@@ -18,6 +18,11 @@ public final class WeComDeptConstants {
     public static final long ROOT_DEPT_ID = 1L;
 
     /**
+     * iHR 根部门的上级部门 ID 约定值，命中时按企微根部门处理
+     */
+    public static final String IHR_ROOT_PARENT_ID = "0";
+
+    /**
      * 企微部门名称最大长度（字符）
      */
     public static final int DEPT_NAME_MAX_LENGTH = 32;
@@ -26,11 +31,6 @@ public final class WeComDeptConstants {
      * 企微部门排序默认值（接口要求 order 必须为正整数）
      */
     public static final long DEFAULT_ORDER = 1L;
-
-    /**
-     * 企微接口成功返回码
-     */
-    public static final int ERR_CODE_SUCCESS = 0;
 
     /**
      * 业务失败错误码集合 —— 命中表示重试无意义，需人工介入

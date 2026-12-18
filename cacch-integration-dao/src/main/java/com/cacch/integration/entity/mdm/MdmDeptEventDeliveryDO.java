@@ -62,4 +62,14 @@ public class MdmDeptEventDeliveryDO extends BaseDO {
      */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime lastAlertAt;
+
+    /**
+     * 下游接口请求参数（JSONB 文本，不含凭证）
+     */
+    private String requestBody;
+
+    /**
+     * 下游接口响应参数（JSONB 文本，观察期为空）
+     */
+    private String responseBody;
 }
