@@ -123,6 +123,10 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
         request.setName(dept.getDeptName());
         request.setParentId(ihrParentId);
         request.setOrder(resolveOrder(dept));
+        // 指定企微部门 ID = iHR 部门数字 ID（null 时不指定，企微自动分配）
+        if (ihrDeptId != null) {
+            request.setId(ihrDeptId);
+        }
         recordRequest(delivery, request);
         WeComDeptCreateResponse response = weComDeptService.createDept(accessToken(), request);
         recordResponse(delivery, response);

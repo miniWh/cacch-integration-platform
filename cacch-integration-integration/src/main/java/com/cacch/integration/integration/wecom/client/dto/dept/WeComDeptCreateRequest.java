@@ -30,4 +30,11 @@ public class WeComDeptCreateRequest {
      */
     @JsonProperty("order")
     private Long order;
+
+    /**
+     * 指定部门 ID（可选），1~32 位正整数；
+     * 与 iHR 部门数字 ID 对齐，便于后续 UPDATE/DELETE 按同一 ID 操作。
+     */
+    @JsonProperty("id")
+    private Long id;
 }
