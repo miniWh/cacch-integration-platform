@@ -365,18 +365,14 @@ public class HeartMailClient {
         }
         info.setBodyText(textHolder.plain.isEmpty() ? null : textHolder.plain.toString());
         info.setBodyHtml(textHolder.html.isEmpty() ? null : textHolder.html.toString());
-        if (!HeartMailMatchUtils.isPoMail(info.getFrom(), info.getSubject(),
-                info.getBodyText(), info.getBodyHtml())) {
-            log.info("【{}】{}", LOG_BIZ, HeartMailLogConstants.buildAction(
-                    "非 PO 邮件, 跳过附件下载, uid=" + uid + ", 主题=" + info.getSubject()
-                            + ", 附件数=" + attachmentNames.size()));
+        if (!HeartMailMatchUtils.isPoMail(info.getFrom(), info.getSubject())) {
+            log.info("【{}】{}", LOG_BIZ, HeartMailLogConstants.buildAction("非 PO 邮件, 跳过附件下载, uid=" + uid + ", 主题=" + info.getSubject() + ", 附件数=" + attachmentNames.size()));
             return info;
         }
         // 阶段二：命中 PO 邮件后下载 PDF 附件，超时时已完成附件随 info 保留入库
         ContentHolder attachmentHolder = new ContentHolder(uid, attachmentNames.size());
         info.setAttachments(attachmentHolder.attachments);
-        runWithTimeout(() -> collectContent(message, attachmentHolder, true),
-                attachmentHolder, info, deadline, budget, info);
+        runWithTimeout(() -> collectContent(message, attachmentHolder, true), attachmentHolder, info, deadline, budget, info);
         return info;
     }
 

@@ -20,16 +20,14 @@ public final class HeartMailMatchUtils {
     /**
      * 判断是否为 Heart PO 邮件
      *
-     * <p>发件人命中域名后缀或白名单，且主题、纯文本正文、HTML 正文任一包含 PO 关键字。</p>
+     * <p>发件人命中域名后缀或白名单，且邮件主题包含 PO 关键字。</p>
      *
-     * @param from     原始发件人（如 {@code Heart <ycho@heart-jp.com>}）
-     * @param subject  邮件主题
-     * @param bodyText 纯文本正文
-     * @param bodyHtml HTML 正文
+     * @param from    原始发件人（如 {@code Heart <ycho@heart-jp.com>}）
+     * @param subject 邮件主题
      * @return 是否 Heart PO 邮件
      */
-    public static boolean isPoMail(String from, String subject, String bodyText, String bodyHtml) {
-        return isHeartSender(from) && containsPoKeyword(subject, bodyText, bodyHtml);
+    public static boolean isPoMail(String from, String subject) {
+        return isHeartSender(from) && containsPoKeyword(subject);
     }
 
     /**
@@ -48,17 +46,15 @@ public final class HeartMailMatchUtils {
     }
 
     /**
-     * 判断主题或正文是否包含 PO 标识
+     * 判断邮件主题是否包含 PO 标识
      *
-     * <p>忽略大小写做包含匹配，正文同时检查纯文本与 HTML 两种形态。</p>
+     * <p>忽略大小写做包含匹配，PO 前后允许出现字母（如 {@code POC123}、{@code XPO}）。</p>
      *
-     * @param subject  邮件主题
-     * @param bodyText 纯文本正文
-     * @param bodyHtml HTML 正文
+     * @param subject 邮件主题
      * @return 是否包含 PO 标识
      */
-    public static boolean containsPoKeyword(String subject, String bodyText, String bodyHtml) {
-        return containsIgnoreCase(subject) || containsIgnoreCase(bodyText) || containsIgnoreCase(bodyHtml);
+    public static boolean containsPoKeyword(String subject) {
+        return StringUtils.hasText(subject) && subject.toLowerCase(Locale.ROOT).contains(HeartMailConstants.PO_KEYWORD);
     }
 
     /**
@@ -90,15 +86,5 @@ public final class HeartMailMatchUtils {
             value = value.substring(left + 1, right).trim();
         }
         return value.isEmpty() ? null : value;
-    }
-
-    /**
-     * 忽略大小写判断文本是否包含 PO 关键字
-     *
-     * @param text 待判断文本
-     * @return 是否命中
-     */
-    private static boolean containsIgnoreCase(String text) {
-        return StringUtils.hasText(text) && text.toLowerCase(Locale.ROOT).contains(HeartMailConstants.PO_KEYWORD);
     }
 }

@@ -617,18 +617,19 @@ public class HeartMailServiceImpl implements IHeartMailService {
     /**
      * 校验发件人域与 PO 标识，返回流程状态
      *
-     * <p>仅发件人命中 Heart 域名/白名单且主题或正文包含 PO 关键字时进入主流程，
+     * <p>仅发件人命中 Heart 域名/白名单且主题包含 PO 关键字时进入主流程，
      * 其余邮件照常入库但置 {@code SKIP}；判定规则统一由 {@link HeartMailMatchUtils} 提供。</p>
      *
      * @param mail 邮件信息
      * @return MAIL_RECEIVED 或 SKIP
      */
     private String resolveStatus(HeartMailInfo mail) {
-        if (HeartMailMatchUtils.isPoMail(mail.getFrom(), mail.getSubject(), mail.getBodyText(), mail.getBodyHtml())) {
+        if (HeartMailMatchUtils.isPoMail(mail.getFrom(), mail.getSubject())) {
             return HeartMailProcessStatusConstants.MAIL_RECEIVED;
         }
         log.info("【{}】{}", LOG_BIZ, HeartMailLogConstants.buildAction(
                 "非 Heart PO 邮件, 置 SKIP, uid=" + mail.getUid()
+                        + ", from=" + truncate(mail.getFrom(), 200)
                         + ", subject=" + truncate(mail.getSubject(), 200)));
         return HeartMailProcessStatusConstants.SKIP;
     }
