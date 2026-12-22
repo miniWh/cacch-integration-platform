@@ -333,10 +333,10 @@ public class HeartMailClient {
     }
 
     /**
-     * 在动态预算与看门狗内下载单封邮件正文与附件
+     * 在看门狗约束下下载单封邮件正文与附件
      *
      * <p>大附件慢速回包时 IMAP 读超时不会触发，只能由另一线程关闭连接打断阻塞读；
-     * 因此内容下载放到守护线程池执行，主线程按「单附件连续无进展」与「单封总预算」双重看门狗取消任务。</p>
+     * 因此内容下载放到守护线程池执行，主线程按「内容连续无进展」看门狗取消任务。</p>
      *
      * <p>分两阶段：先只取正文判定是否 PO 邮件，命中后再下载 PDF 附件，
      * 避免为非 PO 邮件（如通知类邮件）下载大附件。</p>
@@ -345,7 +345,7 @@ public class HeartMailClient {
      * @param uid       邮件 UID
      * @param uidFolder UID 文件夹
      * @return 带正文与附件的邮件信息，内容异常时仅带失败原因
-     * @throws MailContentTimeoutException 附件卡死或单封总预算耗尽
+     * @throws MailContentTimeoutException 内容连续无进展超过阈值
      * @throws Exception                   基础信息读取异常
      */
     private HeartMailInfo downloadWithTimeout(Message message, Long uid, UIDFolder uidFolder) throws Exception {
@@ -355,12 +355,9 @@ public class HeartMailClient {
         info.setAttachmentNames(attachmentNames);
         info.setAttachments(new ArrayList<>());
 
-        long budget = contentBudget(attachmentNames.size());
-        long deadline = System.currentTimeMillis() + budget;
         ContentHolder textHolder = new ContentHolder(uid, attachmentNames.size());
         // 阶段一：只收集正文与附件名，不下载附件体
-        if (runWithTimeout(() -> collectContent(message, textHolder, false),
-                textHolder, info, deadline, budget, null)) {
+        if (runWithTimeout(() -> collectContent(message, textHolder, false), textHolder, info, null)) {
             return info;
         }
         info.setBodyText(textHolder.plain.isEmpty() ? null : textHolder.plain.toString());
@@ -372,42 +369,27 @@ public class HeartMailClient {
         // 阶段二：命中 PO 邮件后下载 PDF 附件，超时时已完成附件随 info 保留入库
         ContentHolder attachmentHolder = new ContentHolder(uid, attachmentNames.size());
         info.setAttachments(attachmentHolder.attachments);
-        runWithTimeout(() -> collectContent(message, attachmentHolder, true), attachmentHolder, info, deadline, budget, info);
+        runWithTimeout(() -> collectContent(message, attachmentHolder, true), attachmentHolder, info, info);
         return info;
-    }
-
-    /**
-     * 计算单封邮件内容下载预算
-     *
-     * <p>基础预算 + 每附件预算 × 附件数，并以 {@link HeartMailConstants#CONTENT_MAX_TIMEOUT_MS} 封顶。</p>
-     *
-     * @param attachmentCount 附件数
-     * @return 单封下载预算（毫秒）
-     */
-    private long contentBudget(int attachmentCount) {
-        long budget = HeartMailConstants.CONTENT_BASE_TIMEOUT_MS
-                + HeartMailConstants.CONTENT_PER_ATTACHMENT_TIMEOUT_MS * Math.max(attachmentCount, 0);
-        return Math.min(budget, HeartMailConstants.CONTENT_MAX_TIMEOUT_MS);
     }
 
     /**
      * 在看门狗约束下执行内容收集
      *
      * <p>每 {@link #PROGRESS_CHECK_INTERVAL_MS} 检查一次：内容连续无进展达到
-     * {@link HeartMailConstants#ATTACHMENT_IDLE_TIMEOUT_MS} 或单封总预算耗尽即取消任务并抛超时；
+     * {@link HeartMailConstants#ATTACHMENT_IDLE_TIMEOUT_MS} 即取消任务并抛超时；
+     * 只要持续有数据回包就不中断，不设单封总时长上限。
      * 工作线程内不做临时文件清理，保证超时后已下载附件仍可入库。</p>
      *
      * @param task        内容收集任务
      * @param holder      内容容器
      * @param info        邮件信息容器（异常时写入失败原因）
-     * @param deadline    单封下载截止时间戳
-     * @param budget      单封下载预算（毫秒），用于日志定位
      * @param partialInfo 超时时保留的邮件信息，为空表示不保留（正文阶段）
      * @return {@code true} 收集失败且已写入 {@code fetchError}；{@code false} 收集成功
-     * @throws MailContentTimeoutException 内容卡死或总预算耗尽
+     * @throws MailContentTimeoutException 内容连续无进展超时
      */
-    private boolean runWithTimeout(ContentTask task, ContentHolder holder, HeartMailInfo info,
-                                   long deadline, long budget, HeartMailInfo partialInfo) {
+    private boolean runWithTimeout(ContentTask task, ContentHolder holder,
+                                   HeartMailInfo info, HeartMailInfo partialInfo) {
         Future<?> future = CONTENT_DOWNLOAD_EXECUTOR.submit(() -> {
             task.run();
             return null;
@@ -424,11 +406,6 @@ public class HeartMailClient {
                             ? "正文" : "当前附件=" + holder.currentAttachment();
                     throw new MailContentTimeoutException("内容下载卡死, uid=" + info.getUid()
                             + ", " + current + ", 已停顿=" + idle + "ms", e, partialInfo);
-                }
-                if (System.currentTimeMillis() >= deadline) {
-                    future.cancel(true);
-                    throw new MailContentTimeoutException("单封邮件内容下载超出预算, uid=" + info.getUid()
-                            + ", 预算=" + budget + "ms", e, partialInfo);
                 }
             } catch (ExecutionException e) {
                 // 该封邮件内容不完整：清理临时文件并记失败原因，交由重试

@@ -46,22 +46,9 @@ public final class HeartMailConstants {
     public static final int READ_TIMEOUT_MS = 10000;
 
     /**
-     * 单封邮件内容下载基础预算（毫秒），覆盖正文解析与固定开销
-     */
-    public static final long CONTENT_BASE_TIMEOUT_MS = 60000L;
-
-    /**
-     * 单封邮件每个附件追加的下载预算（毫秒），与基础预算共同决定单封总预算
-     */
-    public static final long CONTENT_PER_ATTACHMENT_TIMEOUT_MS = 15000L;
-
-    /**
-     * 单封邮件内容下载总预算上限（毫秒），避免附件过多导致单封长时间占用拉取线程
-     */
-    public static final long CONTENT_MAX_TIMEOUT_MS = 600000L;
-
-    /**
-     * 单附件连续无进展超时（毫秒），超出判定卡死并断开连接打断阻塞读
+     * 内容连续无进展超时（毫秒），超出判定卡死并断开连接打断阻塞读
+     *
+     * <p>按单附件（正文阶段按正文）计时，只要持续有数据回包就不中断，不设单封总时长上限。</p>
      */
     public static final long ATTACHMENT_IDLE_TIMEOUT_MS = 60000L;
 
@@ -92,8 +79,10 @@ public final class HeartMailConstants {
 
     /**
      * 拉取锁过期时间（秒），每批完成后续期
+     *
+     * <p>取消单封总时长上限后单批耗时可能较长，TTL 需覆盖整批下载与入库时间。</p>
      */
-    public static final long PULL_LOCK_TTL_SECONDS = 300L;
+    public static final long PULL_LOCK_TTL_SECONDS = 3600L;
 
     /**
      * 拉取窗口重叠分钟数，避免边界邮件漏拉
