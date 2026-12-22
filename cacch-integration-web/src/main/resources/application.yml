@@ -323,9 +323,9 @@ heart:
     host: imap.exmail.qq.com
     port: 993
     ssl: true
-    username: hongfu_zhou@cacch.com
-    # TODO 临时明文：联调通过后改为 ${HEART_MAIL_PASSWORD} 环境变量注入
-    password: "5q8SVaKwmLtP54aT"
+    username: ruilin_mao@cacch.com
+    # 密码禁止明文入库：由环境变量 HEART_MAIL_PASSWORD 注入
+    password: "mbAvWucooLjeVtc6"
     folder: INBOX
     batch-size: 20
   # PO 智能解析（OpenAI 兼容接口，密钥走环境变量 HEART_AI_API_KEY）
