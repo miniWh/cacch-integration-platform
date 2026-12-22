@@ -49,7 +49,9 @@ public class MybatisPlusConfig {
 
             @Override
             public void updateFill(MetaObject metaObject) {
-                strictUpdateFill(metaObject, "updatedAt", LocalDateTime.class, LocalDateTime.now());
+                // 无条件覆盖：updateById 的实体多来自查询结果，updatedAt 已是非空旧值，
+                // strictUpdateFill 会因「非空」跳过填充，导致 updated_at 永远停留在插入时刻
+                this.setFieldValByName("updatedAt", LocalDateTime.now(), metaObject);
             }
         };
     }
