@@ -197,11 +197,31 @@ public class HeartMailClient {
                             + ", 是否还有剩余=" + hasMore + ", 下载内容=" + withContent));
 
             List<HeartMailInfo> result = new ArrayList<>(count);
+            long contentDeadline = System.currentTimeMillis() + HeartMailConstants.CONTENT_DOWNLOAD_TIMEOUT_MS;
             for (int i = 0; i < count; i++) {
                 MessageRef ref = refs.get(i);
                 maxUid = Math.max(maxUid, ref.uid());
+                long mailBegin = System.currentTimeMillis();
+                // 大附件（20MB 级 PDF）下载可能长时间阻塞，超出批次预算即中止本批，避免线程与拉取锁被长期占用
+                if (withContent && mailBegin > contentDeadline) {
+                    log.error("【{}】{}", LOG_BIZ, HeartMailLogConstants.buildAction(
+                            "IMAP 内容下载超出预算, 已下载=" + i + "/" + count + " 封, 预算="
+                                    + HeartMailConstants.CONTENT_DOWNLOAD_TIMEOUT_MS + "ms, uid=" + ref.uid()
+                                    + ", 剩余邮件下轮重试"));
+                    closeQuietly(session.folder(), session.store());
+                    throw new BizException(ResultCode.INTEGRATION_ERROR, "IMAP 邮件内容下载超时, 已下载 " + i + " 封, 剩余 " + (count - i) + " 封待下轮重试");
+                }
                 try {
-                    result.add(toMailInfo(ref.message(), uidFolder, withContent));
+                    HeartMailInfo info = toMailInfo(ref.message(), uidFolder, withContent);
+                    result.add(info);
+                    if (withContent) {
+                        log.info("【{}】{}", LOG_BIZ, HeartMailLogConstants.buildAction(
+                                "邮件内容下载完成, uid=" + ref.uid() + ", 主题=" + info.getSubject()
+                                        + ", 附件数=" + info.getAttachments().size()
+                                        + ", 附件字节=" + info.getAttachments().stream()
+                                        .mapToLong(HeartMailAttachmentInfo::getSize).sum()
+                                        + ", 耗时=" + (System.currentTimeMillis() - mailBegin) + "ms"));
+                    }
                 } catch (Exception e) {
                     if (!withContent) {
                         throw e;

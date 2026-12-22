@@ -135,7 +135,15 @@ public class HeartMailServiceImpl implements IHeartMailService {
                     HeartMailConstants.PULL_UID_CURSOR_REDIS_KEY, toEpochMillis(queryStart));
             int batchCount = 0;
             while (true) {
-                HeartMailBatch batch = heartMailClient.fetchMailBatch(queryStart, queryEnd, sinceUid, batchSize);
+                HeartMailBatch batch;
+                try {
+                    batch = heartMailClient.fetchMailBatch(queryStart, queryEnd, sinceUid, batchSize);
+                } catch (BizException e) {
+                    log.warn("【{}】{}", LOG_BIZ, HeartMailLogConstants.buildAction(
+                            "邮件拉取提前结束, 已完成批次=" + batchCount + ", 已入库=" + result.getPulled()
+                                    + " 封, 原因=" + e.getMessage()));
+                    throw e;
+                }
                 batchCount++;
                 List<HeartMailInfo> mails = batch.mails();
                 if (mails.isEmpty()) {

@@ -46,6 +46,11 @@ public final class HeartMailConstants {
     public static final int READ_TIMEOUT_MS = 10000;
 
     /**
+     * 单批邮件内容（正文/附件）下载预算（毫秒），超出即中止本批，避免大附件把线程与拉取锁长期占住
+     */
+    public static final long CONTENT_DOWNLOAD_TIMEOUT_MS = 60000L;
+
+    /**
      * Message-ID 缺失时去重键前缀
      */
     public static final String MAIL_KEY_UID_PREFIX = "UID:";
@@ -73,7 +78,7 @@ public final class HeartMailConstants {
     /**
      * 拉取锁过期时间（秒），每批完成后续期
      */
-    public static final long PULL_LOCK_TTL_SECONDS = 1800L;
+    public static final long PULL_LOCK_TTL_SECONDS = 300L;
 
     /**
      * 拉取窗口重叠分钟数，避免边界邮件漏拉
