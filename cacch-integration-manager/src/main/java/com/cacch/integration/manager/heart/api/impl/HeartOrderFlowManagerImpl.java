@@ -20,6 +20,7 @@ import com.cacch.integration.common.result.ResultCode;
 import com.cacch.integration.entity.heart.HeartMailDO;
 import com.cacch.integration.integration.heart.client.dto.HeartPoInfo;
 import com.cacch.integration.integration.heart.client.dto.HeartPoItemInfo;
+import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetCellFormat;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetPropertiesResponse;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetProperty;
 import com.cacch.integration.integration.wecom.client.dto.sheet.WeComSheetRangeDataResponse;
@@ -230,17 +231,17 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 continue;
             }
             List<PoWriteRecords> poGroups = buildWriteRecords(sheet, mail, poInfos, createdAt, usdExchangeRate);
-            List<Map<String, String>> records = new ArrayList<>();
+            List<WriteLine> records = new ArrayList<>();
             for (PoWriteRecords group : poGroups) {
                 List<Map<String, String>> groupRecords = new ArrayList<>(group.records().size());
                 for (WriteRecord record : group.records()) {
                     groupRecords.add(record.values());
-                    records.add(record.values());
+                    records.add(new WriteLine(record.values(), false));
                 }
                 // 每个 PO 明细末尾追加汇总行，汇总取自本 PO 即将写入的明细值
                 if (!groupRecords.isEmpty()) {
                     Map<String, String> summary = buildSummaryRecord(sheet, group.poNo(), groupRecords);
-                    records.add(summary);
+                    records.add(new WriteLine(summary, true));
                     log.info("【{}】写入待建订单汇总行, poNo={}, 非空列数={}", HeartOrderLogConstants.LOG_BIZ,
                             group.poNo(), summary.values().stream().filter(StringUtils::hasText).count());
                 }
@@ -339,43 +340,69 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     }
 
     /**
-     * 将待写入记录按在线表格单次写入上限分批追加到指定起始行
+     * 将待写入行按在线表格单次写入上限分批追加到指定起始行
      *
-     * <p>行宽取记录中命中表头的最大列编号 + 1，未赋值单元格写空字符串；单元格统一套用默认文字样式（宋体、10 号字）；
+     * <p>行宽取记录中命中表头的最大列编号 + 1，未赋值单元格写空字符串；
+     * 按明细行与汇总行连续同类的样式段分别写入，明细行套用默认文字样式（宋体、10 号字）、汇总行套用加粗样式；
      * 在线表格行按需扩展，接口返回的行数不代表可写入上限，写入失败由在线表格接口报错。</p>
      *
      * @param sheet    待建订单子表布局
      * @param startRow 写入起始行编号（从 0 开始）
-     * @param records  待写入记录（表头列名 → 文本值）
+     * @param lines    待写入行（含明细行与汇总行）
      * @return 实际写入行数
      * @throws BizException 写入失败
      */
-    private int writeRecords(HeartSheetLayout sheet, int startRow, List<Map<String, String>> records) {
+    private int writeRecords(HeartSheetLayout sheet, int startRow, List<WriteLine> lines) {
         int width = 0;
-        for (Map<String, String> record : records) {
-            for (String title : record.keySet()) {
+        for (WriteLine line : lines) {
+            for (String title : line.values().keySet()) {
                 width = Math.max(width, sheet.columnIndex(title) + 1);
             }
         }
         int rowsPerBatch = Math.max(1, Math.min(WeComSheetConstants.UPDATE_MAX_ROWS,
                 WeComSheetConstants.UPDATE_MAX_CELLS / Math.max(1, width)));
-        int offset = 0;
-        while (offset < records.size()) {
-            List<Map<String, String>> batch = records.subList(offset, Math.min(offset + rowsPerBatch, records.size()));
-            List<List<String>> rows = new ArrayList<>(batch.size());
-            for (Map<String, String> record : batch) {
-                String[] row = new String[width];
-                Arrays.fill(row, "");
-                for (Map.Entry<String, String> entry : record.entrySet()) {
-                    row[sheet.columnIndex(entry.getKey())] = entry.getValue();
-                }
-                rows.add(List.of(row));
+        int written = 0;
+        int index = 0;
+        while (index < lines.size()) {
+            boolean summary = lines.get(index).summary();
+            int end = index + 1;
+            while (end < lines.size() && lines.get(end).summary() == summary) {
+                end++;
             }
-            // 样式传 null，由企微表格 Manager 统一套用默认文字样式（宋体、10 号字）
-            weComSheetManager.updateRange(sheet.docId(), sheet.sheetId(), startRow + offset, 0, rows, null);
-            offset += batch.size();
+            // 明细行样式传 null，由企微表格 Manager 统一套用默认文字样式；汇总行显式加粗
+            WeComSheetCellFormat cellFormat = summary ? buildSummaryCellFormat() : null;
+            for (int offset = index; offset < end; offset += rowsPerBatch) {
+                List<WriteLine> batch = lines.subList(offset, Math.min(offset + rowsPerBatch, end));
+                List<List<String>> rows = new ArrayList<>(batch.size());
+                for (WriteLine line : batch) {
+                    String[] row = new String[width];
+                    Arrays.fill(row, "");
+                    for (Map.Entry<String, String> entry : line.values().entrySet()) {
+                        row[sheet.columnIndex(entry.getKey())] = entry.getValue();
+                    }
+                    rows.add(List.of(row));
+                }
+                weComSheetManager.updateRange(sheet.docId(), sheet.sheetId(), startRow + written, 0, rows, cellFormat);
+                written += rows.size();
+            }
+            index = end;
         }
-        return records.size();
+        return lines.size();
+    }
+
+    /**
+     * 构建汇总行单元格样式：默认文字样式（宋体、10 号字）基础上加粗，与「已建订单」汇总行口径一致
+     *
+     * @return 加粗的单元格样式
+     */
+    private static WeComSheetCellFormat buildSummaryCellFormat() {
+        WeComSheetCellFormat.WeComSheetTextFormat textFormat = new WeComSheetCellFormat.WeComSheetTextFormat();
+        textFormat.setFont(WeComSheetConstants.DEFAULT_FONT);
+        textFormat.setFontSize(WeComSheetConstants.DEFAULT_FONT_SIZE);
+        textFormat.setBold(Boolean.TRUE);
+        WeComSheetCellFormat cellFormat = new WeComSheetCellFormat();
+        cellFormat.setTextFormat(textFormat);
+        return cellFormat;
     }
 
     /**
@@ -1758,6 +1785,15 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * @param failReasons 建单失败原因（列名 → 原因），无失败时为空
      */
     private record WriteRecord(Map<String, String> values, Map<String, String> failReasons) {
+    }
+
+    /**
+     * 单行待写入「待建订单」的数据及其样式类别
+     *
+     * @param values  待写入字段值（表头列名 → 文本值）
+     * @param summary 是否为汇总行，{@code true} 时写入加粗样式
+     */
+    private record WriteLine(Map<String, String> values, boolean summary) {
     }
 
     /**
