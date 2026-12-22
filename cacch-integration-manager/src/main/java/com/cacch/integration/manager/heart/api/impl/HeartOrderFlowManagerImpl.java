@@ -1268,6 +1268,11 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         HeartMailPullResult result = heartMailService.pullAndSaveMails(
                 context.getStartTime(), context.getEndTime(), context.getRoundId());
         context.attachPullResult(result);
+        if (result.getSkipReason() != null) {
+            log.warn("【{}】邮件拉取被跳过, roundId={}, 原因={}, 锁剩余={}ms",
+                    HeartOrderLogConstants.LOG_BIZ, context.getRoundId(), result.getSkipReason(), result.getLockRemainMillis());
+            return;
+        }
         log.info("【{}】邮件拉取入库完成, roundId={}, 拉取 {} 封, 批次数 {}, 重试 {} 封, 成功 {} 封, 跳过 {} 封, 失败 {} 封, 耗时 {}ms",
                 HeartOrderLogConstants.LOG_BIZ, context.getRoundId(), result.getPulled(), result.getBatchCount(),
                 result.getRetried(), result.getSuccessCount(), result.getSkipCount(),

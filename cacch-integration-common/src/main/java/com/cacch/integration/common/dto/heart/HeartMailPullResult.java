@@ -35,4 +35,14 @@ public class HeartMailPullResult extends BatchProcessResult<HeartMailPullItem> {
      * 本轮耗时（毫秒）
      */
     private long elapsedMs;
+
+    /**
+     * 本轮跳过原因，正常执行时为 null（如拉取锁被其他任务占用）
+     */
+    private String skipReason;
+
+    /**
+     * 跳过来自拉取锁占用时，锁的剩余过期时间（毫秒）；未跳过时为 0
+     */
+    private long lockRemainMillis;
 }

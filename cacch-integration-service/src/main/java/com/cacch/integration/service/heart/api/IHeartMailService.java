@@ -37,4 +37,11 @@ public interface IHeartMailService {
      * @return 执行结果（含拉取、重试、成功、失败、跳过统计与明细）
      */
     HeartMailPullResult pullAndSaveMails(LocalDateTime startTime, LocalDateTime endTime, String roundId);
+
+    /**
+     * 强制释放邮件拉取分布式锁（仅供运维/测试使用，不校验持有者）
+     *
+     * @return 释放前锁的剩余过期时间（毫秒）；key 不存在返回 -2，存在但无过期时间返回 -1
+     */
+    long forceReleasePullLock();
 }

@@ -8,6 +8,7 @@ import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 基于 Redis 的分布式锁
@@ -57,12 +58,9 @@ public class RedisDistributedLock {
      * @param key   锁 Key
      * @param token 持有者令牌
      * @param ttl   新的过期时间
-     * @return 是否续期成功
      */
-    public boolean renew(String key, String token, Duration ttl) {
-        Long renewed = stringRedisTemplate.execute(RENEW_SCRIPT, java.util.List.of(key), token,
-                String.valueOf(ttl.toMillis()));
-        return renewed != null && renewed > 0;
+    public void renew(String key, String token, Duration ttl) {
+        stringRedisTemplate.execute(RENEW_SCRIPT, java.util.List.of(key), token, String.valueOf(ttl.toMillis()));
     }
 
     /**
@@ -73,5 +71,26 @@ public class RedisDistributedLock {
      */
     public void unlock(String key, String token) {
         stringRedisTemplate.execute(RELEASE_SCRIPT, java.util.List.of(key), token);
+    }
+
+    /**
+     * 读取锁剩余过期时间
+     *
+     * @param key 锁 Key
+     * @return 剩余毫秒；key 不存在返回 -2，存在但无过期时间返回 -1
+     */
+    public long remainTtlMillis(String key) {
+        Long ttl = stringRedisTemplate.getExpire(key, TimeUnit.MILLISECONDS);
+        return ttl == null ? -2L : ttl;
+    }
+
+    /**
+     * 强制删除锁（不校验持有令牌，仅供运维/测试端点使用）
+     *
+     * @param key 锁 Key
+     * @return 是否删除成功（key 不存在时返回 false）
+     */
+    public boolean forceUnlock(String key) {
+        return Boolean.TRUE.equals(stringRedisTemplate.delete(key));
     }
 }

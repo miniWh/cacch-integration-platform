@@ -39,4 +39,15 @@ public class TestHeartMailController {
                 request == null ? null : request.getStartTime(),
                 request == null ? null : request.getEndTime()));
     }
+
+    /**
+     * 强制释放邮件拉取分布式锁
+     *
+     * @return 释放前锁的剩余过期时间（毫秒），-2 表示本来没有锁
+     */
+    @PostMapping("/pull-lock/release")
+    public Result<Long> releasePullLock() {
+        log.info("【HeartMail】收到强制释放邮件拉取锁请求");
+        return Result.success(heartMailService.forceReleasePullLock());
+    }
 }

@@ -111,13 +111,24 @@ public class HeartMailServiceImpl implements IHeartMailService {
     }
 
     @Override
+    public long forceReleasePullLock() {
+        String lockKey = HeartMailConstants.PULL_LOCK_REDIS_KEY;
+        long remainMillis = redisDistributedLock.remainTtlMillis(lockKey);
+        boolean removed = redisDistributedLock.forceUnlock(lockKey);
+        log.warn("【{}】{}, 释放前剩余={}ms, 是否删除={}", LOG_BIZ, HeartMailLogConstants.buildAction("强制释放邮件拉取锁, lockKey=" + lockKey), remainMillis, removed);
+        return remainMillis;
+    }
+
+    @Override
     public HeartMailPullResult pullAndSaveMails(LocalDateTime startTime, LocalDateTime endTime, String roundId) {
         HeartMailPullResult result = new HeartMailPullResult();
         String lockToken = UUID.randomUUID().toString();
-        if (!redisDistributedLock.tryLock(HeartMailConstants.PULL_LOCK_REDIS_KEY, lockToken,
-                Duration.ofSeconds(HeartMailConstants.PULL_LOCK_TTL_SECONDS))) {
-            log.info("【{}】{}", LOG_BIZ, HeartMailLogConstants.buildAction(
-                    "拉取任务已被其他实例占用, 本轮跳过"));
+        if (!redisDistributedLock.tryLock(HeartMailConstants.PULL_LOCK_REDIS_KEY, lockToken, Duration.ofSeconds(HeartMailConstants.PULL_LOCK_TTL_SECONDS))) {
+            long remainMillis = redisDistributedLock.remainTtlMillis(HeartMailConstants.PULL_LOCK_REDIS_KEY);
+            result.setSkipReason("拉取锁被其他任务占用");
+            result.setLockRemainMillis(remainMillis);
+            log.warn("【{}】{}, lockKey={}, 剩余={}ms", LOG_BIZ, HeartMailLogConstants.buildAction(
+                    "拉取任务已被其他实例占用, 本轮跳过"), HeartMailConstants.PULL_LOCK_REDIS_KEY, remainMillis);
             return result;
         }
         long begin = System.currentTimeMillis();
