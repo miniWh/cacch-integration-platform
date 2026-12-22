@@ -12,6 +12,7 @@ import com.cacch.integration.common.dto.heart.HeartMailPullResult;
 import com.cacch.integration.common.event.heart.HeartMailSaveFailedEvent;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.common.result.ResultCode;
+import com.cacch.integration.common.utils.heart.HeartMailMatchUtils;
 import com.cacch.integration.entity.heart.HeartMailDO;
 import com.cacch.integration.integration.fileserver.client.FileServerUploadClient;
 import com.cacch.integration.integration.heart.client.HeartMailClient;
@@ -614,85 +615,22 @@ public class HeartMailServiceImpl implements IHeartMailService {
     }
 
     /**
-     * 校验发件人白名单与 PO 标识，返回流程状态
+     * 校验发件人域与 PO 标识，返回流程状态
      *
-     * <p>仅发件人在白名单内且主题/正文包含 PO 关键字时进入主流程，
-     * 其余邮件照常入库但置 {@code SKIP}。</p>
+     * <p>仅发件人命中 Heart 域名/白名单且主题或正文包含 PO 关键字时进入主流程，
+     * 其余邮件照常入库但置 {@code SKIP}；判定规则统一由 {@link HeartMailMatchUtils} 提供。</p>
      *
      * @param mail 邮件信息
      * @return MAIL_RECEIVED 或 SKIP
      */
     private String resolveStatus(HeartMailInfo mail) {
-        String sender = extractAddress(mail.getFrom());
-        boolean heartMail = sender != null
-                && (matchesSenderDomain(sender)
-                || HeartMailConstants.SENDER_WHITELIST.stream().anyMatch(address -> address.equalsIgnoreCase(sender)));
-        if (heartMail && containsPoKeyword(mail)) {
+        if (HeartMailMatchUtils.isPoMail(mail.getFrom(), mail.getSubject(), mail.getBodyText(), mail.getBodyHtml())) {
             return HeartMailProcessStatusConstants.MAIL_RECEIVED;
         }
         log.info("【{}】{}", LOG_BIZ, HeartMailLogConstants.buildAction(
                 "非 Heart PO 邮件, 置 SKIP, uid=" + mail.getUid()
                         + ", subject=" + truncate(mail.getSubject(), 200)));
         return HeartMailProcessStatusConstants.SKIP;
-    }
-
-    /**
-     * 判断发件人地址是否属于 Heart 业务域名
-     *
-     * <p>按后缀 {@link HeartMailConstants#SENDER_DOMAIN_SUFFIX} 匹配，忽略大小写；
-     * 含 {@code @} 且要求整段后缀，因此 {@code @mail.heart-jp.com} 等子域不命中。</p>
-     *
-     * @param address 邮箱地址
-     * @return 是否命中
-     */
-    private boolean matchesSenderDomain(String address) {
-        return address.toLowerCase(java.util.Locale.ROOT).endsWith(HeartMailConstants.SENDER_DOMAIN_SUFFIX);
-    }
-
-    /**
-     * 从 From 头中提取邮箱地址
-     *
-     * <p>兼容 {@code Heart <ycho@heart-jp.com>} 与纯地址两种格式。</p>
-     *
-     * @param from 原始发件人
-     * @return 邮箱地址；无法提取时返回 null
-     */
-    private String extractAddress(String from) {
-        if (!StringUtils.hasText(from)) {
-            return null;
-        }
-        String value = from.trim();
-        int left = value.lastIndexOf('<');
-        int right = value.lastIndexOf('>');
-        if (left >= 0 && right > left) {
-            value = value.substring(left + 1, right).trim();
-        }
-        return value.isEmpty() ? null : value;
-    }
-
-    /**
-     * 判断主题或正文是否包含 PO 标识
-     *
-     * <p>忽略大小写做包含匹配，正文同时检查纯文本与 HTML 两种形态。</p>
-     *
-     * @param mail 邮件信息
-     * @return 是否包含 PO 标识
-     */
-    private boolean containsPoKeyword(HeartMailInfo mail) {
-        return containsIgnoreCase(mail.getSubject())
-                || containsIgnoreCase(mail.getBodyText())
-                || containsIgnoreCase(mail.getBodyHtml());
-    }
-
-    /**
-     * 忽略大小写判断文本是否包含 PO 关键字
-     *
-     * @param text 待判断文本
-     * @return 是否命中
-     */
-    private boolean containsIgnoreCase(String text) {
-        return StringUtils.hasText(text)
-                && text.toLowerCase(java.util.Locale.ROOT).contains(HeartMailConstants.PO_KEYWORD);
     }
 
     /**
