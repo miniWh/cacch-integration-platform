@@ -28,10 +28,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -74,6 +73,16 @@ public class HeartMailClient {
         return thread;
     });
 
+    /**
+     * 看门狗轮询间隔（毫秒）
+     */
+    private static final long PROGRESS_CHECK_INTERVAL_MS = 500L;
+
+    /**
+     * 附件下载读写缓冲区大小（字节）
+     */
+    private static final int DOWNLOAD_BUFFER_SIZE = 8192;
+
     private final HeartProperties heartProperties;
 
     /**
@@ -107,7 +116,7 @@ public class HeartMailClient {
             }
             return downloadWithTimeout(message, uid, (UIDFolder) session.folder());
         } catch (MailContentTimeoutException e) {
-            log.error("【{}】按 UID 拉取邮件内容超时, uid={}, 超时={}ms", LOG_BIZ, uid, HeartMailConstants.SINGLE_MAIL_CONTENT_TIMEOUT_MS);
+            log.error("【{}】按 UID 拉取邮件内容超时, uid={}, 原因={}", LOG_BIZ, uid, e.getMessage());
             throw new BizException(ResultCode.INTEGRATION_ERROR, "按 UID 拉取邮件内容超时: uid=" + uid, e);
         } catch (Exception e) {
             log.error("【{}】按 UID 拉取邮件失败, uid={}, error={}", LOG_BIZ, uid, e.getMessage());
@@ -129,8 +138,7 @@ public class HeartMailClient {
      * @param batchSize 单批最大封数，小于等于 0 时取配置默认值
      * @return 分批拉取结果
      */
-    public HeartMailBatch fetchMailBatch(LocalDateTime startTime, LocalDateTime endTime,
-                                         Long sinceUid, int batchSize) {
+    public HeartMailBatch fetchMailBatch(LocalDateTime startTime, LocalDateTime endTime, Long sinceUid, int batchSize) {
         return fetchBatch(startTime, endTime, sinceUid, batchSize, true);
     }
 
@@ -213,14 +221,23 @@ public class HeartMailClient {
                                         + ", 耗时=" + (System.currentTimeMillis() - mailBegin) + "ms"));
                     }
                 } catch (MailContentTimeoutException e) {
-                    // 单封下载超时：断开连接打断阻塞读，重连后该封记失败，继续处理本批剩余邮件
-                    log.error("【{}】{}", LOG_BIZ, HeartMailLogConstants.buildAction(
-                            "单封邮件内容下载超时, uid=" + ref.uid() + ", 超时="
-                                    + HeartMailConstants.SINGLE_MAIL_CONTENT_TIMEOUT_MS
-                                    + "ms, 已断开连接, 重连后继续处理本批剩余邮件"));
+                    // 看门狗超时：断开连接打断阻塞读，重连后继续处理本批剩余邮件
+                    HeartMailInfo partial = e.getPartialInfo();
+                    if (partial != null) {
+                        log.error("【{}】{}", LOG_BIZ, HeartMailLogConstants.buildAction(
+                                "附件下载超时, uid=" + ref.uid() + ", 已完成附件="
+                                        + partial.getAttachments().size() + "/" + partial.getAttachmentNames().size()
+                                        + ", 已保留附件入库, 原因=" + e.getMessage()
+                                        + ", 已断开连接, 重连后继续处理本批剩余邮件"));
+                        result.add(partial);
+                    } else {
+                        log.error("【{}】{}", LOG_BIZ, HeartMailLogConstants.buildAction(
+                                "单封邮件内容下载超时, uid=" + ref.uid() + ", 原因=" + e.getMessage()
+                                        + ", 已断开连接, 重连后继续处理本批剩余邮件"));
+                        result.add(buildFailedInfo(ref.uid(), "内容下载超时: " + e.getMessage()));
+                    }
                     closeQuietly(session.folder(), session.store());
                     session = connect(mail);
-                    result.add(buildFailedInfo(ref.uid(), "内容下载超时(" + HeartMailConstants.SINGLE_MAIL_CONTENT_TIMEOUT_MS / 1000 + "s)"));
                 } catch (Exception e) {
                     if (!withContent) {
                         throw e;
@@ -316,19 +333,19 @@ public class HeartMailClient {
     }
 
     /**
-     * 在硬超时内下载单封邮件正文与附件
+     * 在动态预算与看门狗内下载单封邮件正文与附件
      *
      * <p>大附件慢速回包时 IMAP 读超时不会触发，只能由另一线程关闭连接打断阻塞读；
-     * 因此内容下载放到守护线程池执行，主线程超时后取消任务并通知调用方断开重连。</p>
+     * 因此内容下载放到守护线程池执行，主线程按「单附件连续无进展」与「单封总预算」双重看门狗取消任务。</p>
      *
      * <p>分两阶段：先只取正文判定是否 PO 邮件，命中后再下载 PDF 附件，
-     * 避免为非 PO 邮件（如通知类邮件）下载大附件；两阶段共享单封超时预算。</p>
+     * 避免为非 PO 邮件（如通知类邮件）下载大附件。</p>
      *
      * @param message   邮件
      * @param uid       邮件 UID
      * @param uidFolder UID 文件夹
      * @return 带正文与附件的邮件信息，内容异常时仅带失败原因
-     * @throws MailContentTimeoutException 单封内容下载超过硬超时
+     * @throws MailContentTimeoutException 附件卡死或单封总预算耗尽
      * @throws Exception                   基础信息读取异常
      */
     private HeartMailInfo downloadWithTimeout(Message message, Long uid, UIDFolder uidFolder) throws Exception {
@@ -338,10 +355,12 @@ public class HeartMailClient {
         info.setAttachmentNames(attachmentNames);
         info.setAttachments(new ArrayList<>());
 
-        long deadline = System.currentTimeMillis() + HeartMailConstants.SINGLE_MAIL_CONTENT_TIMEOUT_MS;
+        long budget = contentBudget(attachmentNames.size());
+        long deadline = System.currentTimeMillis() + budget;
         ContentHolder textHolder = new ContentHolder(uid, attachmentNames.size());
         // 阶段一：只收集正文与附件名，不下载附件体
-        if (runWithTimeout(() -> collectContent(message, textHolder, false), textHolder, info, deadline)) {
+        if (runWithTimeout(() -> collectContent(message, textHolder, false),
+                textHolder, info, deadline, budget, null)) {
             return info;
         }
         info.setBodyText(textHolder.plain.isEmpty() ? null : textHolder.plain.toString());
@@ -353,55 +372,79 @@ public class HeartMailClient {
                             + ", 附件数=" + attachmentNames.size()));
             return info;
         }
-        // 阶段二：命中 PO 邮件后下载 PDF 附件，与阶段一共享截止时间
+        // 阶段二：命中 PO 邮件后下载 PDF 附件，超时时已完成附件随 info 保留入库
         ContentHolder attachmentHolder = new ContentHolder(uid, attachmentNames.size());
-        if (runWithTimeout(() -> collectContent(message, attachmentHolder, true), attachmentHolder, info, deadline)) {
-            return info;
-        }
         info.setAttachments(attachmentHolder.attachments);
+        runWithTimeout(() -> collectContent(message, attachmentHolder, true),
+                attachmentHolder, info, deadline, budget, info);
         return info;
     }
 
     /**
-     * 在单封剩余超时预算内执行内容收集
+     * 计算单封邮件内容下载预算
      *
-     * @param task     内容收集任务
-     * @param holder   内容容器（异常时清理已下载临时文件）
-     * @param info     邮件信息容器（异常时写入失败原因）
-     * @param deadline 单封下载截止时间戳
-     * @return {@code true} 收集成功；{@code false} 收集失败且已写入 {@code fetchError}
-     * @throws MailContentTimeoutException 超出单封硬超时
+     * <p>基础预算 + 每附件预算 × 附件数，并以 {@link HeartMailConstants#CONTENT_MAX_TIMEOUT_MS} 封顶。</p>
+     *
+     * @param attachmentCount 附件数
+     * @return 单封下载预算（毫秒）
      */
-    private boolean runWithTimeout(ContentTask task, ContentHolder holder,
-                                   HeartMailInfo info, long deadline) {
-        long remain = deadline - System.currentTimeMillis();
-        if (remain <= 0) {
-            throw new MailContentTimeoutException("单封邮件内容下载超时, uid=" + info.getUid(), null);
-        }
+    private long contentBudget(int attachmentCount) {
+        long budget = HeartMailConstants.CONTENT_BASE_TIMEOUT_MS
+                + HeartMailConstants.CONTENT_PER_ATTACHMENT_TIMEOUT_MS * Math.max(attachmentCount, 0);
+        return Math.min(budget, HeartMailConstants.CONTENT_MAX_TIMEOUT_MS);
+    }
+
+    /**
+     * 在看门狗约束下执行内容收集
+     *
+     * <p>每 {@link #PROGRESS_CHECK_INTERVAL_MS} 检查一次：内容连续无进展达到
+     * {@link HeartMailConstants#ATTACHMENT_IDLE_TIMEOUT_MS} 或单封总预算耗尽即取消任务并抛超时；
+     * 工作线程内不做临时文件清理，保证超时后已下载附件仍可入库。</p>
+     *
+     * @param task        内容收集任务
+     * @param holder      内容容器
+     * @param info        邮件信息容器（异常时写入失败原因）
+     * @param deadline    单封下载截止时间戳
+     * @param budget      单封下载预算（毫秒），用于日志定位
+     * @param partialInfo 超时时保留的邮件信息，为空表示不保留（正文阶段）
+     * @return {@code true} 收集失败且已写入 {@code fetchError}；{@code false} 收集成功
+     * @throws MailContentTimeoutException 内容卡死或总预算耗尽
+     */
+    private boolean runWithTimeout(ContentTask task, ContentHolder holder, HeartMailInfo info,
+                                   long deadline, long budget, HeartMailInfo partialInfo) {
         Future<?> future = CONTENT_DOWNLOAD_EXECUTOR.submit(() -> {
-            try {
-                task.run();
-                return null;
-            } catch (Throwable t) {
-                holder.cleanupTemps(this::deleteQuietly);
-                throw t instanceof Exception e ? e : new IllegalStateException(t);
-            }
+            task.run();
+            return null;
         });
-        try {
-            future.get(remain, TimeUnit.MILLISECONDS);
-            return false;
-        } catch (TimeoutException e) {
-            future.cancel(true);
-            throw new MailContentTimeoutException("单封邮件内容下载超时, uid=" + info.getUid(), e);
-        } catch (ExecutionException e) {
-            // 该封邮件内容不完整：临时文件已在工作线程清理，记失败原因交由重试
-            Throwable cause = e.getCause() == null ? e : e.getCause();
-            info.setFetchError("正文/附件拉取失败: " + cause.getMessage());
-            log.warn("【{}】正文/附件拉取失败, uid={}, error={}", LOG_BIZ, info.getUid(), cause.getMessage());
-            return true;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new MailContentTimeoutException("单封邮件内容下载被中断, uid=" + info.getUid(), e);
+        while (true) {
+            try {
+                future.get(PROGRESS_CHECK_INTERVAL_MS, TimeUnit.MILLISECONDS);
+                return false;
+            } catch (TimeoutException e) {
+                long idle = holder.idleMillis();
+                if (idle >= HeartMailConstants.ATTACHMENT_IDLE_TIMEOUT_MS) {
+                    future.cancel(true);
+                    String current = holder.currentAttachment() == null
+                            ? "正文" : "当前附件=" + holder.currentAttachment();
+                    throw new MailContentTimeoutException("内容下载卡死, uid=" + info.getUid()
+                            + ", " + current + ", 已停顿=" + idle + "ms", e, partialInfo);
+                }
+                if (System.currentTimeMillis() >= deadline) {
+                    future.cancel(true);
+                    throw new MailContentTimeoutException("单封邮件内容下载超出预算, uid=" + info.getUid()
+                            + ", 预算=" + budget + "ms", e, partialInfo);
+                }
+            } catch (ExecutionException e) {
+                // 该封邮件内容不完整：清理临时文件并记失败原因，交由重试
+                holder.cleanupTemps(this::deleteQuietly);
+                Throwable cause = e.getCause() == null ? e : e.getCause();
+                info.setFetchError("正文/附件拉取失败: " + cause.getMessage());
+                log.warn("【{}】正文/附件拉取失败, uid={}, error={}", LOG_BIZ, info.getUid(), cause.getMessage());
+                return true;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new MailContentTimeoutException("单封邮件内容下载被中断, uid=" + info.getUid(), e, partialInfo);
+            }
         }
     }
 
@@ -489,7 +532,7 @@ public class HeartMailClient {
                 log.info("【{}】{}", LOG_BIZ, HeartMailLogConstants.buildAction(
                         "开始下载附件, uid=" + holder.uid + ", 第 " + seq + "/" + holder.totalAttachments
                                 + " 个, 文件名=" + decodedName + ", 声明字节=" + declaredSize));
-                HeartMailAttachmentInfo attachment = downloadPdf(part, decodedName);
+                HeartMailAttachmentInfo attachment = downloadPdf(part, decodedName, holder);
                 holder.attachments.add(attachment);
                 holder.tempFiles.add(Path.of(attachment.getTempFilePath()));
                 log.info("【{}】{}", LOG_BIZ, HeartMailLogConstants.buildAction(
@@ -509,23 +552,39 @@ public class HeartMailClient {
     /**
      * 流式下载 PDF 附件至临时文件，同时计算 SHA-256
      *
+     * <p>按块写入并在每块后上报进度，供看门狗区分「慢速推进」与「真卡死」。</p>
+     *
      * @param part     附件体
      * @param fileName 附件文件名
+     * @param holder   内容容器（用于上报下载进展）
      * @return 附件信息（含临时文件路径）
      * @throws Exception 下载异常
      */
-    private HeartMailAttachmentInfo downloadPdf(Part part, String fileName) throws Exception {
+    private HeartMailAttachmentInfo downloadPdf(Part part, String fileName, ContentHolder holder) throws Exception {
         Path temp = Files.createTempFile("heart-mail-", ".pdf");
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        try (InputStream in = new DigestInputStream(part.getInputStream(), digest)) {
-            Files.copy(in, temp, StandardCopyOption.REPLACE_EXISTING);
+        try {
+            holder.touch(fileName);
+            try (InputStream in = part.getInputStream(); OutputStream out = Files.newOutputStream(temp)) {
+                byte[] buffer = new byte[DOWNLOAD_BUFFER_SIZE];
+                int read;
+                while ((read = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, read);
+                    digest.update(buffer, 0, read);
+                    holder.touch(fileName);
+                }
+            }
+            HeartMailAttachmentInfo attachment = new HeartMailAttachmentInfo();
+            attachment.setName(fileName);
+            attachment.setSize(Files.size(temp));
+            attachment.setSha256(HexFormat.of().formatHex(digest.digest()));
+            attachment.setTempFilePath(temp.toAbsolutePath().toString());
+            return attachment;
+        } catch (Exception e) {
+            // 半成品临时文件不保留，避免残留
+            deleteQuietly(temp);
+            throw e;
         }
-        HeartMailAttachmentInfo attachment = new HeartMailAttachmentInfo();
-        attachment.setName(fileName);
-        attachment.setSize(Files.size(temp));
-        attachment.setSha256(HexFormat.of().formatHex(digest.digest()));
-        attachment.setTempFilePath(temp.toAbsolutePath().toString());
-        return attachment;
     }
 
     /**
@@ -612,7 +671,9 @@ public class HeartMailClient {
     }
 
     /**
-     * 单封邮件内容容器（仅由下载线程访问）
+     * 单封邮件内容容器
+     *
+     * <p>容器本身由下载线程独占；进度字段由下载线程写入、看门狗线程读取。</p>
      */
     private static final class ContentHolder {
 
@@ -651,9 +712,47 @@ public class HeartMailClient {
          */
         private int pdfSeq;
 
+        /**
+         * 最近一次下载进展时间戳（毫秒）
+         */
+        private volatile long lastProgressAt = System.currentTimeMillis();
+
+        /**
+         * 当前下载中的附件名，正文阶段为空
+         */
+        private volatile String currentAttachment;
+
         private ContentHolder(Long uid, int totalAttachments) {
             this.uid = uid;
             this.totalAttachments = totalAttachments;
+        }
+
+        /**
+         * 上报下载进展，供看门狗判断是否卡死
+         *
+         * @param fileName 当前附件名，正文阶段传 null
+         */
+        private void touch(String fileName) {
+            this.currentAttachment = fileName;
+            this.lastProgressAt = System.currentTimeMillis();
+        }
+
+        /**
+         * 距最近一次下载进展的停顿毫秒数
+         *
+         * @return 停顿毫秒数
+         */
+        private long idleMillis() {
+            return System.currentTimeMillis() - lastProgressAt;
+        }
+
+        /**
+         * 当前下载中的附件名
+         *
+         * @return 附件名，正文阶段返回 null
+         */
+        private String currentAttachment() {
+            return currentAttachment;
         }
 
         /**
@@ -672,8 +771,18 @@ public class HeartMailClient {
      */
     private static final class MailContentTimeoutException extends RuntimeException {
 
-        private MailContentTimeoutException(String message, Throwable cause) {
+        /**
+         * 超时时需保留入库的邮件信息（含已下载附件），正文阶段超时为空
+         */
+        private final transient HeartMailInfo partialInfo;
+
+        private MailContentTimeoutException(String message, Throwable cause, HeartMailInfo partialInfo) {
             super(message, cause);
+            this.partialInfo = partialInfo;
+        }
+
+        private HeartMailInfo getPartialInfo() {
+            return partialInfo;
         }
     }
 
