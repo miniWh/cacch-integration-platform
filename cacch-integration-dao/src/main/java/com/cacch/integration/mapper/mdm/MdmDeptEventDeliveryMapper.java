@@ -19,15 +19,23 @@ import java.util.List;
 public interface MdmDeptEventDeliveryMapper extends BaseMapper<MdmDeptEventDeliveryDO> {
 
     /**
-     * 幂等写入投递明细：同一事件 + 下游唯一，已存在则忽略
+     * 幂等写入投递明细：同一事件 + 下游唯一，已存在则复位为待投递
+     *
+     * <p>唯一键 {@code (event_id, target_sys_code)} 不包含 {@code is_deleted}，
+     * 因此逻辑删除的历史明细仍占用唯一键；此处冲突时改为复活并重置为待投递，
+     * 保证事件重发、人工重放（reopen）后能重新投递。正在投递中（PROCESSING）
+     * 的明细不回置，避免覆盖在途执行结果。</p>
      *
      * @param d 投递明细 DO（须含 id / eventId / deptId / targetSysCode / eventType / status）
-     * @return 影响行数（0 表示已存在）
+     * @return 影响行数（1 表示插入或复位成功，0 表示在途投递未重置）
      */
     @Insert("INSERT INTO mdm_dept_event_delivery "
             + "(id, event_id, dept_id, target_sys_code, event_type, status, retry_count, created_at, updated_at, is_deleted) "
             + "VALUES (#{d.id}, #{d.eventId}, #{d.deptId}, #{d.targetSysCode}, #{d.eventType}, #{d.status}, 0, NOW(), NOW(), 0) "
-            + "ON CONFLICT (event_id, target_sys_code) DO NOTHING")
+            + "ON CONFLICT (event_id, target_sys_code) DO UPDATE SET "
+            + "status = #{d.status}, retry_count = 0, last_error = NULL, last_alert_at = NULL, "
+            + "request_body = NULL, response_body = NULL, is_deleted = 0, updated_at = NOW() "
+            + "WHERE mdm_dept_event_delivery.status <> 'PROCESSING'")
     int insertIgnore(@Param("d") MdmDeptEventDeliveryDO d);
 
     /**
