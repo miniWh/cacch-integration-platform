@@ -33,11 +33,12 @@ public interface MdmDeptEventDeliveryMapper extends BaseMapper<MdmDeptEventDeliv
     /**
      * 认领待投递明细：按「事件类型优先级 → 部门层级深度 → 创建时间」排序
      *
-     * <p>使用 {@code FOR UPDATE SKIP LOCKED} 保证多实例并发安全；
+     * <p>仅认领未达最大重试次数的明细；使用 {@code FOR UPDATE SKIP LOCKED} 保证多实例并发安全；
      * 递归 CTE 计算部门层级深度，父部门优先被认领；{@code p.lvl < 20} 防止脏数据成环导致无限递归。</p>
      *
-     * @param target 下游系统编码
-     * @param limit  单轮认领条数
+     * @param target   下游系统编码
+     * @param limit    单轮认领条数
+     * @param maxRetry 最大可重试次数（retry_count 未达到上限才参与认领）
      * @return 已置为 PROCESSING 的投递明细
      */
     @Select("WITH RECURSIVE dept_depth AS ("
@@ -52,6 +53,7 @@ public interface MdmDeptEventDeliveryMapper extends BaseMapper<MdmDeptEventDeliv
             + "  WHERE dv.target_sys_code = #{target}"
             + "    AND dv.status IN ('PENDING', 'FAILED')"
             + "    AND dv.is_deleted = 0"
+            + "    AND dv.retry_count < #{maxRetry}"
             + "  ORDER BY CASE dv.event_type WHEN 'CREATE' THEN 1 WHEN 'UPDATE' THEN 2 ELSE 3 END,"
             + "           COALESCE(dd.lvl, 0), dv.created_at"
             + "  LIMIT #{limit}"
@@ -60,7 +62,9 @@ public interface MdmDeptEventDeliveryMapper extends BaseMapper<MdmDeptEventDeliv
             + "UPDATE mdm_dept_event_delivery dv SET status = 'PROCESSING', updated_at = NOW() "
             + "FROM picked WHERE dv.id = picked.id "
             + "RETURNING dv.*")
-    List<MdmDeptEventDeliveryDO> claimPendingBatch(@Param("target") String target, @Param("limit") int limit);
+    List<MdmDeptEventDeliveryDO> claimPendingBatch(@Param("target") String target,
+                                                   @Param("limit") int limit,
+                                                   @Param("maxRetry") int maxRetry);
 
     /**
      * 超时回置：将长时间停留在 PROCESSING 的明细恢复为 PENDING（进程崩溃兜底）
@@ -84,16 +88,32 @@ public interface MdmDeptEventDeliveryMapper extends BaseMapper<MdmDeptEventDeliv
     void markProcessed(@Param("id") Long id);
 
     /**
-     * 标记投递失败：累加重试次数并记录原因（可重试回 PENDING，业务失败置 FAILED）
+     * 标记投递失败：累加重试次数并按可重试标志与最大次数原子决定最终状态
      *
-     * @param id     投递明细 ID
-     * @param status 目标状态（PENDING / FAILED）
-     * @param error  失败原因（已截断）
+     * <p>单条 SQL 内同时执行「累加 retry_count + 比较上限 + 设 status」，避免并发竞态；
+     * 规则：{@code retryable=true} 且 {@code retry_count + 1 < maxRetry} → PENDING 下轮重试，
+     * 其余（业务失败 OR 重试耗尽）一律置 FAILED 终态。</p>
+     *
+     * @param id        投递明细 ID
+     * @param retryable 是否可重试（false 表示业务失败，直接 FAILED）
+     * @param maxRetry  最大可重试次数
+     * @param error     失败原因（已截断）
      */
     @Update("UPDATE mdm_dept_event_delivery "
-            + "SET status = #{status}, retry_count = retry_count + 1, last_error = #{error}, updated_at = NOW() "
+            + "SET "
+            + "  retry_count = retry_count + 1, "
+            + "  last_error  = #{error}, "
+            + "  status      = CASE "
+            + "                  WHEN #{retryable} = TRUE AND retry_count + 1 < #{maxRetry} "
+            + "                    THEN 'PENDING' "
+            + "                  ELSE 'FAILED' "
+            + "                END, "
+            + "  updated_at  = NOW() "
             + "WHERE id = #{id}")
-    void markFailure(@Param("id") Long id, @Param("status") String status, @Param("error") String error);
+    void markFailure(@Param("id") Long id,
+                     @Param("retryable") boolean retryable,
+                     @Param("maxRetry") int maxRetry,
+                     @Param("error") String error);
 
     /**
      * 抢占失败通知配额（同一投递按间隔去重）
@@ -123,10 +143,9 @@ public interface MdmDeptEventDeliveryMapper extends BaseMapper<MdmDeptEventDeliv
      *
      * @param id           投递明细 ID
      * @param responseJson 响应参数 JSON 文本
-     * @return 影响行数
      */
     @Update("UPDATE mdm_dept_event_delivery "
             + "SET response_body = CAST(#{responseJson} AS JSONB), updated_at = NOW() "
             + "WHERE id = #{id}")
-    int recordResponse(@Param("id") Long id, @Param("responseJson") String responseJson);
+    void recordResponse(@Param("id") Long id, @Param("responseJson") String responseJson);
 }

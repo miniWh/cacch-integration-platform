@@ -57,7 +57,7 @@ public final class MdmDeptDispatchConstants {
      */
     public static final int MAX_ERROR_LENGTH = 500;
     /**
-     * 空值占位文本（告警明细使用）
+     * 单条投递最大可重试次数（累加重试次数达到上限后无论是否可重试均置 FAILED 终态）
      */
-    public static final String EMPTY_TEXT = "空";
+    public static final int MAX_DELIVERY_RETRY_COUNT = 3;
 }

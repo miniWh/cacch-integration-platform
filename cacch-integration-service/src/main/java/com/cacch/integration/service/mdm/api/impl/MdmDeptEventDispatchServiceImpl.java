@@ -85,8 +85,8 @@ public class MdmDeptEventDispatchServiceImpl implements IMdmDeptEventDispatchSer
 
     @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW, timeout = 30)
-    public List<MdmDeptEventDeliveryDO> claimBatch(String targetSysCode, int limit) {
-        List<MdmDeptEventDeliveryDO> batch = mdmDeptEventDeliveryMapper.claimPendingBatch(targetSysCode, limit);
+    public List<MdmDeptEventDeliveryDO> claimBatch(String targetSysCode, int limit, int maxRetryCount) {
+        List<MdmDeptEventDeliveryDO> batch = mdmDeptEventDeliveryMapper.claimPendingBatch(targetSysCode, limit, maxRetryCount);
         if (!batch.isEmpty()) {
             log.info("【{}】认领完成, 下游={}, 认领条数={}", BIZ, targetSysCode, batch.size());
         }
@@ -101,14 +101,14 @@ public class MdmDeptEventDispatchServiceImpl implements IMdmDeptEventDispatchSer
 
     @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW, timeout = 30)
-    public void markFailure(Long deliveryId, boolean retryable, String error) {
-        String status = retryable ? MdmDeptDispatchConstants.DELIVERY_STATUS_PENDING : MdmDeptDispatchConstants.DELIVERY_STATUS_FAILED;
+    public void markFailure(Long deliveryId, boolean retryable, int maxRetryCount, String error) {
         String detail = truncate(error);
-        mdmDeptEventDeliveryMapper.markFailure(deliveryId, status, detail);
-        if (retryable) {
-            log.info("【{}】投递失败待重试, deliveryId={}, 原因={}", BIZ, deliveryId, detail);
+        mdmDeptEventDeliveryMapper.markFailure(deliveryId, retryable, maxRetryCount, detail);
+        if (retryable && maxRetryCount > 1) {
+            // 达到上限时 SQL 已置 FAILED，但从调用侧可重试语义仍记录 INFO
+            log.info("【{}】投递失败待重试, deliveryId={}, 最大次数={}, 原因={}", BIZ, deliveryId, maxRetryCount, detail);
         } else {
-            log.warn("【{}】投递业务失败需人工介入, deliveryId={}, 原因={}", BIZ, deliveryId, detail);
+            log.warn("【{}】投递失败需人工介入, deliveryId={}, 最大次数={}, 原因={}", BIZ, deliveryId, maxRetryCount, detail);
         }
     }
 

@@ -32,13 +32,14 @@ public interface IMdmDeptEventDispatchService {
     int resetStaleProcessing(int staleMinutes);
 
     /**
-     * 认领待投递明细（并发安全，父部门优先）
+     * 认领待投递明细（并发安全，父部门优先，仅认领未达最大重试次数的明细）
      *
      * @param targetSysCode 下游系统编码
      * @param limit         单轮认领条数
+     * @param maxRetryCount 最大可重试次数（retry_count 未达到上限才参与认领）
      * @return 已置为 PROCESSING 的投递明细；无数据返回空列表
      */
-    List<MdmDeptEventDeliveryDO> claimBatch(String targetSysCode, int limit);
+    List<MdmDeptEventDeliveryDO> claimBatch(String targetSysCode, int limit, int maxRetryCount);
 
     /**
      * 标记投递成功
@@ -48,13 +49,17 @@ public interface IMdmDeptEventDispatchService {
     void markProcessed(Long deliveryId);
 
     /**
-     * 标记投递失败并累加重试次数
+     * 标记投递失败：累加重试次数，并按可重试标志与最大次数原子决定最终状态
      *
-     * @param deliveryId 投递明细 ID
-     * @param retryable  true 回置 PENDING 待下轮重试；false 置 FAILED 需人工关注
-     * @param error      失败原因
+     * <p>{@code retryable=true} 且 {@code retry_count + 1 < maxRetryCount} → PENDING 待下轮重试，
+     * 其余（业务失败 OR 重试耗尽）一律置 FAILED 终态。</p>
+     *
+     * @param deliveryId    投递明细 ID
+     * @param retryable     true 表示暂时性失败可重试；false 表示业务失败直接 FAILED
+     * @param maxRetryCount 最大可重试次数
+     * @param error         失败原因
      */
-    void markFailure(Long deliveryId, boolean retryable, String error);
+    void markFailure(Long deliveryId, boolean retryable, int maxRetryCount, String error);
 
     /**
      * 抢占失败通知配额（同一投递按最小间隔去重）

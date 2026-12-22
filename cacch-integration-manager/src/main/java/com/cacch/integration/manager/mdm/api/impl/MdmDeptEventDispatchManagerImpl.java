@@ -1,6 +1,7 @@
 package com.cacch.integration.manager.mdm.api.impl;
 
 import com.cacch.integration.common.config.mdm.MdmEventDispatchProperties;
+import com.cacch.integration.common.constant.mdm.MdmDeptDispatchConstants;
 import com.cacch.integration.common.constant.mdm.MdmDeptDispatchLogConstants;
 import com.cacch.integration.entity.mdm.MdmDeptDO;
 import com.cacch.integration.entity.mdm.MdmDeptEventDeliveryDO;
@@ -68,7 +69,8 @@ public class MdmDeptEventDispatchManagerImpl implements IMdmDeptEventDispatchMan
                 log.warn("【{}】下游处理器未实现, 下游={}, 已跳过", BIZ, target);
                 continue;
             }
-            List<MdmDeptEventDeliveryDO> batch = mdmDeptEventDispatchService.claimBatch(target, properties.getBatchSize());
+            List<MdmDeptEventDeliveryDO> batch = mdmDeptEventDispatchService.claimBatch(target, properties.getBatchSize(),
+                    MdmDeptDispatchConstants.MAX_DELIVERY_RETRY_COUNT);
             for (MdmDeptEventDeliveryDO delivery : batch) {
                 claimed++;
                 MdmDeptDO dept = mdmDeptEventDispatchService.findDept(delivery.getDeptId());
@@ -78,7 +80,8 @@ public class MdmDeptEventDispatchManagerImpl implements IMdmDeptEventDispatchMan
                     processed++;
                     continue;
                 }
-                mdmDeptEventDispatchService.markFailure(delivery.getId(), result.retryable(), result.error());
+                mdmDeptEventDispatchService.markFailure(delivery.getId(), result.retryable(),
+                        MdmDeptDispatchConstants.MAX_DELIVERY_RETRY_COUNT, result.error());
                 if (result.retryable()) {
                     retried++;
                 } else {
