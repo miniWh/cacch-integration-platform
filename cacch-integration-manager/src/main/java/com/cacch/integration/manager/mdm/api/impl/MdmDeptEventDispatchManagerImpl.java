@@ -71,6 +71,7 @@ public class MdmDeptEventDispatchManagerImpl implements IMdmDeptEventDispatchMan
             }
             List<MdmDeptEventDeliveryDO> batch = mdmDeptEventDispatchService.claimBatch(target, properties.getBatchSize(),
                     MdmDeptDispatchConstants.MAX_DELIVERY_RETRY_COUNT);
+            logClaimedBatch(target, batch);
             for (MdmDeptEventDeliveryDO delivery : batch) {
                 claimed++;
                 MdmDeptDO dept = mdmDeptEventDispatchService.findDept(delivery.getDeptId());
@@ -103,6 +104,35 @@ public class MdmDeptEventDispatchManagerImpl implements IMdmDeptEventDispatchMan
     @Override
     public int replayByDeptId(Long deptId) {
         return mdmDeptEventDispatchService.replayByDeptId(deptId);
+    }
+
+    /**
+     * 一次性打印本轮认领到的投递顺序（企微接口参数在逐条执行时打印）
+     *
+     * <p>输出顺序与认领 SQL 的 {@code RETURNING} 顺序一致：事件类型
+     * CREATE &gt; UPDATE &gt; DISABLE，再按部门层级、创建时间。</p>
+     *
+     * @param target 下游系统编码
+     * @param batch  本轮认领到的投递明细
+     */
+    private void logClaimedBatch(String target, List<MdmDeptEventDeliveryDO> batch) {
+        if (batch.isEmpty()) {
+            log.info("【{}】本轮认领明细为空, 下游={}", BIZ, target);
+            return;
+        }
+        StringBuilder builder = new StringBuilder();
+        builder.append("本轮认领明细（顺序即执行顺序）, 下游=").append(target)
+                .append(", 条数=").append(batch.size()).append(System.lineSeparator());
+        int index = 1;
+        for (MdmDeptEventDeliveryDO delivery : batch) {
+            builder.append("  #").append(index++)
+                    .append(" deliveryId=").append(delivery.getId())
+                    .append(", deptId=").append(delivery.getDeptId())
+                    .append(", eventType=").append(delivery.getEventType())
+                    .append(", retryCount=").append(delivery.getRetryCount())
+                    .append(System.lineSeparator());
+        }
+        log.info("【{}】{}", BIZ, builder);
     }
 
     /**

@@ -127,7 +127,7 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
         if (ihrDeptId != null) {
             request.setId(ihrDeptId);
         }
-        recordRequest(delivery, request);
+        recordRequest(delivery, "新增部门", request);
         WeComDeptCreateResponse response = weComDeptService.createDept(accessToken(), request);
         recordResponse(delivery, response);
         mdmDeptEventDispatchService.saveTargetRef(dept.getId(), targetSysCode(), String.valueOf(response.getId()));
@@ -152,7 +152,7 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
         request.setName(dept.getDeptName());
         request.setParentId(ihrParentId);
         request.setOrder(resolveOrder(dept));
-        recordRequest(delivery, request);
+        recordRequest(delivery, "更新部门", request);
         WeComBaseResponse response = weComDeptService.updateDept(accessToken(), request);
         recordResponse(delivery, response);
         log.info("【{}】更新部门完成, deptId={}, deptName={}, iHR部门ID={}, iHR上级部门ID={}",
@@ -178,7 +178,7 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
         }
         Map<String, Object> request = new LinkedHashMap<>();
         request.put("id", ihrDeptId);
-        recordRequest(delivery, request);
+        recordRequest(delivery, "删除部门", request);
         WeComBaseResponse response = weComDeptService.deleteDept(accessToken(), ihrDeptId);
         recordResponse(delivery, response);
         mdmDeptEventDispatchService.removeTargetRef(dept.getId(), targetSysCode());
@@ -187,14 +187,24 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
     }
 
     /**
-     * 请求参数留档，序列化或写库失败不影响主流程
+     * 打印并留档企微接口请求参数，序列化或写库失败不影响主流程
      *
      * @param delivery 投递明细
+     * @param action   接口动作（新增部门 / 更新部门 / 删除部门）
      * @param body     请求参数对象
      */
-    private void recordRequest(MdmDeptEventDeliveryDO delivery, Object body) {
+    private void recordRequest(MdmDeptEventDeliveryDO delivery, String action, Object body) {
+        String json;
         try {
-            mdmDeptEventDispatchService.recordRequest(delivery.getId(), MAPPER.writeValueAsString(body));
+            json = MAPPER.writeValueAsString(body);
+        } catch (Exception e) {
+            log.warn("【{}】请求参数序列化失败, deliveryId={}, 动作={}", BIZ, delivery.getId(), action, e);
+            return;
+        }
+        log.info("【{}】企微接口请求, 动作={}, deliveryId={}, deptId={}, 事件类型={}, 请求参数={}",
+                BIZ, action, delivery.getId(), delivery.getDeptId(), delivery.getEventType(), json);
+        try {
+            mdmDeptEventDispatchService.recordRequest(delivery.getId(), json);
         } catch (Exception e) {
             log.warn("【{}】请求参数留档失败, deliveryId={}", BIZ, delivery.getId(), e);
         }
