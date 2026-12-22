@@ -110,14 +110,12 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         WebhookAlertEnum stage = WebhookAlertEnum.HEART_MAIL_PULL_TASK;
         try {
             context = new HeartFlowContext(newRoundId(), startTime, endTime);
-            log.info("【{}】收到 Heart 订单解析请求, roundId={}, startTime={}, endTime={}",
-                    HeartOrderLogConstants.LOG_BIZ, context.getRoundId(), startTime, endTime);
+            log.info("【{}】收到 Heart 订单解析请求, roundId={}, startTime={}, endTime={}", HeartOrderLogConstants.LOG_BIZ, context.getRoundId(), startTime, endTime);
             // 1. 先拉取邮件入库，避免无新邮件时调用无关接口
             pullMails(context);
             // 2. 无待解析邮件直接返回
             stage = WebhookAlertEnum.HEART_MAIL_PARSE_TASK;
-            List<HeartMailDO> mails = heartPoParseService.listPendingParseMails(
-                    HeartPoParseConstants.PARSE_MAX_PER_ROUND);
+            List<HeartMailDO> mails = heartPoParseService.listPendingParseMails(HeartPoParseConstants.PARSE_MAX_PER_ROUND);
             if (mails.isEmpty()) {
                 log.info("【{}】无待解析邮件, 本轮跳过, roundId={}", HeartOrderLogConstants.LOG_BIZ, context.getRoundId());
                 return buildBatchResult(new RoundWriteStats(0, 0, 0));

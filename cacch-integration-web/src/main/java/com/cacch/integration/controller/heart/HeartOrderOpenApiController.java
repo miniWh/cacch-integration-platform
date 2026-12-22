@@ -47,8 +47,7 @@ public class HeartOrderOpenApiController {
      * @return 批量解析结果
      */
     @PostMapping("/parse")
-    public Result<HeartOrderBatchSubmitVO> parse(
-            @RequestBody(required = false) HeartOrderSubmitRequest request) {
+    public Result<HeartOrderBatchSubmitVO> parse(@RequestBody(required = false) HeartOrderSubmitRequest request) {
         LocalDateTime startTime = request == null ? null : request.getStartTime();
         LocalDateTime endTime = request == null ? null : request.getEndTime();
         HeartOrderBatchSubmitResult result = heartOrderFlowManager.parseOrder(startTime, endTime);

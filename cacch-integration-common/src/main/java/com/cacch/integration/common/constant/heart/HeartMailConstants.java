@@ -46,9 +46,9 @@ public final class HeartMailConstants {
     public static final int READ_TIMEOUT_MS = 10000;
 
     /**
-     * 单批邮件内容（正文/附件）下载预算（毫秒），超出即中止本批，避免大附件把线程与拉取锁长期占住
+     * 单封邮件内容（正文/附件）下载硬超时（毫秒），超出即断开连接、该封标记失败并重连继续本批
      */
-    public static final long CONTENT_DOWNLOAD_TIMEOUT_MS = 60000L;
+    public static final long SINGLE_MAIL_CONTENT_TIMEOUT_MS = 60000L;
 
     /**
      * Message-ID 缺失时去重键前缀
