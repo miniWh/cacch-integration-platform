@@ -404,19 +404,6 @@ public class HeartMailClient {
     }
 
     /**
-     * 读取首个指定名称的邮件头
-     *
-     * @param message 邮件
-     * @param name    头名称
-     * @return 头内容，不存在返回 null
-     * @throws Exception 读取异常
-     */
-    private String firstHeader(Message message, String name) throws Exception {
-        String[] headers = message.getHeader(name);
-        return headers == null || headers.length == 0 ? null : headers[0];
-    }
-
-    /**
      * 解析发件人地址
      *
      * @param message 邮件
