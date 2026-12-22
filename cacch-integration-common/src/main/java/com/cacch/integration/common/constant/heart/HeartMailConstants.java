@@ -101,12 +101,17 @@ public final class HeartMailConstants {
     public static final int MAX_RETRY = 3;
 
     /**
+     * Heart 业务发件人域名后缀（忽略大小写、含 @，因此不会命中子域与相似域名）
+     */
+    public static final String SENDER_DOMAIN_SUFFIX = "@heart-jp.com";
+
+    /**
      * 发件人白名单地址（忽略大小写）
      *
-     * <p>{@code alex_wang@cacch.com}、{@code ruilin_mao@cacch.com} 为测试阶段临时放行，上线前需移除。</p>
+     * <p>业务发件人已改为按域名后缀 {@link #SENDER_DOMAIN_SUFFIX} 识别，
+     * 此处仅保留测试阶段临时放行的内部账号，上线前需移除。</p>
      */
     public static final Set<String> SENDER_WHITELIST = Set.of(
-            "ycho@heart-jp.com",
             "alex_wang@cacch.com",
             "ruilin_mao@cacch.com");
 

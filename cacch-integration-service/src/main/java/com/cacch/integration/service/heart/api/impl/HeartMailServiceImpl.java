@@ -614,7 +614,8 @@ public class HeartMailServiceImpl implements IHeartMailService {
     private String resolveStatus(HeartMailInfo mail) {
         String sender = extractAddress(mail.getFrom());
         boolean heartMail = sender != null
-                && HeartMailConstants.SENDER_WHITELIST.stream().anyMatch(address -> address.equalsIgnoreCase(sender));
+                && (matchesSenderDomain(sender)
+                || HeartMailConstants.SENDER_WHITELIST.stream().anyMatch(address -> address.equalsIgnoreCase(sender)));
         if (heartMail && containsPoKeyword(mail)) {
             return HeartMailProcessStatusConstants.MAIL_RECEIVED;
         }
@@ -622,6 +623,19 @@ public class HeartMailServiceImpl implements IHeartMailService {
                 "非 Heart PO 邮件, 置 SKIP, uid=" + mail.getUid()
                         + ", subject=" + truncate(mail.getSubject(), 200)));
         return HeartMailProcessStatusConstants.SKIP;
+    }
+
+    /**
+     * 判断发件人地址是否属于 Heart 业务域名
+     *
+     * <p>按后缀 {@link HeartMailConstants#SENDER_DOMAIN_SUFFIX} 匹配，忽略大小写；
+     * 含 {@code @} 且要求整段后缀，因此 {@code @mail.heart-jp.com} 等子域不命中。</p>
+     *
+     * @param address 邮箱地址
+     * @return 是否命中
+     */
+    private boolean matchesSenderDomain(String address) {
+        return address.toLowerCase(java.util.Locale.ROOT).endsWith(HeartMailConstants.SENDER_DOMAIN_SUFFIX);
     }
 
     /**
