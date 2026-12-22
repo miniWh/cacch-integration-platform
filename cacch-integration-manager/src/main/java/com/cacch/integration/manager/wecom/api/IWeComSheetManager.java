@@ -47,6 +47,22 @@ public interface IWeComSheetManager {
                      WeComSheetCellFormat cellFormat);
 
     /**
+     * 修改在线表格内容：从指定单元格起按行写入文本，每行可单独指定单元格文字样式
+     *
+     * <p>明细行与汇总行需样式不同时使用本方法，使两类行在同一次请求内写入，避免同一文档短间隔连续写。
+     * 元素为 null 的行套用默认文字样式（宋体、10 号字）。</p>
+     *
+     * @param docId          在线表格 docid
+     * @param sheetId        子表 ID
+     * @param startRow       起始行编号，从 0 开始
+     * @param startColumn    起始列编号，从 0 开始
+     * @param rows           待写入文本行，外层为行、内层为列
+     * @param rowCellFormats 与 {@code rows} 一一对应的行样式，元素可为 null
+     */
+    void updateRangeWithRowFormats(String docId, String sheetId, int startRow, int startColumn,
+                                   List<List<String>> rows, List<WeComSheetCellFormat> rowCellFormats);
+
+    /**
      * 删除在线表格行（物理删除）：每段以 {起始序号, 行数} 表示，序号原样透传，不做基底换算，各段不得重叠
      *
      * <p>行段按起始序号自底向上排序后删除，避免前段删除后行号偏移；单次批量更新操作数上限 5，超出时自动分批。</p>

@@ -51,6 +51,21 @@ public interface IWeComSheetService {
                      List<List<String>> rows, WeComSheetCellFormat cellFormat);
 
     /**
+     * 修改在线表格内容：从指定单元格起按行写入文本，每行可单独指定单元格文字样式
+     *
+     * @param accessToken    企微 access_token
+     * @param docId          在线表格 docid
+     * @param sheetId        子表 ID
+     * @param startRow       起始行编号，从 0 开始
+     * @param startColumn    起始列编号，从 0 开始
+     * @param rows           待写入文本行，外层为行、内层为列
+     * @param rowCellFormats 与 {@code rows} 一一对应的行样式，元素为 null 时该行不传样式
+     * @throws BizException 超过单次写入上限、行样式数量与行数不一致或写入失败
+     */
+    void updateRangeWithRowFormats(String accessToken, String docId, String sheetId, int startRow, int startColumn,
+                                   List<List<String>> rows, List<WeComSheetCellFormat> rowCellFormats);
+
+    /**
      * 删除在线表格行：每段以 {起始序号, 行数} 表示，序号原样透传给企微 delete_dimension_request，不做基底换算
      *
      * <p>单次批量更新操作数不超过 {@link WeComSheetConstants#BATCH_UPDATE_MAX_REQUESTS}，超出时自动拆分为多次请求；

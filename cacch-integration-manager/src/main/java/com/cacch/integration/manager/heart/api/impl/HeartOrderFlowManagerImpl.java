@@ -343,8 +343,8 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * 将待写入行按在线表格单次写入上限分批追加到指定起始行
      *
      * <p>行宽取记录中命中表头的最大列编号 + 1，未赋值单元格写空字符串；
-     * 按明细行与汇总行连续同类的样式段分别写入，明细行套用默认文字样式（宋体、10 号字）、汇总行套用加粗样式；
-     * 在线表格行按需扩展，接口返回的行数不代表可写入上限，写入失败由在线表格接口报错。</p>
+     * 明细行与汇总行在同一次请求内写入并逐行携带样式：明细行不传样式（由企微表格 Manager 套用默认文字样式，
+     * 宋体、10 号字），汇总行加粗。在线表格行按需扩展，接口返回的行数不代表可写入上限，写入失败由在线表格接口报错。</p>
      *
      * @param sheet    待建订单子表布局
      * @param startRow 写入起始行编号（从 0 开始）
@@ -359,33 +359,24 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                 width = Math.max(width, sheet.columnIndex(title) + 1);
             }
         }
-        int rowsPerBatch = Math.max(1, Math.min(WeComSheetConstants.UPDATE_MAX_ROWS,
-                WeComSheetConstants.UPDATE_MAX_CELLS / Math.max(1, width)));
-        int written = 0;
-        int index = 0;
-        while (index < lines.size()) {
-            boolean summary = lines.get(index).summary();
-            int end = index + 1;
-            while (end < lines.size() && lines.get(end).summary() == summary) {
-                end++;
-            }
-            // 明细行样式传 null，由企微表格 Manager 统一套用默认文字样式；汇总行显式加粗
-            WeComSheetCellFormat cellFormat = summary ? buildSummaryCellFormat() : null;
-            for (int offset = index; offset < end; offset += rowsPerBatch) {
-                List<WriteLine> batch = lines.subList(offset, Math.min(offset + rowsPerBatch, end));
-                List<List<String>> rows = new ArrayList<>(batch.size());
-                for (WriteLine line : batch) {
-                    String[] row = new String[width];
-                    Arrays.fill(row, "");
-                    for (Map.Entry<String, String> entry : line.values().entrySet()) {
-                        row[sheet.columnIndex(entry.getKey())] = entry.getValue();
-                    }
-                    rows.add(List.of(row));
+        int rowsPerBatch = Math.max(1, Math.min(WeComSheetConstants.UPDATE_MAX_ROWS, WeComSheetConstants.UPDATE_MAX_CELLS / Math.max(1, width)));
+        WeComSheetCellFormat summaryCellFormat = buildSummaryCellFormat();
+        int offset = 0;
+        while (offset < lines.size()) {
+            List<WriteLine> batch = lines.subList(offset, Math.min(offset + rowsPerBatch, lines.size()));
+            List<List<String>> rows = new ArrayList<>(batch.size());
+            List<WeComSheetCellFormat> rowCellFormats = new ArrayList<>(batch.size());
+            for (WriteLine line : batch) {
+                String[] row = new String[width];
+                Arrays.fill(row, "");
+                for (Map.Entry<String, String> entry : line.values().entrySet()) {
+                    row[sheet.columnIndex(entry.getKey())] = entry.getValue();
                 }
-                weComSheetManager.updateRange(sheet.docId(), sheet.sheetId(), startRow + written, 0, rows, cellFormat);
-                written += rows.size();
+                rows.add(List.of(row));
+                rowCellFormats.add(line.summary() ? summaryCellFormat : null);
             }
-            index = end;
+            weComSheetManager.updateRangeWithRowFormats(sheet.docId(), sheet.sheetId(), startRow + offset, 0, rows, rowCellFormats);
+            offset += batch.size();
         }
         return lines.size();
     }

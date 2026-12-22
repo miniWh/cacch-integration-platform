@@ -20,6 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -72,7 +73,20 @@ public class WeComSheetServiceImpl implements IWeComSheetService {
                             List<List<String>> rows, WeComSheetCellFormat cellFormat) {
         String action = "修改表格内容";
         WeComSheetBatchUpdateRequest request = buildUpdateRequest(docId, sheetId, startRow, startColumn, rows,
-                cellFormat, action);
+                Collections.nCopies(rows == null ? 0 : rows.size(), cellFormat), action);
+        try {
+            assertWeComSuccess(weComSheetClient.batchUpdate(accessToken, request), action);
+        } catch (BizException e) {
+            throw handleFailure(docId, action, e);
+        }
+    }
+
+    @Override
+    public void updateRangeWithRowFormats(String accessToken, String docId, String sheetId, int startRow,
+                                          int startColumn, List<List<String>> rows,
+                                          List<WeComSheetCellFormat> rowCellFormats) {
+        String action = "修改表格内容";
+        WeComSheetBatchUpdateRequest request = buildUpdateRequest(docId, sheetId, startRow, startColumn, rows, rowCellFormats, action);
         try {
             assertWeComSuccess(weComSheetClient.batchUpdate(accessToken, request), action);
         } catch (BizException e) {
@@ -117,13 +131,18 @@ public class WeComSheetServiceImpl implements IWeComSheetService {
 
     /**
      * 组装修改请求并校验单次写入上限（行 <= 1000、列 <= 200、单元格 <= 10000）；
-     * 单元格统一附带文字样式，样式为 null 时不传
+     * 单元格按行附带文字样式，某行样式为 null 时该行不传
      */
     private WeComSheetBatchUpdateRequest buildUpdateRequest(String docId, String sheetId, int startRow, int startColumn,
-                                                            List<List<String>> rows, WeComSheetCellFormat cellFormat,
+                                                            List<List<String>> rows,
+                                                            List<WeComSheetCellFormat> rowCellFormats,
                                                             String action) {
         if (CollectionUtils.isEmpty(rows)) {
             throw new BizException(ResultCode.PARAM_INVALID, "企业微信在线表格" + action + "无待写入行");
+        }
+        if (rowCellFormats != null && rowCellFormats.size() != rows.size()) {
+            throw new BizException(ResultCode.PARAM_INVALID,
+                    String.format("企业微信在线表格%s行样式数量与行数不一致, rows=%d, formats=%d", action, rows.size(), rowCellFormats.size()));
         }
         int maxColumns = 0;
         long cells = 0;
@@ -140,7 +159,9 @@ public class WeComSheetServiceImpl implements IWeComSheetService {
                     String.format("企业微信在线表格%s超过单次上限, rows=%d, columns=%d, cells=%d", action, rows.size(), maxColumns, cells));
         }
         List<WeComSheetBatchUpdateRequest.RowData> rowData = new ArrayList<>(rows.size());
-        for (List<String> row : rows) {
+        for (int i = 0; i < rows.size(); i++) {
+            List<String> row = rows.get(i);
+            WeComSheetCellFormat cellFormat = rowCellFormats == null ? null : rowCellFormats.get(i);
             List<WeComSheetBatchUpdateRequest.CellData> cellList = new ArrayList<>(row == null ? 0 : row.size());
             if (row != null) {
                 for (String s : row) {

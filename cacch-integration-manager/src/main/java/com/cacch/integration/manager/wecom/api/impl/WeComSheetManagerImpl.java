@@ -58,6 +58,22 @@ public class WeComSheetManagerImpl implements IWeComSheetManager {
         });
     }
 
+    @Override
+    public void updateRangeWithRowFormats(String docId, String sheetId, int startRow, int startColumn,
+                                          List<List<String>> rows, List<WeComSheetCellFormat> rowCellFormats) {
+        execute("修改表格内容", () -> {
+            List<List<String>> targetRows = rows == null ? List.of() : rows;
+            // 未显式指定样式的行统一套用默认文字样式（宋体、10 号字）
+            List<WeComSheetCellFormat> formats = new ArrayList<>(targetRows.size());
+            for (int i = 0; i < targetRows.size(); i++) {
+                WeComSheetCellFormat format = rowCellFormats == null ? null : rowCellFormats.get(i);
+                formats.add(format == null ? buildDefaultCellFormat() : format);
+            }
+            weComSheetService.updateRangeWithRowFormats(resolveAccessToken(), docId, sheetId, startRow, startColumn, targetRows, formats);
+            return null;
+        });
+    }
+
     /**
      * 构建写入单元格的默认文字样式（宋体、10 号字）
      *
