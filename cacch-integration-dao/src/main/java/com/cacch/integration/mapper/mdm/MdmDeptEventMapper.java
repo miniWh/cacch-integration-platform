@@ -71,4 +71,14 @@ public interface MdmDeptEventMapper extends BaseMapper<MdmDeptEventDO> {
     @Update("UPDATE mdm_dept_event SET status = 'NEW', updated_at = NOW() "
             + "WHERE event_id = #{eventId} AND status = 'IGNORED' AND is_deleted = 0")
     int reopenIgnored(@Param("eventId") String eventId);
+
+    /**
+     * 通用重放：把指定部门所有事件重置为待分发（无论原状态 DISPATCHED/IGNORED/NEW）
+     *
+     * @param deptId 部门主档 ID
+     * @return 影响行数
+     */
+    @Update("UPDATE mdm_dept_event SET status = 'NEW', updated_at = NOW() "
+            + "WHERE dept_id = #{deptId} AND is_deleted = 0")
+    int resetEventsByDeptId(@Param("deptId") Long deptId);
 }

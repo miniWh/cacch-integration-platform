@@ -151,6 +151,17 @@ public class MdmDeptEventDispatchServiceImpl implements IMdmDeptEventDispatchSer
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW, timeout = 30)
+    public int replayByDeptId(Long deptId) {
+        int events = mdmDeptEventMapper.resetEventsByDeptId(deptId);
+        int deliveries = mdmDeptEventDeliveryMapper.logicDeleteByDeptId(deptId);
+        int refs = mdmDeptTargetRefMapper.logicDeleteAllByDeptId(deptId);
+        int total = events + deliveries + refs;
+        log.info("【{}】通用重放完成, deptId={}, 事件重置={}, 投递删除={}, 映射删除={}, 合计={}", BIZ, deptId, events, deliveries, refs, total);
+        return total;
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW, readOnly = true, timeout = 10)
     public IhrDeptIdPair findIhrDeptIdPair(Long deptId) {
         return mdmDeptSrcRefMapper.selectIhrDeptIdPair(deptId);

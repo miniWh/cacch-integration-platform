@@ -113,6 +113,17 @@ public interface IMdmDeptEventDispatchService {
     int reopenIgnoredEvent(String eventId);
 
     /**
+     * 通用重放：清空指定部门的下游投递全链路状态，让 trigger 重新从头分发
+     *
+     * <p>三层联合事务：事件主表重置为 NEW、所有投递明细逻辑删除（让 UNIQUE 约束不挡重新插入）、
+     * 所有下游映射逻辑删除（让 Handler 幂等收敛逻辑正确走 create 分支而非误走 update）。</p>
+     *
+     * @param deptId 部门主档 ID
+     * @return 三层重置的影响行数之和（事件 + delivery + targetRef）
+     */
+    int replayByDeptId(Long deptId);
+
+    /**
      * 查询部门主档对应的 iHR 部门编号与上级部门编号
      *
      * @param deptId 部门主档 ID

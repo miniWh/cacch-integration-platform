@@ -100,6 +100,11 @@ public class MdmDeptEventDispatchManagerImpl implements IMdmDeptEventDispatchMan
         return mdmDeptEventDispatchService.reopenIgnoredEvent(eventId);
     }
 
+    @Override
+    public int replayByDeptId(Long deptId) {
+        return mdmDeptEventDispatchService.replayByDeptId(deptId);
+    }
+
     /**
      * 执行单条投递，兜底未预期异常
      *

@@ -44,18 +44,33 @@ public class MdmDeptDispatchController {
     }
 
     /**
-     * 把不分发事件重置为待分发（人工重放）
+     * 人工重放投递（两种模式二选一）
      *
-     * @param eventId 事件幂等键
-     * @return 1 表示重置成功
-     * @throws BizException 事件不存在或状态不允许重放
+     * <ul>
+     *   <li>传 {@code deptId}：通用重放，清空该部门全链路状态（事件→投递→下游映射），下轮 trigger 从头分发；
+     *       适用于 CREATE 没指定 id、target_ref 脏映射等场景</li>
+     *   <li>只传 {@code eventId}：老模式，仅把 IGNORED 事件重置为 NEW（存量历史归档重放）</li>
+     * </ul>
+     *
+     * @param eventId 事件幂等键（可选，deptId 未传时生效）
+     * @param deptId  部门主档 ID（可选，优先级高于 eventId）
+     * @return 影响行数
+     * @throws BizException 两者都未传、或重放后无任何数据被重置
      */
     @PostMapping("/reopen")
-    public Result<Integer> reopen(@RequestParam("eventId") String eventId) {
-        log.info("【{}】人工重放事件, eventId={}", BIZ, eventId);
-        int affected = mdmDeptEventDispatchManager.reopenIgnoredEvent(eventId);
+    public Result<Integer> reopen(@RequestParam(value = "eventId", required = false) String eventId,
+                                  @RequestParam(value = "deptId", required = false) Long deptId) {
+        log.info("【{}】人工重放请求, eventId={}, deptId={}", BIZ, eventId, deptId);
+        int affected;
+        if (deptId != null) {
+            affected = mdmDeptEventDispatchManager.replayByDeptId(deptId);
+        } else if (eventId != null && !eventId.isBlank()) {
+            affected = mdmDeptEventDispatchManager.reopenIgnoredEvent(eventId);
+        } else {
+            throw new BizException(ResultCode.PARAM_INVALID, "eventId 和 deptId 不能同时为空");
+        }
         if (affected == 0) {
-            throw new BizException(ResultCode.PARAM_INVALID, "事件不存在或状态不允许重放, eventId=" + eventId);
+            throw new BizException(ResultCode.PARAM_INVALID, "未匹配到可重放的数据, deptId=" + deptId + ", eventId=" + eventId);
         }
         return Result.success(affected);
     }

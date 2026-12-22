@@ -148,4 +148,14 @@ public interface MdmDeptEventDeliveryMapper extends BaseMapper<MdmDeptEventDeliv
             + "SET response_body = CAST(#{responseJson} AS JSONB), updated_at = NOW() "
             + "WHERE id = #{id}")
     void recordResponse(@Param("id") Long id, @Param("responseJson") String responseJson);
+
+    /**
+     * 通用重放：逻辑删除指定部门所有投递明细（让 insertIgnore 能重新插入）
+     *
+     * @param deptId 部门主档 ID
+     * @return 影响行数
+     */
+    @Update("UPDATE mdm_dept_event_delivery SET is_deleted = 1, updated_at = NOW() "
+            + "WHERE dept_id = #{deptId} AND is_deleted = 0")
+    int logicDeleteByDeptId(@Param("deptId") Long deptId);
 }
