@@ -1192,7 +1192,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
     }
 
     /**
-     * 计算毛重：单箱毛重 × 箱数，向上取整（对应表格公式 ROUNDUP）
+     * 计算毛重：单箱毛重 × 箱数，四舍五入取整（对应表格公式 ROUND）
      *
      * @param cartonWeight 单箱毛重文本（KG）
      * @param cartons      箱数文本
@@ -1200,18 +1200,13 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      */
     private String resolveGrossWeight(String cartonWeight, String cartons) {
         if (!StringUtils.hasText(cartonWeight) || !StringUtils.hasText(cartons)) {
-            log.info("【{}】毛重计算跳过, 单箱毛重或箱数为空, cartonWeight={}, cartons={}",
-                    HeartOrderLogConstants.LOG_BIZ, cartonWeight, cartons);
+            log.info("【{}】毛重计算跳过, 单箱毛重或箱数为空, cartonWeight={}, cartons={}", HeartOrderLogConstants.LOG_BIZ, cartonWeight, cartons);
             return null;
         }
         try {
-            return new BigDecimal(cartonWeight.trim())
-                    .multiply(new BigDecimal(cartons.trim()))
-                    .setScale(0, RoundingMode.CEILING)
-                    .toPlainString();
+            return new BigDecimal(cartonWeight.trim()).multiply(new BigDecimal(cartons.trim())).setScale(0, RoundingMode.HALF_UP).toPlainString();
         } catch (NumberFormatException e) {
-            log.info("【{}】毛重计算跳过, 单箱毛重或箱数非数值, cartonWeight={}, cartons={}",
-                    HeartOrderLogConstants.LOG_BIZ, cartonWeight, cartons);
+            log.info("【{}】毛重计算跳过, 单箱毛重或箱数非数值, cartonWeight={}, cartons={}", HeartOrderLogConstants.LOG_BIZ, cartonWeight, cartons);
             return null;
         }
     }
