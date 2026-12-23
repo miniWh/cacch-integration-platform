@@ -426,8 +426,9 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                     .distinct()
                     .toList();
             if (!unmatchedProductNames.isEmpty()) {
-                log.info("【{}】PO 明细品名未命中固定数据, 相关明细行标记建单失败, mailId={}, poNo={}, 明细 {} 条, 未命中品名={}",
-                        HeartOrderLogConstants.LOG_BIZ, mail.getId(), po.getPoNo(), items.size(), unmatchedProductNames);
+                log.info("【{}】PO 明细品名未命中固定数据, 相关明细行标记建单失败, mailId={}, poNo={}, 明细 {} 条, 未命中品名={}, 归一化={}",
+                        HeartOrderLogConstants.LOG_BIZ, mail.getId(), po.getPoNo(), items.size(), unmatchedProductNames,
+                        unmatchedProductNames.stream().map(HeartProductFixedDataEnum::normalize).toList());
                 alertProductUnmatched(mail, po, unmatchedProductNames);
             }
             String dischargePortName = resolveDischargePortName(po);

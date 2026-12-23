@@ -221,19 +221,60 @@ public enum HeartProductFixedDataEnum {
     /**
      * 按产品名称查找固定数据
      *
-     * @param productName AI 解析出的产品名称，去除首尾空白并转大写后完全相等匹配
-     * @return 命中项；产品名称为空或未命中时返回 {@code null}
+     * <p>先按去除首尾空白并转大写后的完全相等匹配；未命中时按 {@link #normalize(String)} 归一化
+     * （易混字符 I/O/S/Z 转数字 1/0/5/2）后再比较，归一化后必须唯一命中，多个候选视为未命中。</p>
+     *
+     * @param productName AI 解析出的产品名称
+     * @return 命中项；产品名称为空、未命中或归一化后存在多个候选时返回 {@code null}
      */
     public static HeartProductFixedDataEnum match(String productName) {
         if (!StringUtils.hasText(productName)) {
             return null;
         }
-        String normalized = productName.trim().toUpperCase(Locale.ROOT);
+        String trimmed = productName.trim().toUpperCase(Locale.ROOT);
         for (HeartProductFixedDataEnum item : values()) {
-            if (item.productName.equals(normalized)) {
+            if (item.productName.equals(trimmed)) {
                 return item;
             }
         }
-        return null;
+        String normalized = normalize(trimmed);
+        HeartProductFixedDataEnum matched = null;
+        for (HeartProductFixedDataEnum item : values()) {
+            if (!normalize(item.productName).equals(normalized)) {
+                continue;
+            }
+            if (matched != null) {
+                return null;
+            }
+            matched = item;
+        }
+        return matched;
+    }
+
+    /**
+     * 归一化品名中的易混字符，用于容错匹配
+     *
+     * <p>AI 识别常把数字误识为大写字母：I→1、O→0、S→5、Z→2；输入先去首尾空白并转大写。</p>
+     *
+     * @param productName 待归一化的产品名称
+     * @return 归一化后的名称；入参为空时返回空字符串
+     */
+    public static String normalize(String productName) {
+        if (!StringUtils.hasText(productName)) {
+            return "";
+        }
+        String upper = productName.trim().toUpperCase(Locale.ROOT);
+        StringBuilder builder = new StringBuilder(upper.length());
+        for (int i = 0; i < upper.length(); i++) {
+            char c = upper.charAt(i);
+            builder.append(switch (c) {
+                case 'I' -> '1';
+                case 'O' -> '0';
+                case 'S' -> '5';
+                case 'Z' -> '2';
+                default -> c;
+            });
+        }
+        return builder.toString();
     }
 }
