@@ -54,9 +54,12 @@ public interface MdmDeptEventMapper extends BaseMapper<MdmDeptEventDO> {
     /**
      * 标记事件已分发（NEW → DISPATCHED）
      *
+     * <p>只改状态，不改 {@code updated_at}：该字段仅由真实数据变更（{@code upsertPending}）刷新，
+     * 保证事件表时间与主档、贴源、规范化表在同一事务内严格对齐。</p>
+     *
      * @param eventIds 事件幂等键列表
      */
-    @Update("<script>UPDATE mdm_dept_event SET status = 'DISPATCHED', updated_at = NOW() "
+    @Update("<script>UPDATE mdm_dept_event SET status = 'DISPATCHED' "
             + "WHERE is_deleted = 0 AND event_id IN "
             + "<foreach collection='eventIds' item='id' open='(' separator=',' close=')'>#{id}</foreach>"
             + "</script>")
@@ -65,20 +68,24 @@ public interface MdmDeptEventMapper extends BaseMapper<MdmDeptEventDO> {
     /**
      * 人工重放：把不分发事件重置为待分发（IGNORED → NEW）
      *
+     * <p>只改状态，不改 {@code updated_at}，避免重放动作污染数据变更时间。</p>
+     *
      * @param eventId 事件幂等键
      * @return 影响行数，1 表示重置成功
      */
-    @Update("UPDATE mdm_dept_event SET status = 'NEW', updated_at = NOW() "
+    @Update("UPDATE mdm_dept_event SET status = 'NEW' "
             + "WHERE event_id = #{eventId} AND status = 'IGNORED' AND is_deleted = 0")
     int reopenIgnored(@Param("eventId") String eventId);
 
     /**
      * 通用重放：把指定部门所有事件重置为待分发（无论原状态 DISPATCHED/IGNORED/NEW）
      *
+     * <p>只改状态，不改 {@code updated_at}，避免重放动作污染数据变更时间。</p>
+     *
      * @param deptId 部门主档 ID
      * @return 影响行数
      */
-    @Update("UPDATE mdm_dept_event SET status = 'NEW', updated_at = NOW() "
+    @Update("UPDATE mdm_dept_event SET status = 'NEW' "
             + "WHERE dept_id = #{deptId} AND is_deleted = 0")
     int resetEventsByDeptId(@Param("deptId") Long deptId);
 }

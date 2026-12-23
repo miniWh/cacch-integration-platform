@@ -31,6 +31,17 @@ public interface MdmDeptMapper extends BaseMapper<MdmDeptDO> {
     Long selectLatestIdByDeptCode(@Param("deptCode") String deptCode);
 
     /**
+     * 用数据库事务时间刷新主档更新时间
+     *
+     * <p>与贴源、规范化、来源映射、事件写入处于同一事务，{@code NOW()} 返回事务开始时间，
+     * 保证各表 {@code updated_at} 严格相等；避免应用侧时钟与数据库时钟产生毫秒偏差。</p>
+     *
+     * @param deptId 主档 ID
+     */
+    @Update("UPDATE mdm_dept SET updated_at = NOW() WHERE id = #{deptId} AND is_deleted = 0")
+    void touchUpdatedAt(@Param("deptId") Long deptId);
+
+    /**
      * 按员工来源映射取员工主档 ID（部门负责人翻译）
      *
      * <p>翻译口径：iHR staffId → {@code mdm_emp_src_ref} → {@code mdm_emp.id}，

@@ -153,6 +153,9 @@ public class MdmDeptIngestServiceImpl implements IMdmDeptIngestService {
         mdmDeptSrcRefMapper.insertIgnore(IdWorker.getId(), mdDept.getId(),
                 MdmCommonConstants.SRC_SYS_CODE_IHR, MdmDeptCommonConstants.SRC_ENTITY_TYPE_DEPT, deptUuid);
 
+        // 6.2 时间对齐：主档更新时间改用数据库事务时间，与贴源/规范化/事件同事务 NOW() 严格相等
+        mdmDeptMapper.touchUpdatedAt(mdDept.getId());
+
         // 7. 事件发布门禁：质量不达标只停发事件，主档与来源映射照常写入
         if (dqFlag == MdmDeptCommonConstants.DQ_FLAG_NORMAL) {
             insertEvent(mdDept, before, false, deptUuid, eventType, changeLevel, etlBatchNo, rowHash);
