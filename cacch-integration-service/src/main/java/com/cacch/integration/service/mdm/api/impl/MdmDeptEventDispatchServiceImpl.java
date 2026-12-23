@@ -74,21 +74,11 @@ public class MdmDeptEventDispatchServiceImpl implements IMdmDeptEventDispatchSer
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW, timeout = 30)
-    public int resetStaleProcessing(int staleMinutes) {
-        int count = mdmDeptEventDeliveryMapper.resetStaleProcessing(staleMinutes);
-        if (count > 0) {
-            log.info("【{}】超时回置完成, 回置条数={}, 阈值分钟={}", BIZ, count, staleMinutes);
-        }
-        return count;
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW, timeout = 30)
-    public List<MdmDeptEventDeliveryDO> claimBatch(String targetSysCode, int limit, int maxRetryCount) {
-        List<MdmDeptEventDeliveryDO> batch = mdmDeptEventDeliveryMapper.claimPendingBatch(targetSysCode, limit, maxRetryCount);
+    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW, readOnly = true, timeout = 10)
+    public List<MdmDeptEventDeliveryDO> findPendingBatch(String targetSysCode, int limit) {
+        List<MdmDeptEventDeliveryDO> batch = mdmDeptEventDeliveryMapper.selectPendingBatch(targetSysCode, limit);
         if (!batch.isEmpty()) {
-            log.info("【{}】认领完成, 下游={}, 认领条数={}", BIZ, targetSysCode, batch.size());
+            log.info("【{}】待投递查询完成, 下游={}, 条数={}", BIZ, targetSysCode, batch.size());
         }
         return batch;
     }
@@ -101,15 +91,10 @@ public class MdmDeptEventDispatchServiceImpl implements IMdmDeptEventDispatchSer
 
     @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW, timeout = 30)
-    public void markFailure(Long deliveryId, boolean retryable, int maxRetryCount, String error) {
+    public void markFailure(Long deliveryId, String error) {
         String detail = truncate(error);
-        mdmDeptEventDeliveryMapper.markFailure(deliveryId, retryable, maxRetryCount, detail);
-        if (retryable && maxRetryCount > 1) {
-            // 达到上限时 SQL 已置 FAILED，但从调用侧可重试语义仍记录 INFO
-            log.info("【{}】投递失败待重试, deliveryId={}, 最大次数={}, 原因={}", BIZ, deliveryId, maxRetryCount, detail);
-        } else {
-            log.warn("【{}】投递失败需人工介入, deliveryId={}, 最大次数={}, 原因={}", BIZ, deliveryId, maxRetryCount, detail);
-        }
+        mdmDeptEventDeliveryMapper.markFailure(deliveryId, detail);
+        log.info("【{}】投递失败已置终态, deliveryId={}, 原因={}", BIZ, deliveryId, detail);
     }
 
     @Override
@@ -152,13 +137,12 @@ public class MdmDeptEventDispatchServiceImpl implements IMdmDeptEventDispatchSer
 
     @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW, timeout = 30)
-    public int replayByDeptId(Long deptId) {
-        int events = mdmDeptEventMapper.resetEventsByDeptId(deptId);
-        int deliveries = mdmDeptEventDeliveryMapper.logicDeleteByDeptId(deptId);
-        int refs = mdmDeptTargetRefMapper.logicDeleteAllByDeptId(deptId);
-        int total = events + deliveries + refs;
-        log.info("【{}】通用重放完成, deptId={}, 事件重置={}, 投递删除={}, 映射删除={}, 合计={}", BIZ, deptId, events, deliveries, refs, total);
-        return total;
+    public int requeueFailedByDeptId(Long deptId) {
+        int count = mdmDeptEventDeliveryMapper.requeueFailedByDeptId(deptId);
+        if (count > 0) {
+            log.info("【{}】失败投递已重置为待投递, deptId={}, 重置条数={}", BIZ, deptId, count);
+        }
+        return count;
     }
 
     @Override

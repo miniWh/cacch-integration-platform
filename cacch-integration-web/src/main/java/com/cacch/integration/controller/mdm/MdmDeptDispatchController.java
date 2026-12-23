@@ -16,8 +16,8 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 部门变更事件下游分发 REST 接口
  *
- * <p>由 ESB 定时调用触发单轮分发：超时回置 → 事件分发 → 按下游认领投递 → 状态推进。
- * 并发与重复调用由数据库 {@code FOR UPDATE SKIP LOCKED} 保证不重复投递。</p>
+ * <p>由 ESB 定时调用触发单轮分发：事件分发 → 查询待投递 → 逐条执行 → 状态推进。
+ * 同一实例内的轮次重叠由应用内锁互斥；投递失败一次即终态，需人工核实后重置为待投递。</p>
  *
  * @author hongfu_zhou@cacch.com
  */
@@ -34,8 +34,7 @@ public class MdmDeptDispatchController {
     /**
      * 执行一轮事件分发与下游投递
      *
-     * @return 本轮执行结果（超时回置、分发、认领、成功、待重试、业务失败条数；
-     * 开关关闭时 skipped=true 且其余计数为 0）
+     * @return 本轮执行结果（分发、待投递、成功、失败条数；开关关闭或上一轮未结束时 skipped=true 且其余计数为 0）
      */
     @PostMapping("/trigger")
     public Result<MdmDeptDispatchRoundResult> trigger() {
@@ -44,33 +43,33 @@ public class MdmDeptDispatchController {
     }
 
     /**
-     * 人工重放投递（两种模式二选一）
+     * 人工恢复投递（两种模式二选一）
      *
      * <ul>
-     *   <li>传 {@code deptId}：通用重放，清空该部门全链路状态（事件→投递→下游映射），下轮 trigger 从头分发；
-     *       适用于 CREATE 没指定 id、target_ref 脏映射等场景</li>
-     *   <li>只传 {@code eventId}：老模式，仅把 IGNORED 事件重置为 NEW（存量历史归档重放）</li>
+     *   <li>传 {@code deptId}：把该部门投递失败的明细重置为待投递，下轮 trigger 重新执行；
+     *       投递记录与下游映射均保留，不做清理</li>
+     *   <li>只传 {@code eventId}：仅把 IGNORED 事件重置为 NEW（存量历史归档重放）</li>
      * </ul>
      *
      * @param eventId 事件幂等键（可选，deptId 未传时生效）
      * @param deptId  部门主档 ID（可选，优先级高于 eventId）
      * @return 影响行数
-     * @throws BizException 两者都未传、或重放后无任何数据被重置
+     * @throws BizException 两者都未传、或没有可恢复的数据
      */
     @PostMapping("/reopen")
     public Result<Integer> reopen(@RequestParam(value = "eventId", required = false) String eventId,
                                   @RequestParam(value = "deptId", required = false) Long deptId) {
-        log.info("【{}】人工重放请求, eventId={}, deptId={}", BIZ, eventId, deptId);
+        log.info("【{}】人工恢复请求, eventId={}, deptId={}", BIZ, eventId, deptId);
         int affected;
         if (deptId != null) {
-            affected = mdmDeptEventDispatchManager.replayByDeptId(deptId);
+            affected = mdmDeptEventDispatchManager.requeueFailedByDeptId(deptId);
         } else if (eventId != null && !eventId.isBlank()) {
             affected = mdmDeptEventDispatchManager.reopenIgnoredEvent(eventId);
         } else {
             throw new BizException(ResultCode.PARAM_INVALID, "eventId 和 deptId 不能同时为空");
         }
         if (affected == 0) {
-            throw new BizException(ResultCode.PARAM_INVALID, "未匹配到可重放的数据, deptId=" + deptId + ", eventId=" + eventId);
+            throw new BizException(ResultCode.PARAM_INVALID, "未匹配到可恢复的数据, deptId=" + deptId + ", eventId=" + eventId);
         }
         return Result.success(affected);
     }

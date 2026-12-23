@@ -24,22 +24,15 @@ public interface IMdmDeptEventDispatchService {
     int dispatchPendingEvents(int limit);
 
     /**
-     * 将长时间停留在 PROCESSING 的投递明细回置为 PENDING（进程崩溃兜底）
+     * 查询待投递明细（仅 PENDING，父部门优先）
      *
-     * @param staleMinutes 超时阈值（分钟）
-     * @return 回置条数
-     */
-    int resetStaleProcessing(int staleMinutes);
-
-    /**
-     * 认领待投递明细（并发安全，父部门优先，仅认领未达最大重试次数的明细）
+     * <p>轮次互斥由 Manager 的应用内锁保证，本方法只做纯查询、不回写状态。</p>
      *
      * @param targetSysCode 下游系统编码
-     * @param limit         单轮认领条数
-     * @param maxRetryCount 最大可重试次数（retry_count 未达到上限才参与认领）
-     * @return 已置为 PROCESSING 的投递明细；无数据返回空列表
+     * @param limit         单轮查询条数
+     * @return 待投递明细（按事件类型优先级、部门层级、创建时间排序）；无数据返回空列表
      */
-    List<MdmDeptEventDeliveryDO> claimBatch(String targetSysCode, int limit, int maxRetryCount);
+    List<MdmDeptEventDeliveryDO> findPendingBatch(String targetSysCode, int limit);
 
     /**
      * 标记投递成功
@@ -49,17 +42,14 @@ public interface IMdmDeptEventDispatchService {
     void markProcessed(Long deliveryId);
 
     /**
-     * 标记投递失败：累加重试次数，并按可重试标志与最大次数原子决定最终状态
+     * 标记投递失败（终态）：累加失败次数并记录原因，不自动重试
      *
-     * <p>{@code retryable=true} 且 {@code retry_count + 1 < maxRetryCount} → PENDING 待下轮重试，
-     * 其余（业务失败 OR 重试耗尽）一律置 FAILED 终态。</p>
+     * <p>失败一次即结束，需人工核实后调用 {@link #requeueFailedByDeptId(Long)} 恢复为待投递。</p>
      *
-     * @param deliveryId    投递明细 ID
-     * @param retryable     true 表示暂时性失败可重试；false 表示业务失败直接 FAILED
-     * @param maxRetryCount 最大可重试次数
-     * @param error         失败原因
+     * @param deliveryId 投递明细 ID
+     * @param error      失败原因（超长会被截断）
      */
-    void markFailure(Long deliveryId, boolean retryable, int maxRetryCount, String error);
+    void markFailure(Long deliveryId, String error);
 
     /**
      * 抢占失败通知配额（同一投递按最小间隔去重）
@@ -113,15 +103,15 @@ public interface IMdmDeptEventDispatchService {
     int reopenIgnoredEvent(String eventId);
 
     /**
-     * 通用重放：清空指定部门的下游投递全链路状态，让 trigger 重新从头分发
+     * 人工恢复：把指定部门投递失败的明细重置为待投递
      *
-     * <p>三层联合事务：事件主表重置为 NEW、所有投递明细逻辑删除（让 UNIQUE 约束不挡重新插入）、
-     * 所有下游映射逻辑删除（让 Handler 幂等收敛逻辑正确走 create 分支而非误走 update）。</p>
+     * <p>只重置企微下游且状态为 {@code FAILED} 的明细，投递记录本身保留不清理；
+     * 下一轮 trigger 会重新执行该部门。</p>
      *
      * @param deptId 部门主档 ID
-     * @return 三层重置的影响行数之和（事件 + delivery + targetRef）
+     * @return 重置为待投递的明细条数
      */
-    int replayByDeptId(Long deptId);
+    int requeueFailedByDeptId(Long deptId);
 
     /**
      * 查询部门主档对应的 iHR 部门编号与上级部门编号

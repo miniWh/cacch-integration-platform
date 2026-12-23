@@ -54,14 +54,4 @@ public interface MdmDeptTargetRefMapper extends BaseMapper<MdmDeptTargetRefDO> {
     @Update("UPDATE mdm_dept_target_ref SET is_deleted = 1, updated_at = NOW() "
             + "WHERE dept_id = #{deptId} AND target_sys_code = #{targetSysCode} AND is_deleted = 0")
     void logicDelete(@Param("deptId") Long deptId, @Param("targetSysCode") String targetSysCode);
-
-    /**
-     * 通用重放：逻辑删除指定部门所有下游映射（让 handler 走 create 分支而非误走 update）
-     *
-     * @param deptId 部门主档 ID
-     * @return 影响行数
-     */
-    @Update("UPDATE mdm_dept_target_ref SET is_deleted = 1, updated_at = NOW() "
-            + "WHERE dept_id = #{deptId} AND is_deleted = 0")
-    int logicDeleteAllByDeptId(@Param("deptId") Long deptId);
 }

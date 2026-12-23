@@ -54,6 +54,21 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
      */
     private static final ObjectMapper MAPPER = JsonMapper.builder().build();
 
+    /**
+     * 下游动作：新增部门
+     */
+    private static final String ACTION_CREATE = "CREATE";
+
+    /**
+     * 下游动作：更新部门
+     */
+    private static final String ACTION_UPDATE = "UPDATE";
+
+    /**
+     * 下游动作：删除部门
+     */
+    private static final String ACTION_DELETE = "DELETE";
+
     private final IWeComDeptService weComDeptService;
 
     private final IMdmDeptEventDispatchService mdmDeptEventDispatchService;
@@ -69,34 +84,56 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
 
     @Override
     public TargetDispatchResult dispatch(MdmDeptDO dept, MdmDeptEventDeliveryDO delivery) {
+        String targetId = mdmDeptEventDispatchService.findTargetId(dept.getId(), targetSysCode());
+        IhrDeptIdPair ihrPair = mdmDeptEventDispatchService.findIhrDeptIdPair(dept.getId());
+        Long ihrDeptId = ihrPair == null ? null : parseIhrId(ihrPair.getIhrDeptId());
+        if (MdmEventConstants.EVENT_TYPE_DISABLE.equals(delivery.getEventType())) {
+            return invoke(dept, delivery, ACTION_DELETE, ihrDeptId, null, true);
+        }
+        TargetDispatchResult invalid = validateDept(dept);
+        if (invalid != null) {
+            return invalid;
+        }
+        if (ihrDeptId == null) {
+            log.info("【{}】投递终止, deptId={}, 事件类型={}, reason=缺少iHR部门ID", BIZ, dept.getId(), delivery.getEventType());
+            return TargetDispatchResult.retry("缺少iHR部门ID, deptId=" + dept.getId());
+        }
+        Long ihrParentId = resolveParentId(ihrPair.getIhrParentId());
+        if (ihrParentId == null) {
+            log.info("【{}】投递终止, deptId={}, reason=iHR上级部门ID非法, ihrParentId={}", BIZ, dept.getId(), ihrPair.getIhrParentId());
+            return TargetDispatchResult.retry("iHR上级部门ID非法, ihrParentId=" + ihrPair.getIhrParentId());
+        }
+        // 已存在映射时新增事件按更新收敛，保证重复投递幂等
+        if (MdmEventConstants.EVENT_TYPE_CREATE.equals(delivery.getEventType()) && targetId == null) {
+            return invoke(dept, delivery, ACTION_CREATE, ihrDeptId, ihrParentId, true);
+        }
+        return invoke(dept, delivery, ACTION_UPDATE, ihrDeptId, ihrParentId, true);
+    }
+
+    /**
+     * 执行单次下游动作，异常按企微错误码分类处理
+     *
+     * @param dept        部门主档
+     * @param delivery    投递明细
+     * @param action      动作（{@link #ACTION_CREATE} / {@link #ACTION_UPDATE} / {@link #ACTION_DELETE}）
+     * @param ihrDeptId   iHR 部门 ID
+     * @param ihrParentId iHR 上级部门 ID（删除动作不使用）
+     * @param healable    true 表示命中部门状态冲突时允许自愈切换一次
+     * @return 处理结果
+     */
+    private TargetDispatchResult invoke(MdmDeptDO dept, MdmDeptEventDeliveryDO delivery, String action,
+                                        Long ihrDeptId, Long ihrParentId, boolean healable) {
         try {
-            String targetId = mdmDeptEventDispatchService.findTargetId(dept.getId(), targetSysCode());
-            IhrDeptIdPair ihrPair = mdmDeptEventDispatchService.findIhrDeptIdPair(dept.getId());
-            Long ihrDeptId = ihrPair == null ? null : parseIhrId(ihrPair.getIhrDeptId());
-            if (MdmEventConstants.EVENT_TYPE_DISABLE.equals(delivery.getEventType())) {
-                return disable(dept, delivery, ihrDeptId);
-            }
-            TargetDispatchResult invalid = validateDept(dept);
-            if (invalid != null) {
-                return invalid;
-            }
-            if (ihrDeptId == null) {
-                log.info("【{}】投递终止, deptId={}, 事件类型={}, reason=缺少iHR部门ID", BIZ, dept.getId(), delivery.getEventType());
-                return TargetDispatchResult.retry("缺少iHR部门ID, deptId=" + dept.getId());
-            }
-            Long ihrParentId = resolveParentId(ihrPair.getIhrParentId());
-            if (ihrParentId == null) {
-                log.info("【{}】投递终止, deptId={}, reason=iHR上级部门ID非法, ihrParentId={}", BIZ, dept.getId(), ihrPair.getIhrParentId());
-                return TargetDispatchResult.retry("iHR上级部门ID非法, ihrParentId=" + ihrPair.getIhrParentId());
-            }
-            // 已存在映射时新增事件按更新收敛，保证重复投递幂等
-            if (MdmEventConstants.EVENT_TYPE_CREATE.equals(delivery.getEventType()) && targetId == null) {
+            if (ACTION_CREATE.equals(action)) {
                 return create(dept, delivery, ihrDeptId, ihrParentId);
+            }
+            if (ACTION_DELETE.equals(action)) {
+                return disable(dept, delivery, ihrDeptId);
             }
             return update(dept, delivery, ihrDeptId, ihrParentId);
         } catch (WeComDeptBizException e) {
             recordErrorResponse(delivery, e.getErrCode(), e.getMessage());
-            return classifyBizException(dept, delivery, e.getErrCode(), e.getMessage());
+            return heal(dept, delivery, action, ihrDeptId, ihrParentId, healable, e);
         } catch (BizException e) {
             log.info("【{}】投递终止, deptId={}, 事件类型={}, reason={}", BIZ, dept.getId(), delivery.getEventType(), e.getMessage());
             recordErrorResponse(delivery, null, e.getMessage());
@@ -106,6 +143,47 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
             recordErrorResponse(delivery, null, e.getMessage());
             return TargetDispatchResult.retry("投递异常: " + e.getMessage());
         }
+    }
+
+    /**
+     * 按企微错误码自愈：部门状态冲突时切换动作重试一次
+     *
+     * <ul>
+     *   <li>新增遇「已存在」→ 转更新</li>
+     *   <li>更新遇「不存在」→ 转新增</li>
+     *   <li>删除遇「不存在」→ 视为已同步，清理映射</li>
+     * </ul>
+     *
+     * @param dept        部门主档
+     * @param delivery    投递明细
+     * @param action      本次失败的动作
+     * @param ihrDeptId   iHR 部门 ID
+     * @param ihrParentId iHR 上级部门 ID
+     * @param healable    true 表示允许自愈；false 表示已是自愈后的动作，不再切换
+     * @param e           企微业务异常
+     * @return 处理结果
+     */
+    private TargetDispatchResult heal(MdmDeptDO dept, MdmDeptEventDeliveryDO delivery, String action,
+                                      Long ihrDeptId, Long ihrParentId, boolean healable,
+                                      WeComDeptBizException e) {
+        int errCode = e.getErrCode();
+        if (!WeComDeptConstants.DEPT_STATE_CONFLICT_CODES.contains(errCode)) {
+            return classifyBizException(dept, delivery, errCode, e.getMessage());
+        }
+        if (ACTION_DELETE.equals(action)) {
+            log.info("【{}】删除部门命中部门不存在, 视为已同步, deptId={}, iHR部门ID={}, errcode={}", BIZ, dept.getId(), ihrDeptId, errCode);
+            mdmDeptEventDispatchService.removeTargetRef(dept.getId(), targetSysCode());
+            return TargetDispatchResult.ok();
+        }
+        if (!healable) {
+            return classifyBizException(dept, delivery, errCode, e.getMessage());
+        }
+        if (ACTION_CREATE.equals(action)) {
+            log.info("【{}】新增部门命中部门已存在, 转更新, deptId={}, iHR部门ID={}, errcode={}", BIZ, dept.getId(), ihrDeptId, errCode);
+            return invoke(dept, delivery, ACTION_UPDATE, ihrDeptId, ihrParentId, false);
+        }
+        log.info("【{}】更新部门命中部门不存在, 转新增, deptId={}, iHR部门ID={}, errcode={}", BIZ, dept.getId(), ihrDeptId, errCode);
+        return invoke(dept, delivery, ACTION_CREATE, ihrDeptId, ihrParentId, false);
     }
 
     /**
@@ -137,7 +215,10 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
     }
 
     /**
-     * 组装更新请求并调用企微
+     * 组装更新请求、调用企微并回写下游映射
+     *
+     * <p>回写映射是为了兜住「新增命中已存在 → 转更新」的自愈路径：
+     * 该路径下映射表可能还没有记录，补齐后下轮事件才能正确走更新分支。</p>
      *
      * @param dept        部门主档
      * @param delivery    投递明细
@@ -155,8 +236,8 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
         recordRequest(delivery, "更新部门", request);
         WeComBaseResponse response = weComDeptService.updateDept(accessToken(), request);
         recordResponse(delivery, response);
-        log.info("【{}】更新部门完成, deptId={}, deptName={}, iHR部门ID={}, iHR上级部门ID={}",
-                BIZ, dept.getId(), dept.getDeptName(), ihrDeptId, ihrParentId);
+        mdmDeptEventDispatchService.saveTargetRef(dept.getId(), targetSysCode(), String.valueOf(ihrDeptId));
+        log.info("【{}】更新部门完成, deptId={}, deptName={}, iHR部门ID={}, iHR上级部门ID={}", BIZ, dept.getId(), dept.getDeptName(), ihrDeptId, ihrParentId);
         return TargetDispatchResult.ok();
     }
 

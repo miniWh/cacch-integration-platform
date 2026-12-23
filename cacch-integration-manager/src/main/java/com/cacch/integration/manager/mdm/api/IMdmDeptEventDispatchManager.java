@@ -25,10 +25,10 @@ public interface IMdmDeptEventDispatchManager {
     int reopenIgnoredEvent(String eventId);
 
     /**
-     * 通用重放：按部门主档全链路清空投递状态（事件→投递→下游映射）
+     * 人工恢复：把指定部门投递失败的明细重置为待投递
      *
      * @param deptId 部门主档 ID
-     * @return 三层重置的影响行数之和
+     * @return 重置为待投递的明细条数
      */
-    int replayByDeptId(Long deptId);
+    int requeueFailedByDeptId(Long deptId);
 }

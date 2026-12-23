@@ -1,7 +1,6 @@
 package com.cacch.integration.manager.mdm.api.impl;
 
 import com.cacch.integration.common.config.mdm.MdmEventDispatchProperties;
-import com.cacch.integration.common.constant.mdm.MdmDeptDispatchConstants;
 import com.cacch.integration.common.constant.mdm.MdmDeptDispatchLogConstants;
 import com.cacch.integration.entity.mdm.MdmDeptDO;
 import com.cacch.integration.entity.mdm.MdmDeptEventDeliveryDO;
@@ -16,14 +15,16 @@ import org.springframework.stereotype.Component;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
  * 部门事件分发 Manager 实现
  *
- * <p>一轮流程：超时回置 → 事件分发 → 按下游认领投递 → 状态推进与失败告警。
- * 认领与状态更新在各自事务内完成，三方 HTTP 调用不占用数据库事务。</p>
+ * <p>一轮流程：事件分发 → 按下游查询待投递 → 逐条执行 → 状态推进与失败告警。
+ * 投递明细只有待投递 / 成功 / 失败三态，失败一次即终态不自动重试；
+ * 轮次互斥用应用内锁保证同一实例不重叠执行。</p>
  *
  * @author hongfu_zhou@cacch.com
  */
@@ -32,6 +33,11 @@ import java.util.stream.Collectors;
 public class MdmDeptEventDispatchManagerImpl implements IMdmDeptEventDispatchManager {
 
     private static final String BIZ = MdmDeptDispatchLogConstants.LOG_BIZ;
+
+    /**
+     * 轮次互斥锁：避免 ESB 重复触发或上一轮未结束时重叠执行导致重复投递
+     */
+    private final ReentrantLock roundLock = new ReentrantLock();
 
     private final IMdmDeptEventDispatchService mdmDeptEventDispatchService;
 
@@ -57,43 +63,42 @@ public class MdmDeptEventDispatchManagerImpl implements IMdmDeptEventDispatchMan
             log.info("【{}】分发跳过, reason=开关关闭", BIZ);
             return MdmDeptDispatchRoundResult.skippedResult();
         }
-        int staleReset = mdmDeptEventDispatchService.resetStaleProcessing(properties.getStaleMinutes());
-        int distributed = mdmDeptEventDispatchService.dispatchPendingEvents(properties.getBatchSize());
-        int claimed = 0;
-        int processed = 0;
-        int retried = 0;
-        int failed = 0;
-        for (String target : properties.getTargets()) {
-            IDeptEventTargetHandler handler = handlerMap.get(target);
-            if (handler == null) {
-                log.warn("【{}】下游处理器未实现, 下游={}, 已跳过", BIZ, target);
-                continue;
-            }
-            List<MdmDeptEventDeliveryDO> batch = mdmDeptEventDispatchService.claimBatch(target, properties.getBatchSize(),
-                    MdmDeptDispatchConstants.MAX_DELIVERY_RETRY_COUNT);
-            logClaimedBatch(target, batch);
-            for (MdmDeptEventDeliveryDO delivery : batch) {
-                claimed++;
-                MdmDeptDO dept = mdmDeptEventDispatchService.findDept(delivery.getDeptId());
-                TargetDispatchResult result = execute(handler, dept, delivery);
-                if (result.success()) {
-                    mdmDeptEventDispatchService.markProcessed(delivery.getId());
-                    processed++;
+        if (!roundLock.tryLock()) {
+            log.info("【{}】分发跳过, reason=上一轮尚未结束", BIZ);
+            return MdmDeptDispatchRoundResult.skippedResult();
+        }
+        try {
+            int distributed = mdmDeptEventDispatchService.dispatchPendingEvents(properties.getBatchSize());
+            int claimed = 0;
+            int processed = 0;
+            int failed = 0;
+            for (String target : properties.getTargets()) {
+                IDeptEventTargetHandler handler = handlerMap.get(target);
+                if (handler == null) {
+                    log.warn("【{}】下游处理器未实现, 下游={}, 已跳过", BIZ, target);
                     continue;
                 }
-                mdmDeptEventDispatchService.markFailure(delivery.getId(), result.retryable(),
-                        MdmDeptDispatchConstants.MAX_DELIVERY_RETRY_COUNT, result.error());
-                if (result.retryable()) {
-                    retried++;
-                } else {
+                List<MdmDeptEventDeliveryDO> batch = mdmDeptEventDispatchService.findPendingBatch(target, properties.getBatchSize());
+                logPendingBatch(target, batch);
+                for (MdmDeptEventDeliveryDO delivery : batch) {
+                    claimed++;
+                    MdmDeptDO dept = mdmDeptEventDispatchService.findDept(delivery.getDeptId());
+                    TargetDispatchResult result = execute(handler, dept, delivery);
+                    if (result.success()) {
+                        mdmDeptEventDispatchService.markProcessed(delivery.getId());
+                        processed++;
+                        continue;
+                    }
+                    mdmDeptEventDispatchService.markFailure(delivery.getId(), result.error());
                     failed++;
+                    alert(delivery, dept, result);
                 }
-                alert(delivery, dept, result);
             }
+            log.info("【{}】分发轮次完成, 分发事件={}, 待投递={}, 成功={}, 失败={}", BIZ, distributed, claimed, processed, failed);
+            return new MdmDeptDispatchRoundResult(false, 0, distributed, claimed, processed, 0, failed);
+        } finally {
+            roundLock.unlock();
         }
-        log.info("【{}】分发轮次完成, 超时回置={}, 分发事件={}, 认领={}, 成功={}, 待重试={}, 业务失败={}",
-                BIZ, staleReset, distributed, claimed, processed, retried, failed);
-        return new MdmDeptDispatchRoundResult(false, staleReset, distributed, claimed, processed, retried, failed);
     }
 
     @Override
@@ -102,26 +107,26 @@ public class MdmDeptEventDispatchManagerImpl implements IMdmDeptEventDispatchMan
     }
 
     @Override
-    public int replayByDeptId(Long deptId) {
-        return mdmDeptEventDispatchService.replayByDeptId(deptId);
+    public int requeueFailedByDeptId(Long deptId) {
+        return mdmDeptEventDispatchService.requeueFailedByDeptId(deptId);
     }
 
     /**
-     * 一次性打印本轮认领到的投递顺序（企微接口参数在逐条执行时打印）
+     * 一次性打印本轮待投递明细的执行顺序（企微接口参数在逐条执行时打印）
      *
-     * <p>输出顺序与认领 SQL 的 {@code RETURNING} 顺序一致：事件类型
+     * <p>输出顺序与查询 SQL 的排序一致：事件类型
      * CREATE &gt; UPDATE &gt; DISABLE，再按部门层级、创建时间。</p>
      *
      * @param target 下游系统编码
-     * @param batch  本轮认领到的投递明细
+     * @param batch  本轮待投递明细
      */
-    private void logClaimedBatch(String target, List<MdmDeptEventDeliveryDO> batch) {
+    private void logPendingBatch(String target, List<MdmDeptEventDeliveryDO> batch) {
         if (batch.isEmpty()) {
-            log.info("【{}】本轮认领明细为空, 下游={}", BIZ, target);
+            log.info("【{}】本轮无待投递明细, 下游={}", BIZ, target);
             return;
         }
         StringBuilder builder = new StringBuilder();
-        builder.append("本轮认领明细（顺序即执行顺序）, 下游=").append(target)
+        builder.append("本轮待投递明细（顺序即执行顺序）, 下游=").append(target)
                 .append(", 条数=").append(batch.size()).append(System.lineSeparator());
         int index = 1;
         for (MdmDeptEventDeliveryDO delivery : batch) {
@@ -169,6 +174,6 @@ public class MdmDeptEventDispatchManagerImpl implements IMdmDeptEventDispatchMan
             log.info("【{}】失败告警已去重, deliveryId={}, 间隔分钟={}", BIZ, delivery.getId(), properties.getAlertIntervalMinutes());
             return;
         }
-        alerter.alertDeliveryFailure(delivery, dept == null ? null : dept.getDeptName(), result.retryable(), result.error());
+        alerter.alertDeliveryFailure(delivery, dept == null ? null : dept.getDeptName(), result.error());
     }
 }

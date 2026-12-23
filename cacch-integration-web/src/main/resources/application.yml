@@ -130,10 +130,8 @@ ihr:
 mdm:
   event-dispatch:
     enabled: ${MDM_EVENT_DISPATCH_ENABLED:true}
-    # 单轮分发事件上限 / 单下游认领明细上限
+    # 单轮分发事件上限 / 单下游待投递明细上限
     batch-size: ${MDM_EVENT_DISPATCH_BATCH_SIZE:50}
-    # PROCESSING 超时回置阈值（分钟），进程中断后兜底
-    stale-minutes: ${MDM_EVENT_DISPATCH_STALE_MINUTES:30}
     # 同一投递失败通知最小间隔（分钟）
     alert-interval-minutes: ${MDM_EVENT_DISPATCH_ALERT_INTERVAL_MINUTES:30}
     # 下游系统编码清单

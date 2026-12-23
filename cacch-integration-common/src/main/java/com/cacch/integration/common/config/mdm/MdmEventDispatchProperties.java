@@ -2,6 +2,7 @@ package com.cacch.integration.common.config.mdm;
 
 import com.cacch.integration.common.constant.mdm.MdmDeptDispatchConstants;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.util.CollectionUtils;
 
 import java.util.List;
 
@@ -21,14 +22,9 @@ public class MdmEventDispatchProperties {
     private final Boolean enabled;
 
     /**
-     * 单轮每个下游的认领条数
+     * 单轮每个下游的待投递条数
      */
     private final Integer batchSize;
-
-    /**
-     * PROCESSING 超时回置阈值（分钟）
-     */
-    private final Integer staleMinutes;
 
     /**
      * 同一投递失败通知的最小间隔（分钟）
@@ -44,19 +40,16 @@ public class MdmEventDispatchProperties {
      * 构造器绑定
      *
      * @param enabled              是否启用
-     * @param batchSize            单轮认领条数
-     * @param staleMinutes         PROCESSING 超时阈值（分钟）
+     * @param batchSize            单轮待投递条数
      * @param alertIntervalMinutes 失败通知最小间隔（分钟）
      * @param targets              下游系统编码列表
      */
     public MdmEventDispatchProperties(Boolean enabled,
                                       Integer batchSize,
-                                      Integer staleMinutes,
                                       Integer alertIntervalMinutes,
                                       List<String> targets) {
         this.enabled = enabled;
         this.batchSize = batchSize;
-        this.staleMinutes = staleMinutes;
         this.alertIntervalMinutes = alertIntervalMinutes;
         this.targets = targets;
     }
@@ -71,21 +64,12 @@ public class MdmEventDispatchProperties {
     }
 
     /**
-     * 单轮认领条数（缺省 50）
+     * 单轮待投递条数（缺省 50）
      *
-     * @return 认领条数
+     * @return 单轮条数
      */
     public int getBatchSize() {
         return batchSize == null || batchSize <= 0 ? MdmDeptDispatchConstants.DEFAULT_BATCH_SIZE : batchSize;
-    }
-
-    /**
-     * PROCESSING 超时阈值（缺省 30 分钟）
-     *
-     * @return 超时分钟数
-     */
-    public int getStaleMinutes() {
-        return staleMinutes == null || staleMinutes <= 0 ? MdmDeptDispatchConstants.DEFAULT_STALE_MINUTES : staleMinutes;
     }
 
     /**
@@ -103,6 +87,6 @@ public class MdmEventDispatchProperties {
      * @return 下游系统编码列表
      */
     public List<String> getTargets() {
-        return targets == null || targets.isEmpty() ? List.of(MdmDeptDispatchConstants.TARGET_SYS_WECOM) : List.copyOf(targets);
+        return CollectionUtils.isEmpty(targets) ? List.of(MdmDeptDispatchConstants.TARGET_SYS_WECOM) : List.copyOf(targets);
     }
 }

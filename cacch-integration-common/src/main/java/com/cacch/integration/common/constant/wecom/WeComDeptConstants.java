@@ -33,17 +33,29 @@ public final class WeComDeptConstants {
     public static final long DEFAULT_ORDER = 1L;
 
     /**
-     * 业务失败错误码集合 —— 命中表示重试无意义，需人工介入
+     * 部门状态冲突错误码集合 —— 按调用动作语义自愈切换
+     *
+     * <p>新增命中按「部门已存在」转更新；更新命中按「部门不存在」转新增；
+     * 删除命中按「部门已不存在」视为成功。实测 60003 返回 department not found，
+     * 60123 为官方「部门不存在」，两者一并纳入。</p>
+     */
+    public static final Set<Integer> DEPT_STATE_CONFLICT_CODES = Set.of(
+            60003,
+            60123
+    );
+
+    /**
+     * 业务失败错误码集合 —— 命中且无法自愈时表示重试无意义，需人工介入
      *
      * <p>其余错误码（含未登记的新码、系统繁忙、频率超限、token 失效、
-     * 上级部门不存在等）一律按可重试处理。</p>
+     * 上级部门不存在等）按暂时性失败处理。</p>
      */
     public static final Set<Integer> BIZ_ERROR_CODES = Set.of(
             // 不合法的 secret
             40001,
             // 不合法的凭证类型
             40056,
-            // 部门名称已存在
+            // 部门名称已存在（实测更新场景返回 department not found，见 DEPT_STATE_CONFLICT_CODES）
             60003,
             // 不允许删除含有子部门的部门
             60005,
