@@ -199,7 +199,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      *
      * <p>数据来源为已入库邮件，解析结果不落库；仅写入成功的邮件标记为已解析。
      * 每条明细一行、主表字段每行重复；按首行表头列名匹配写入，未匹配列与空值跳过；
-     * 从最后非空行的下一行起追加写入，同一轮内多封邮件依次顺延；
+     * 从最后非空行的下一行起追加写入，同一轮内先收集全部邮件待写入记录，再按 PO 号升序（排序单位为邮件，封内多个 PO 按 PO 号升序）依次写入；
      * 表格中任一必填列为空的明细行置为「建单失败」并在「失败原因」列写明全部原因，同一 PO 存在失败明细行时该 PO 全部明细行连带置为「建单失败」；
      * 产品名称未命中固定数据的明细行照常写入并计入失败原因，同时发送企微告警；
      * 解析正常的 PO 在写入前从「CAC PO源」子表按行序取一个「未使用」的 CAC PO 号，先把源表状态标记为「已使用」，
@@ -219,16 +219,70 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                                                              HeartFlowContext context) {
         String createdAt = LocalDateTime.now().format(CREATED_AT_FORMATTER);
         String usdExchangeRate = readUsdExchangeRate(sheet.docId());
+        List<MailWritePlan> plans = collectWritePlans(sheet, mails, context, createdAt, usdExchangeRate);
+        // 本轮按 PO 号升序写入：排序单位为邮件，封内多个 PO 已按 PO 号升序聚在同一记录块内
+        plans.sort(Comparator.comparing(MailWritePlan::sortPoNo, Comparator.nullsLast(String::compareTo)));
+        log.info("【{}】本轮写入顺序, 待写入邮件 {} 封, PO 号顺序={}", HeartOrderLogConstants.LOG_BIZ, plans.size(),
+                plans.stream().map(MailWritePlan::sortPoNo).toList());
         int processedMails = 0;
         int totalRecords = 0;
         int written = 0;
         int nextRow = sheet.lastNonEmptyRow() + 1;
+        for (MailWritePlan plan : plans) {
+            HeartMailDO mail = plan.mail();
+            // 先把源表号码标记为「已使用」再写待建订单，写入失败时恢复本次标记的号码
+            CacPoAssignment cacPoAssignment = assignCacPoNumbers(sheet, mail, plan.poGroups());
+            int writtenCount;
+            try {
+                writtenCount = writeRecords(sheet, nextRow, plan.records());
+            } catch (Exception e) {
+                log.error("【{}】待建订单写入失败, 跳过该邮件, mailId={}, 起始行={}, 待写入 {} 行",
+                        HeartOrderLogConstants.LOG_BIZ, mail.getId(), nextRow, plan.records().size(), e);
+                List<Integer> unrestoredRows = restoreCacPoNumbers(sheet.docId(), cacPoAssignment.source(), cacPoAssignment.markedRows());
+                if (!unrestoredRows.isEmpty()) {
+                    alertCacPoAssignFailed(sheet.docId(), "mailId=" + mail.getId(),
+                            "待建订单写入失败, 已标记的 CAC PO 号恢复为「未使用」失败, 请人工核对, 源表行=" + unrestoredRows);
+                }
+                continue;
+            }
+            heartPoParseService.markMailParsed(mail.getId());
+            processedMails++;
+            nextRow += writtenCount;
+            totalRecords += plan.records().size();
+            written += writtenCount;
+            log.info("【{}】单封邮件写入完成, mailId={}, PO {} 条, 写入 {} 行, sheetId={}, 起始行={}",
+                    HeartOrderLogConstants.LOG_BIZ, mail.getId(), plan.poInfos().size(),
+                    writtenCount, sheet.sheetId(), nextRow - writtenCount);
+        }
+        log.info("【{}】待建订单写入完成, 待处理邮件 {} 封, 成功 {} 封, 待写入记录 {} 条, 实际写入 {} 条, sheetId={}",
+                HeartOrderLogConstants.LOG_BIZ, mails.size(), processedMails,
+                totalRecords, written, sheet.sheetId());
+        return new RoundWriteStats(mails.size(), processedMails, written);
+    }
+
+    /**
+     * 收集本轮全部邮件的待写入记录（解析、组装与校验，不写表、不取 CAC PO 号）
+     *
+     * <p>解析结果不落库；邮件内多个 PO 先按 PO 号升序排列，再按明细行、汇总行顺序拼接；
+     * 解析结果为空或无有效待写入记录的邮件按解析失败处理，不参与后续写入排序。</p>
+     *
+     * @param sheet           待建订单子表布局
+     * @param mails           待解析邮件列表
+     * @param context         本轮流程上下文
+     * @param createdAt       本轮写入时刻（yyyy-MM-dd HH:mm:ss），写入「创建时间」列
+     * @param usdExchangeRate 本轮读取的 USD 汇率，不可用时为 {@code null}
+     * @return 待写入邮件计划（保持原邮件相对顺序，由调用方按 PO 号排序）
+     */
+    private List<MailWritePlan> collectWritePlans(HeartSheetLayout sheet, List<HeartMailDO> mails,
+                                                  HeartFlowContext context, String createdAt, String usdExchangeRate) {
+        List<MailWritePlan> plans = new ArrayList<>(mails.size());
         for (HeartMailDO mail : mails) {
             List<HeartPoInfo> poInfos = heartPoParseService.parseMailForSheet(mail, context.getRoundId());
             if (poInfos.isEmpty()) {
                 continue;
             }
             List<PoWriteRecords> poGroups = buildWriteRecords(sheet, mail, poInfos, createdAt, usdExchangeRate);
+            poGroups.sort(Comparator.comparing(group -> sortKey(group.poNo()), Comparator.nullsLast(String::compareTo)));
             List<WriteLine> records = new ArrayList<>();
             for (PoWriteRecords group : poGroups) {
                 List<Map<String, String>> groupRecords = new ArrayList<>(group.records().size());
@@ -252,35 +306,21 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
                         "解析结果无有效待写入记录, PO " + poInfos.size() + " 条, 明细 " + itemCount + " 条");
                 continue;
             }
-            // 先把源表号码标记为「已使用」再写待建订单，写入失败时恢复本次标记的号码
-            CacPoAssignment cacPoAssignment = assignCacPoNumbers(sheet, mail, poGroups);
-            int writtenCount;
-            try {
-                writtenCount = writeRecords(sheet, nextRow, records);
-            } catch (Exception e) {
-                log.error("【{}】待建订单写入失败, 跳过该邮件, mailId={}, 起始行={}, 待写入 {} 行",
-                        HeartOrderLogConstants.LOG_BIZ, mail.getId(), nextRow, records.size(), e);
-                List<Integer> unrestoredRows = restoreCacPoNumbers(sheet.docId(), cacPoAssignment.source(),
-                        cacPoAssignment.markedRows());
-                if (!unrestoredRows.isEmpty()) {
-                    alertCacPoAssignFailed(sheet.docId(), "mailId=" + mail.getId(),
-                            "待建订单写入失败, 已标记的 CAC PO 号恢复为「未使用」失败, 请人工核对, 源表行=" + unrestoredRows);
-                }
-                continue;
-            }
-            heartPoParseService.markMailParsed(mail.getId());
-            processedMails++;
-            nextRow += writtenCount;
-            totalRecords += records.size();
-            written += writtenCount;
-            log.info("【{}】单封邮件写入完成, mailId={}, PO {} 条, 写入 {} 行, sheetId={}, 起始行={}",
-                    HeartOrderLogConstants.LOG_BIZ, mail.getId(), poInfos.size(),
-                    writtenCount, sheet.sheetId(), nextRow - writtenCount);
+            String sortPoNo = poGroups.stream().map(PoWriteRecords::poNo).map(HeartOrderFlowManagerImpl::sortKey)
+                    .filter(StringUtils::hasText).findFirst().orElse(null);
+            plans.add(new MailWritePlan(mail, poInfos, poGroups, records, sortPoNo));
         }
-        log.info("【{}】待建订单写入完成, 待处理邮件 {} 封, 成功 {} 封, 待写入记录 {} 条, 实际写入 {} 条, sheetId={}",
-                HeartOrderLogConstants.LOG_BIZ, mails.size(), processedMails,
-                totalRecords, written, sheet.sheetId());
-        return new RoundWriteStats(mails.size(), processedMails, written);
+        return plans;
+    }
+
+    /**
+     * 生成 PO 号排序键：去除首尾空白，空值返回 {@code null} 并排在最后
+     *
+     * @param poNo PO 号
+     * @return 排序键
+     */
+    private static String sortKey(String poNo) {
+        return StringUtils.hasText(poNo) ? poNo.trim() : null;
     }
 
     /**
@@ -1807,6 +1847,19 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         boolean failed() {
             return records.stream().anyMatch(record -> !record.failReasons().isEmpty());
         }
+    }
+
+    /**
+     * 单封邮件的待写入计划
+     *
+     * @param mail     待写入邮件
+     * @param poInfos  邮件的 AI 解析结果
+     * @param poGroups 按 PO 号升序排列的 PO 记录组
+     * @param records  按明细行、汇总行顺序拼接的待写入行
+     * @param sortPoNo 排序键：封内首个非空 PO 号，用于本轮按 PO 号升序写入
+     */
+    private record MailWritePlan(HeartMailDO mail, List<HeartPoInfo> poInfos, List<PoWriteRecords> poGroups,
+                                 List<WriteLine> records, String sortPoNo) {
     }
 
     /**
