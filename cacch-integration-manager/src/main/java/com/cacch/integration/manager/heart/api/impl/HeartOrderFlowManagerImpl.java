@@ -205,7 +205,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * 解析正常的 PO 在写入前从「CAC PO源」子表按行序取一个「未使用」的 CAC PO 号，先把源表状态标记为「已使用」，
      * 再把号码写入该 PO 全部明细行的「CAC PO」列；取号失败的 PO 不取号、照常写入并置为「建单失败」，
      * 在「失败原因」列标注待人工分配并发送企微告警；待建订单写入失败时恢复本次标记的号码；
-     * 目的港按勤策港口对象查询结果写入，打托方式按本轮写入备注的值判断，创建时间取本轮写入时刻；
+     * 目的港按勤策港口对象查询结果写入，未命中回退解析的目的港原文或目的地原文，打托方式按本轮写入备注的值判断，创建时间取本轮写入时刻；
      * USD 汇率在每轮开始时从「数据源」子表读取一次，本轮各行共用，汇率不可用时「USD毛利」列留空并告警；
      * 无有效待写入记录按解析失败处理（累计重试次数，超限转人工复核）；
      * 写入失败仅记日志并保持邮件原状态，下轮重试，不阻断同轮其余邮件。</p>
@@ -877,7 +877,7 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
      * 结算单价 = 单价 × 1.09 × 0.97，保留两位小数，单价为空时留空；
      * USD毛利 = 成本计算 ÷ USD汇率，保留两位小数，成本计算为空或 USD汇率不可用时留空，结果可为负；
      * USD考核价 = 毛利 ÷ USD汇率，保留两位小数，毛利为空或 USD汇率不可用时留空，结果可为负；
-     * 目的港优先写勤策港口对象名称，未命中时沿用解析原文；体积按升数占比计算。</p>
+     * 目的港优先写勤策港口对象名称，未命中时依次回退解析的目的港原文、目的地原文；体积按升数占比计算。</p>
      *
      * @param po                PO 解析结果
      * @param item              明细行
@@ -947,11 +947,31 @@ public class HeartOrderFlowManagerImpl implements IHeartOrderFlowManager {
         }
         putIfText(values, HeartOrderConstants.SHEET_COL_SHIPPING_LINE, po.getShippingLine());
         putIfText(values, HeartOrderConstants.SHEET_COL_CARTONS, cartons);
-        putIfText(values, HeartOrderConstants.SHEET_COL_PORT_OF_DISCHARGE, StringUtils.hasText(dischargePortName) ? dischargePortName : po.getPortOfDischarge());
+        putIfText(values, HeartOrderConstants.SHEET_COL_PORT_OF_DISCHARGE, resolveDischargePortText(po, dischargePortName));
         putIfText(values, HeartOrderConstants.SHEET_COL_PRODUCT_NAME, item.getProductName());
         putIfText(values, HeartOrderConstants.SHEET_COL_CREATED_TIME, createdAt);
         values.put(HeartOrderConstants.SHEET_COL_ORDER_STATUS, HeartOrderConstants.ORDER_STATUS_PENDING_CONFIRM);
         return values;
+    }
+
+    /**
+     * 取写入「目的港」列的文本
+     *
+     * <p>优先用勤策港口对象命中的名称，未命中时依次回退 AI 解析的目的港原文、目的地原文；
+     * 三者均为空时该列留空，由必填校验记为建单失败。</p>
+     *
+     * @param po                PO 解析结果
+     * @param dischargePortName 勤策港口对象查询命中的目的港名称，未命中为 {@code null}
+     * @return 目的港文本；港口名称、目的港原文、目的地原文均为空时返回 {@code null}
+     */
+    private String resolveDischargePortText(HeartPoInfo po, String dischargePortName) {
+        if (StringUtils.hasText(dischargePortName)) {
+            return dischargePortName;
+        }
+        if (StringUtils.hasText(po.getPortOfDischarge())) {
+            return po.getPortOfDischarge();
+        }
+        return StringUtils.hasText(po.getDestination()) ? po.getDestination() : null;
     }
 
     /**
