@@ -73,7 +73,7 @@ public class AiPoParseClient implements IHeartPoParser {
               "poDate": "PO 日期 yyyy-MM-dd，找不到填 null",
               "customerName": "客户名称",
               "tradeTerms": "贸易条款，如 FOB/CIF",
-              "portOfLoading": "起运港",
+              "portOfLoading": "起运港（装运地点），如「SHIPMENT: ETD Taicang on ...」中的 Taicang",
               "portOfDischarge": "目的港，仅原文明确写出港口名称时填写，否则填 null",
               "destination": "目的地（城市），如 Shibushi",
               "destinationCountry": "目的国，如 Japan",
@@ -120,6 +120,12 @@ public class AiPoParseClient implements IHeartPoParser {
             8. 目的地与目的国必须拆分到 destination / destinationCountry，禁止把「城市, 国家」整体写入 portOfDischarge；无法确定目的港时 portOfDischarge 填 null；
             9. 明细行 productName 只填产品规格代码（如 GA500、HWB1L），productCode 只填容量与包装规格原文（如 500ml×20、1L×12），原文写法（大小写、×/x、空格）保持不变；品牌名（如 GlyphoACE-PRO）不写入任何字段。例如原文「GlyphoACE-PRO GA500 500ml×20」填 productName=「GA500」、productCode=「500ml×20」。该筛选属于字段归位，不视为改写，不应触发第 1 条限制；
             10. 页脚汇总行（如「20 pallets, 560 cartons, 8,976 LTR」「Total」）不是明细行，禁止生成 items；其中的总升数抄录到 totalLiters（如上例填 8976，去掉千分位），找不到填 null。页脚箱数可能由 cartons 行与 bottles 行数量相加得出（如「496 cartons」= 432 + 64），属正常，无需逐行核对，也不要据此修改明细行。
+            11. 装运信息简写归位：「SHIPMENT / ETD」行常见写法「ETD <地点> on <日期> by <船公司>」「ETD <日期> FROM <地点>」中没有独立的起运港标签，按以下归位：
+               - <地点> 填 portOfLoading，只填城市或港口名（如 Taicang），去掉 on / 日期 / by 及介词；
+               - <日期> 填 etd（yyyy-MM-dd）；
+               - by 后的内容填 shippingLine（如 NAMSUNG）；
+               - <地点> 为国家名、船公司名或无法确认为港口/城市时，portOfLoading 填 null；
+               - 该归位属于字段抄录，不属于第 1 条禁止的推断。
             """;
 
     private final HeartProperties heartProperties;
