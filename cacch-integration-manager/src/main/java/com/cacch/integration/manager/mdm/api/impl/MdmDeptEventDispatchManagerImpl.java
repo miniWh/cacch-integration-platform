@@ -1,6 +1,6 @@
 package com.cacch.integration.manager.mdm.api.impl;
 
-import com.cacch.integration.common.config.mdm.MdmEventDispatchProperties;
+import com.cacch.integration.common.config.mdm.MdmDeptDispatchProperties;
 import com.cacch.integration.common.constant.mdm.MdmDeptDispatchLogConstants;
 import com.cacch.integration.entity.mdm.MdmDeptDO;
 import com.cacch.integration.entity.mdm.MdmDeptEventDeliveryDO;
@@ -41,14 +41,14 @@ public class MdmDeptEventDispatchManagerImpl implements IMdmDeptEventDispatchMan
 
     private final IMdmDeptEventDispatchService mdmDeptEventDispatchService;
 
-    private final MdmEventDispatchProperties properties;
+    private final MdmDeptDispatchProperties properties;
 
     private final MdmDeptDispatchAlerter alerter;
 
     private final Map<String, IDeptEventTargetHandler> handlerMap;
 
     public MdmDeptEventDispatchManagerImpl(IMdmDeptEventDispatchService mdmDeptEventDispatchService,
-                                           MdmEventDispatchProperties properties,
+                                           MdmDeptDispatchProperties properties,
                                            MdmDeptDispatchAlerter alerter,
                                            List<IDeptEventTargetHandler> handlers) {
         this.mdmDeptEventDispatchService = mdmDeptEventDispatchService;

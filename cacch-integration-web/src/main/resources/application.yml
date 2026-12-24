@@ -138,6 +138,19 @@ mdm:
     targets:
       - WECOM
 
+  # ==================== 人员变更事件分发（仅生成待人工核对参数） ====================
+  # 由 ESB 定时调用 /api/v1/mdm/emp-dispatch/trigger 触发；独立开关，与部门分发互不影响
+  # 本阶段不调用下游接口：核对通过 /confirm（回写 userid=工号 映射），不通过 /reject，人工恢复 /reopen
+  emp-dispatch:
+    enabled: ${MDM_EMP_DISPATCH_ENABLED:false}
+    # 单轮分发事件上限
+    batch-size: ${MDM_EMP_DISPATCH_BATCH_SIZE:50}
+    # 同一轮次异常通知最小间隔（分钟）
+    alert-interval-minutes: ${MDM_EMP_DISPATCH_ALERT_INTERVAL_MINUTES:30}
+    # 下游系统编码清单（当前仅企微）
+    targets:
+      - WECOM
+
 # ==================== Moka 开放平台（公共占位） ====================
 # 实际值请在 application-{profile}.yml 中覆盖；鉴权使用 HTTP Basic Auth（api-key 作为 username，password 为空）
 # api-key 是 Moka 机构私密凭证，拥有访问所有 API 的权限，必须由环境变量 MOKA_API_KEY 注入，禁止记入日志

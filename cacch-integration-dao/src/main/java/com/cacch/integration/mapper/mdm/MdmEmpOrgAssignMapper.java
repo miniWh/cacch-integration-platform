@@ -3,6 +3,8 @@ package com.cacch.integration.mapper.mdm;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.cacch.integration.entity.mdm.MdmEmpOrgAssignDO;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 /**
@@ -52,4 +54,18 @@ public interface MdmEmpOrgAssignMapper extends BaseMapper<MdmEmpOrgAssignDO> {
                 OR (a.position_id IS NULL AND a.position_code IS NOT NULL AND a.position_code <> ''))
             """)
     int backfillReferences();
+
+    /**
+     * 查询人员当前有效的主任职记录
+     *
+     * <p>分发下游成员参数时只取主任职（{@code principal_flag = 'Y'} 且 {@code valid_to IS NULL}），
+     * 一人多段任职时按生效起始日取最近一段。</p>
+     *
+     * @param empId 人员主档 ID
+     * @return 当前主任职记录；无有效任职返回 null
+     */
+    @Select("SELECT * FROM mdm_emp_org_assign "
+            + "WHERE emp_id = #{empId} AND principal_flag = 'Y' AND valid_to IS NULL AND is_deleted = 0 "
+            + "ORDER BY valid_from DESC NULLS LAST, id DESC LIMIT 1")
+    MdmEmpOrgAssignDO selectPrincipalActive(@Param("empId") Long empId);
 }

@@ -1,28 +1,29 @@
 package com.cacch.integration.common.config.mdm;
 
-import com.cacch.integration.common.constant.mdm.MdmDeptDispatchConstants;
+import com.cacch.integration.common.constant.mdm.MdmEmpDispatchConstants;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.util.CollectionUtils;
 
 import java.util.List;
 
 /**
- * 部门事件分发配置 —— 对应 {@code mdm.event-dispatch.*}
+ * 人员事件分发配置 —— 对应 {@code mdm.emp-dispatch.*}
  *
- * <p>使用构造器绑定，禁止注解式注入与可变 Setter。</p>
+ * <p>使用构造器绑定，禁止注解式注入与可变 Setter。
+ * 与部门分发（{@code mdm.event-dispatch.*}）开关完全独立，互不影响。</p>
  *
  * @author hongfu_zhou@cacch.com
  */
-@ConfigurationProperties(prefix = "mdm.event-dispatch")
-public class MdmEventDispatchProperties {
+@ConfigurationProperties(prefix = "mdm.emp-dispatch")
+public class MdmEmpDispatchProperties {
 
     /**
-     * 是否启用分发任务
+     * 是否启用人员事件分发
      */
     private final Boolean enabled;
 
     /**
-     * 单轮每个下游的待投递条数
+     * 单轮生成待核对明细的事件条数
      */
     private final Integer batchSize;
 
@@ -40,14 +41,14 @@ public class MdmEventDispatchProperties {
      * 构造器绑定
      *
      * @param enabled              是否启用
-     * @param batchSize            单轮待投递条数
+     * @param batchSize            单轮事件条数
      * @param alertIntervalMinutes 失败通知最小间隔（分钟）
      * @param targets              下游系统编码列表
      */
-    public MdmEventDispatchProperties(Boolean enabled,
-                                      Integer batchSize,
-                                      Integer alertIntervalMinutes,
-                                      List<String> targets) {
+    public MdmEmpDispatchProperties(Boolean enabled,
+                                    Integer batchSize,
+                                    Integer alertIntervalMinutes,
+                                    List<String> targets) {
         this.enabled = enabled;
         this.batchSize = batchSize;
         this.alertIntervalMinutes = alertIntervalMinutes;
@@ -55,7 +56,7 @@ public class MdmEventDispatchProperties {
     }
 
     /**
-     * 是否启用分发任务
+     * 是否启用人员事件分发
      *
      * @return true 表示启用
      */
@@ -64,12 +65,12 @@ public class MdmEventDispatchProperties {
     }
 
     /**
-     * 单轮待投递条数（缺省 50）
+     * 单轮生成明细条数（缺省 50）
      *
      * @return 单轮条数
      */
     public int getBatchSize() {
-        return batchSize == null || batchSize <= 0 ? MdmDeptDispatchConstants.DEFAULT_BATCH_SIZE : batchSize;
+        return batchSize == null || batchSize <= 0 ? MdmEmpDispatchConstants.DEFAULT_BATCH_SIZE : batchSize;
     }
 
     /**
@@ -78,7 +79,7 @@ public class MdmEventDispatchProperties {
      * @return 间隔分钟数
      */
     public int getAlertIntervalMinutes() {
-        return alertIntervalMinutes == null || alertIntervalMinutes <= 0 ? MdmDeptDispatchConstants.DEFAULT_ALERT_INTERVAL_MINUTES : alertIntervalMinutes;
+        return alertIntervalMinutes == null || alertIntervalMinutes <= 0 ? MdmEmpDispatchConstants.DEFAULT_ALERT_INTERVAL_MINUTES : alertIntervalMinutes;
     }
 
     /**
@@ -87,6 +88,6 @@ public class MdmEventDispatchProperties {
      * @return 下游系统编码列表
      */
     public List<String> getTargets() {
-        return CollectionUtils.isEmpty(targets) ? List.of(MdmDeptDispatchConstants.TARGET_SYS_WECOM) : List.copyOf(targets);
+        return CollectionUtils.isEmpty(targets) ? List.of(MdmEmpDispatchConstants.TARGET_SYS_WECOM) : List.copyOf(targets);
     }
 }

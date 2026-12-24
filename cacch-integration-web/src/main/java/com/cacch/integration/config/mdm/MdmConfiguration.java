@@ -1,6 +1,7 @@
 package com.cacch.integration.config.mdm;
 
-import com.cacch.integration.common.config.mdm.MdmEventDispatchProperties;
+import com.cacch.integration.common.config.mdm.MdmDeptDispatchProperties;
+import com.cacch.integration.common.config.mdm.MdmEmpDispatchProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
 
@@ -10,6 +11,6 @@ import org.springframework.context.annotation.Configuration;
  * @author hongfu_zhou@cacch.com
  */
 @Configuration
-@EnableConfigurationProperties(MdmEventDispatchProperties.class)
+@EnableConfigurationProperties({MdmDeptDispatchProperties.class, MdmEmpDispatchProperties.class})
 public class MdmConfiguration {
 }

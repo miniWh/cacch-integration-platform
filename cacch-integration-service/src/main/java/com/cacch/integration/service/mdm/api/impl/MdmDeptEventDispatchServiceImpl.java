@@ -1,7 +1,7 @@
 package com.cacch.integration.service.mdm.api.impl;
 
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
-import com.cacch.integration.common.config.mdm.MdmEventDispatchProperties;
+import com.cacch.integration.common.config.mdm.MdmDeptDispatchProperties;
 import com.cacch.integration.common.constant.mdm.MdmDeptDispatchConstants;
 import com.cacch.integration.common.constant.mdm.MdmDeptDispatchLogConstants;
 import com.cacch.integration.entity.mdm.IhrDeptIdPair;
@@ -44,7 +44,7 @@ public class MdmDeptEventDispatchServiceImpl implements IMdmDeptEventDispatchSer
 
     private final MdmDeptMapper mdmDeptMapper;
 
-    private final MdmEventDispatchProperties properties;
+    private final MdmDeptDispatchProperties properties;
 
     @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW, timeout = 30)

@@ -618,11 +618,10 @@ public class MdmEmpIngestServiceImpl implements IMdmEmpIngestService {
         event.setEmpNo(empNo);
         event.setPayload(payload);
         event.setEtlBatchNo(etlBatchNo);
-        event.setStatus(MdmEventConstants.EVENT_STATUS_PENDING);
+        event.setStatus(MdmEventConstants.EVENT_STATUS_NEW);
         int rows = sysEventMapper.insertIgnore(event);
         if (rows == 0) {
-            log.info("【{}】事件已存在, 幂等跳过, empId={}, eventType={}, eventId={}",
-                    BIZ, empId, eventType, eventId);
+            log.info("【{}】事件已存在, 幂等跳过, empId={}, eventType={}, eventId={}", BIZ, empId, eventType, eventId);
         }
     }
 
