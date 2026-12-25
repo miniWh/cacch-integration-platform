@@ -44,6 +44,43 @@ public final class MdmEmpDispatchConstants {
      */
     public static final String ACTION_DELETE = "DELETE";
 
+    // ==================== 企微成员参数取值（对齐 ESB 人员同步脚本） ====================
+
+    /**
+     * 离职时推送的职位名称（ESB：position 固定为「已离职」）
+     */
+    public static final String POSITION_LEFT = "已离职";
+
+    /**
+     * 企微性别编码：男
+     */
+    public static final String GENDER_CODE_MALE = "1";
+
+    /**
+     * 企微性别编码：女
+     */
+    public static final String GENDER_CODE_FEMALE = "2";
+
+    /**
+     * 企微成员启用状态：启用
+     */
+    public static final int ENABLE_ON = 1;
+
+    /**
+     * 企微成员启用状态：停用
+     */
+    public static final int ENABLE_OFF = 0;
+
+    /**
+     * iHR 员工状态：离职
+     */
+    public static final String STAFF_STATUS_QUIT = "QUIT";
+
+    /**
+     * iHR 上级类型：行政汇报（优先作为企微直属领导）
+     */
+    public static final String REPORT_TO_TYPE_ADMIN = "Enum.Administration";
+
     // ==================== 批次与阈值 ====================
 
     /**

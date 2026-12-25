@@ -142,7 +142,7 @@ mdm:
   # 由 ESB 定时调用 /api/v1/mdm/emp-dispatch/trigger 触发；独立开关，与部门分发互不影响
   # 本阶段不调用下游接口：核对通过 /confirm（回写 userid=工号 映射），不通过 /reject，人工恢复 /reopen
   emp-dispatch:
-    enabled: ${MDM_EMP_DISPATCH_ENABLED:false}
+    enabled: ${MDM_EMP_DISPATCH_ENABLED:true}
     # 单轮分发事件上限
     batch-size: ${MDM_EMP_DISPATCH_BATCH_SIZE:50}
     # 同一轮次异常通知最小间隔（分钟）
