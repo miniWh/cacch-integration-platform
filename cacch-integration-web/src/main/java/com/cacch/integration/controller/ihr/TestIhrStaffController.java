@@ -2,6 +2,7 @@ package com.cacch.integration.controller.ihr;
 
 import com.cacch.integration.common.result.Result;
 import com.cacch.integration.integration.ihr.client.dto.IhrStaffBasicInfo;
+import com.cacch.integration.integration.ihr.client.dto.IhrStaffDetailV2Response;
 import com.cacch.integration.service.ihr.api.IIhrStaffService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -62,5 +63,20 @@ public class TestIhrStaffController {
     public Result<IhrStaffBasicInfo> fetchStaffBasic(@PathVariable String staffId) {
         log.info("【IHR员工域测试】收到获取员工基本信息请求, staffId={}", staffId);
         return Result.success(ihrStaffService.fetchStaffBasic(staffId));
+    }
+
+    /**
+     * 测试端点：按 staffId 查询员工信息详情 V2
+     *
+     * <p>返回完整响应（含 code / message / errorResult / data），便于联调时核对
+     * 文档中未展开的 superiorsInfo、staffAttachmentList、flexAttributes 等结构。</p>
+     *
+     * @param staffId 员工 ID
+     * @return 员工详情 V2 完整响应；业务失败时由全局异常处理返回错误码
+     */
+    @GetMapping("/{staffId}/detail-v2")
+    public Result<IhrStaffDetailV2Response> fetchStaffDetailV2(@PathVariable String staffId) {
+        log.info("【IHR员工域测试】收到获取员工信息详情V2请求, staffId={}", staffId);
+        return Result.success(ihrStaffService.fetchStaffDetailV2(staffId));
     }
 }

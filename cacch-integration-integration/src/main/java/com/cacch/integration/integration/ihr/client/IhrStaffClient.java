@@ -6,6 +6,7 @@ import com.cacch.integration.common.constant.ihr.IhrStaffConstants;
 import com.cacch.integration.common.constant.ihr.IhrStaffLogConstants;
 import com.cacch.integration.integration.ihr.client.dto.IhrStaffBasicResponse;
 import com.cacch.integration.integration.ihr.client.dto.IhrStaffBooleanResponse;
+import com.cacch.integration.integration.ihr.client.dto.IhrStaffDetailV2Response;
 import com.cacch.integration.integration.ihr.client.dto.IhrStaffEducationCreateV2Request;
 import com.cacch.integration.integration.ihr.client.dto.IhrStaffIdsResponse;
 import com.cacch.integration.integration.ihr.client.dto.IhrStaffModificationsResponse;
@@ -41,6 +42,7 @@ public class IhrStaffClient {
     private static final String ACTION_STAFF_MODIFICATIONS = IhrStaffLogConstants.buildAction("获取当日更新员工ID清单V2");
     private static final String ACTION_UPDATE_BASIC = IhrStaffLogConstants.buildAction("修改员工基础信息");
     private static final String ACTION_EDUCATION_CREATE_V2 = IhrStaffLogConstants.buildAction("创建教育经历v2");
+    private static final String ACTION_STAFF_DETAIL_V2 = IhrStaffLogConstants.buildAction("获取员工信息详情V2");
 
     /**
      * 静态 ObjectMapper —— 将原始响应报文反序列化为 {@link IhrStaffBasicResponse}
@@ -200,6 +202,40 @@ public class IhrStaffClient {
             log.info("【{}】{}成功, code=0, staffId={}, hasData={}", BIZ, ACTION_STAFF_BASIC, staffId, hasData);
         } else {
             log.info("【{}】{}终止, code={}, message={}", BIZ, ACTION_STAFF_BASIC, body.getCode(), body.getMessage());
+        }
+        return body;
+    }
+
+    /**
+     * 获取员工信息详情 V2
+     *
+     * @param accessToken iHR access_token
+     * @param staffId     员工 ID（iHR 返回的 UUID，最大 36 位）
+     * @return iHR 原始响应体（含 rawJson 原文）；业务成功以 {@link IhrStaffDetailV2Response#isSuccess()} 判定
+     * @throws RestClientException HTTP 调用异常或响应体反序列化失败时抛出
+     */
+    public IhrStaffDetailV2Response fetchStaffDetailV2(String accessToken, String staffId) {
+        String fullUrl = ihrProperties.getBaseUrl() + String.format(IhrPathConstants.STAFF_DETAIL_V2_PATH, staffId);
+        log.info("【{}】{}, 完整url={}", BIZ, ACTION_STAFF_DETAIL_V2, fullUrl);
+
+        HttpHeaders headers = buildHeaders(accessToken);
+        String rawBody = httpClient.doGet(fullUrl, headers, BIZ, ACTION_STAFF_DETAIL_V2, String.class);
+
+        IhrStaffDetailV2Response body;
+        try {
+            body = MAPPER.readValue(rawBody, IhrStaffDetailV2Response.class);
+        } catch (Exception e) {
+            log.info("【{}】{}终止, reason=响应体反序列化失败", BIZ, ACTION_STAFF_DETAIL_V2);
+            log.error("【{}】{} 响应体反序列化失败", BIZ, ACTION_STAFF_DETAIL_V2, e);
+            throw new RestClientException(BIZ + " " + ACTION_STAFF_DETAIL_V2 + " 响应体反序列化失败: " + e.getMessage(), e);
+        }
+        body.setRawJson(rawBody);
+
+        if (body.isSuccess()) {
+            boolean hasData = body.getData() != null;
+            log.info("【{}】{}成功, code=0, staffId={}, hasData={}", BIZ, ACTION_STAFF_DETAIL_V2, staffId, hasData);
+        } else {
+            log.info("【{}】{}终止, staffId={}, code={}, message={}", BIZ, ACTION_STAFF_DETAIL_V2, staffId, body.getCode(), body.getMessage());
         }
         return body;
     }

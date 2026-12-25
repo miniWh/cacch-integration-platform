@@ -3,6 +3,7 @@ package com.cacch.integration.service.ihr.api;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.integration.ihr.client.dto.IhrStaffBasicInfo;
 import com.cacch.integration.integration.ihr.client.dto.IhrStaffBasicResponse;
+import com.cacch.integration.integration.ihr.client.dto.IhrStaffDetailV2Response;
 import com.cacch.integration.integration.ihr.client.dto.IhrStaffBooleanResponse;
 import com.cacch.integration.integration.ihr.client.dto.IhrStaffEducationCreateV2Request;
 import com.cacch.integration.integration.ihr.client.dto.IhrStaffModificationInfo;
@@ -56,6 +57,18 @@ public interface IIhrStaffService {
      * @throws com.cacch.integration.common.exception.BizException staffId 为空时抛出
      */
     IhrStaffBasicInfo fetchStaffBasic(String staffId);
+
+    /**
+     * 按 staffId 查询员工信息详情 V2
+     *
+     * <p>接口：GET {@code /openapi/thirdparty/api/staff/v1/staffs/{staffId}/superiors/detail}。
+     * 鉴权失败（401/403）自动强刷 token 重试一次；业务 code 非 0 抛 BizException。</p>
+     *
+     * @param staffId 员工 ID；不得为 null 或空字符串
+     * @return iHR 完整响应（非 null，含 rawJson 原文；data 可能为 null）
+     * @throws BizException staffId 为空、iHR 接口返回业务失败码、重试后仍失败时抛出
+     */
+    IhrStaffDetailV2Response fetchStaffDetailV2(String staffId);
 
     /**
      * 拉取指定日期新增的员工 ID 全量清单（内部循环翻页直到末页）

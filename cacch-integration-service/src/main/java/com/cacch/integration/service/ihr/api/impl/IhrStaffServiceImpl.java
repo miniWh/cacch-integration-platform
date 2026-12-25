@@ -7,6 +7,7 @@ import com.cacch.integration.integration.ihr.client.IhrStaffClient;
 import com.cacch.integration.integration.ihr.client.dto.IhrPageInfo;
 import com.cacch.integration.integration.ihr.client.dto.IhrStaffBasicInfo;
 import com.cacch.integration.integration.ihr.client.dto.IhrStaffBasicResponse;
+import com.cacch.integration.integration.ihr.client.dto.IhrStaffDetailV2Response;
 import com.cacch.integration.integration.ihr.client.dto.IhrStaffBooleanResponse;
 import com.cacch.integration.integration.ihr.client.dto.IhrStaffEducationCreateV2Request;
 import com.cacch.integration.integration.ihr.client.dto.IhrStaffUpdateBasicInfoRequest;
@@ -169,6 +170,43 @@ public class IhrStaffServiceImpl implements IIhrStaffService {
 
         if (resp.getData() == null) {
             log.info("【{}】fetchStaffBasicResponse 返回空 data, staffId={}, reason=响应无 data", BIZ, staffId);
+        }
+        return resp;
+    }
+
+    @Override
+    public IhrStaffDetailV2Response fetchStaffDetailV2(String staffId) {
+        if (!StringUtils.hasText(staffId)) {
+            log.info("【{}】fetchStaffDetailV2 终止, reason=staffId 为空", BIZ);
+            throw new BizException(ResultCode.PARAM_ERROR, "staffId 不能为空");
+        }
+
+        String accessToken = ihrTokenService.getAccessToken();
+        IhrStaffDetailV2Response resp;
+        try {
+            resp = ihrStaffClient.fetchStaffDetailV2(accessToken, staffId);
+        } catch (HttpStatusCodeException e) {
+            if (e.getStatusCode() == HttpStatus.UNAUTHORIZED || e.getStatusCode() == HttpStatus.FORBIDDEN) {
+                log.info("【{}】HTTP {}, 强制刷新 token 后重试, staffId={}", BIZ, e.getStatusCode().value(), staffId);
+                accessToken = ihrTokenService.forceRefresh();
+                resp = ihrStaffClient.fetchStaffDetailV2(accessToken, staffId);
+            } else {
+                log.info("【{}】HTTP 调用终止, status={}, staffId={}", BIZ, e.getStatusCode().value(), staffId);
+                throw e;
+            }
+        } catch (RestClientException e) {
+            log.info("【{}】HTTP 调用终止, staffId={}, reason={}", BIZ, staffId, e.getMessage());
+            throw e;
+        }
+
+        if (resp == null || !resp.isSuccess()) {
+            log.info("【{}】接口终止, staffId={}, code={}, message={}", BIZ, staffId, resp == null ? "null" : resp.getCode(), resp == null ? "空响应" : resp.getMessage());
+            throw new BizException(ResultCode.INTEGRATION_ERROR, "IHR 员工信息详情V2拉取失败: staffId=" + staffId
+                    + ", code=" + (resp == null ? "null" : resp.getCode()) + ", message=" + (resp == null ? "空响应" : resp.getMessage()));
+        }
+
+        if (resp.getData() == null) {
+            log.info("【{}】fetchStaffDetailV2 返回空 data, staffId={}, reason=响应无 data", BIZ, staffId);
         }
         return resp;
     }
