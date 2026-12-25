@@ -28,7 +28,6 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -84,7 +83,7 @@ public class MdmEmpEventDispatchServiceImpl implements IMdmEmpEventDispatchServi
                 delivery.setTargetSysCode(target);
                 delivery.setEventType(event.getEventType());
                 delivery.setStatus(MdmEmpDispatchConstants.DELIVERY_STATUS_PENDING);
-                delivery.setRequestBody(buildRequestBody(event, target));
+                delivery.setRequestBody(buildRequestBody(event));
                 mdmEmpEventDeliveryMapper.insertIgnore(delivery);
             }
         }
@@ -163,33 +162,17 @@ public class MdmEmpEventDispatchServiceImpl implements IMdmEmpEventDispatchServi
     /**
      * 构造拟推送参数（供人工核对，不调用下游接口）
      *
-     * <p>字段口径对齐 ESB「企微人员更新参数封装」脚本：{@code userid} 取工号、
-     * {@code biz_mail} 取工作邮箱、{@code department} 取主任职部门映射后的 iHR 部门 ID、
-     * {@code gender} 取 1/2、{@code enable} 取 0/1、离职时 {@code position} 固定「已离职」；
-     * {@code alias / direct_leader / principalstaffNo / last_update} 取 iHR 最近一次贴源原始报文。</p>
+     * <p>仅保留企微成员更新所需字段：{@code userid / name / mobile / department /
+     * position / gender / alias / enable / direct_leader}。取值口径对齐 ESB 人员同步脚本：
+     * userid 取工号、department 取主任职部门映射后的 iHR 部门 ID（单值）、gender 取 1/2、
+     * alias 取 iHR 英文名（缺失为空串）、direct_leader 优先行政汇报人。
+     * 离职为删除动作，仅保留 userid。</p>
      *
-     * <p>动作映射：入职 / 再入职 → 创建（已有下游映射时降级为更新）；离职 → 删除；
-     * 调岗 / 属性更新 → 更新。</p>
-     *
-     * @param event  人员变更事件
-     * @param target 下游系统编码
+     * @param event 人员变更事件
      * @return JSON 文本
      */
-    private String buildRequestBody(MdmEmpEventDO event, String target) {
+    private String buildRequestBody(MdmEmpEventDO event) {
         Map<String, Object> body = new LinkedHashMap<>();
-        String action = resolveAction(event.getEventType());
-        if (MdmEmpDispatchConstants.ACTION_CREATE.equals(action)
-                && StringUtils.hasText(mdmEmpTargetRefMapper.selectTargetId(event.getEmpId(), target))) {
-            action = MdmEmpDispatchConstants.ACTION_UPDATE;
-        }
-        body.put("action", action);
-        body.put("eventId", event.getEventId());
-        body.put("eventType", event.getEventType());
-        body.put("empId", event.getEmpId());
-
-        JsonNode raw = readLatestRawStaff(event.getPayload());
-        body.put("staffId", resolveIhrStaffId(event.getPayload(), raw));
-
         MdmEmpDO emp = mdmEmpMapper.selectById(event.getEmpId());
         if (emp == null) {
             log.warn("【{}】参数构造降级, reason=人员主档不存在, empId={}, eventId={}", BIZ, event.getEmpId(), event.getEventId());
@@ -197,78 +180,31 @@ public class MdmEmpEventDispatchServiceImpl implements IMdmEmpEventDispatchServi
             return toJson(body);
         }
         body.put("userid", emp.getEmpNo());
-        if (MdmEmpDispatchConstants.ACTION_DELETE.equals(action)) {
-            body.put("name", emp.getEmpName());
+        if (MdmEmpDispatchConstants.ACTION_DELETE.equals(resolveAction(event.getEventType()))) {
             return toJson(body);
         }
-
-        List<String> missing = new ArrayList<>();
         body.put("name", emp.getEmpName());
         body.put("mobile", emp.getMobile());
-        if (!StringUtils.hasText(emp.getMobile())) {
-            missing.add("mobile");
-        }
-        if (StringUtils.hasText(emp.getWorkEmail())) {
-            body.put("biz_mail", emp.getWorkEmail());
-        } else {
-            body.put("biz_mail", null);
-            missing.add("biz_mail");
-        }
 
         MdmEmpOrgAssignDO assign = mdmEmpOrgAssignMapper.selectPrincipalActive(event.getEmpId());
+        String ihrDeptId = null;
         if (assign == null) {
             log.warn("【{}】参数构造降级, reason=主任职缺失, empId={}, eventId={}", BIZ, event.getEmpId(), event.getEventId());
-            body.put("department", null);
-            body.put("position", null);
-            missing.add("department");
-            missing.add("position");
         } else {
-            String ihrDeptId = findIhrDeptId(assign.getDeptId());
+            ihrDeptId = findIhrDeptId(assign.getDeptId());
             if (!StringUtils.hasText(ihrDeptId)) {
                 log.warn("【{}】参数构造降级, reason=部门未映射iHR部门ID, empId={}, deptId={}", BIZ, event.getEmpId(), assign.getDeptId());
-                missing.add("department");
-            }
-            body.put("department", ihrDeptId);
-            body.put("deptCode", assign.getOrgCode());
-            body.put("positionCode", assign.getPositionCode());
-            body.put("position", assign.getPositionName());
-        }
-
-        boolean leave = isLeaveEvent(event.getEventType(), raw);
-        body.put("enable", leave ? MdmEmpDispatchConstants.ENABLE_OFF : MdmEmpDispatchConstants.ENABLE_ON);
-        if (leave) {
-            body.put("position", MdmEmpDispatchConstants.POSITION_LEFT);
-        } else if (!StringUtils.hasText((String) body.get("position"))) {
-            missing.add("position");
-        }
-
-        String gender = resolveGender(emp.getGender());
-        body.put("gender", gender);
-        if (gender == null) {
-            missing.add("gender");
-        }
-
-        if (raw == null) {
-            missing.add("raw_json");
-            body.put("alias", "");
-            body.put("direct_leader", "");
-            body.put("principalstaffNo", "");
-            body.put("last_update", null);
-        } else {
-            String englishName = text(raw, "englishName");
-            body.put("alias", englishName == null ? "" : englishName);
-            body.put("direct_leader", resolveDirectLeader(raw));
-            String principalStaffNo = text(raw, "principalstaffno");
-            body.put("principalstaffNo", principalStaffNo == null ? "" : principalStaffNo);
-            Long lastUpdate = resolveLastUpdate(raw);
-            body.put("last_update", lastUpdate);
-            if (lastUpdate == null) {
-                missing.add("last_update");
             }
         }
-        if (!missing.isEmpty()) {
-            body.put("missingFields", missing);
-        }
+        body.put("department", ihrDeptId);
+        body.put("position", assign == null ? null : assign.getPositionName());
+        body.put("gender", resolveGender(emp.getGender()));
+
+        JsonNode raw = readLatestRawStaff(event.getPayload());
+        String englishName = text(raw, "englishName");
+        body.put("alias", englishName == null ? "" : englishName);
+        body.put("enable", MdmEmpDispatchConstants.ENABLE_ON);
+        body.put("direct_leader", resolveDirectLeaders(raw));
         return toJson(body);
     }
 
@@ -276,10 +212,19 @@ public class MdmEmpEventDispatchServiceImpl implements IMdmEmpEventDispatchServi
      * 读取员工最近一次 iHR 贴源原始报文
      *
      * @param payload 事件明细 JSON（其 meta.ihrStaffId 定位员工）
-     * @return 原始报文节点；定位失败或解析异常时返回 null
+     * @return 原始报文节点；事件明细缺失 iHR 员工 ID、贴源无数据或解析异常时返回 null
      */
     private JsonNode readLatestRawStaff(String payload) {
-        String ihrStaffId = resolveIhrStaffId(payload, null);
+        if (!StringUtils.hasText(payload)) {
+            return null;
+        }
+        String ihrStaffId;
+        try {
+            ihrStaffId = text(MAPPER.readTree(payload).path("meta"), "ihrStaffId");
+        } catch (Exception e) {
+            log.warn("【{}】参数构造降级, reason=事件明细解析失败", BIZ, e);
+            return null;
+        }
         if (!StringUtils.hasText(ihrStaffId)) {
             return null;
         }
@@ -293,39 +238,6 @@ public class MdmEmpEventDispatchServiceImpl implements IMdmEmpEventDispatchServi
             log.warn("【{}】参数构造降级, reason=iHR原始报文解析失败, ihrStaffId={}", BIZ, ihrStaffId, e);
             return null;
         }
-    }
-
-    /**
-     * 解析 iHR 员工 ID：优先取事件明细 meta，回退取原始报文 staffId
-     *
-     * @param payload 事件明细 JSON
-     * @param raw     iHR 原始报文节点，可为空
-     * @return iHR 员工 ID；均缺失时返回 null
-     */
-    private String resolveIhrStaffId(String payload, JsonNode raw) {
-        if (StringUtils.hasText(payload)) {
-            try {
-                String ihrStaffId = text(MAPPER.readTree(payload).path("meta"), "ihrStaffId");
-                if (StringUtils.hasText(ihrStaffId)) {
-                    return ihrStaffId;
-                }
-            } catch (Exception e) {
-                log.warn("【{}】参数构造降级, reason=事件明细解析失败", BIZ, e);
-            }
-        }
-        return text(raw, "staffId");
-    }
-
-    /**
-     * 判断是否离职：事件类型为离职，或 iHR 员工状态为离职
-     *
-     * @param eventType 事件类型
-     * @param raw       iHR 原始报文节点，可为空
-     * @return true 表示按离职处理（enable=0、position=已离职）
-     */
-    private boolean isLeaveEvent(String eventType, JsonNode raw) {
-        return MdmEmpEventConstants.EVENT_TYPE_LEAVE.equals(eventType)
-                || MdmEmpDispatchConstants.STAFF_STATUS_QUIT.equals(text(raw, "staffStatus"));
     }
 
     /**
@@ -345,31 +257,34 @@ public class MdmEmpEventDispatchServiceImpl implements IMdmEmpEventDispatchServi
     }
 
     /**
-     * 解析企微直属领导：优先行政汇报人，否则取第一位上级
+     * 解析企微直属领导（数组）：优先行政汇报人，否则取第一位上级
      *
      * @param raw iHR 原始报文节点
-     * @return 上级 staffId；无上级时返回空串
+     * @return 上级 staffId 列表；无上级时返回空列表
      */
-    private String resolveDirectLeader(JsonNode raw) {
+    private List<String> resolveDirectLeaders(JsonNode raw) {
+        if (raw == null) {
+            return List.of();
+        }
         JsonNode node = raw.get("superiorsInfo");
         if (node == null || node.isNull()) {
-            return "";
+            return List.of();
         }
         JsonNode array = node;
         if (node.isString()) {
             String textValue = node.asString();
             if (!StringUtils.hasText(textValue) || "[]".equals(textValue.trim())) {
-                return "";
+                return List.of();
             }
             try {
                 array = MAPPER.readTree(textValue);
             } catch (Exception e) {
                 log.warn("【{}】参数构造降级, reason=上级信息解析失败", BIZ, e);
-                return "";
+                return List.of();
             }
         }
         if (!array.isArray() || array.isEmpty()) {
-            return "";
+            return List.of();
         }
         String firstSuperiorId = null;
         for (JsonNode item : array) {
@@ -378,34 +293,10 @@ public class MdmEmpEventDispatchServiceImpl implements IMdmEmpEventDispatchServi
                 firstSuperiorId = superiorId;
             }
             if (MdmEmpDispatchConstants.REPORT_TO_TYPE_ADMIN.equals(text(item, "reportToType"))) {
-                return superiorId == null ? "" : superiorId;
+                return superiorId == null ? List.of() : List.of(superiorId);
             }
         }
-        return firstSuperiorId == null ? "" : firstSuperiorId;
-    }
-
-    /**
-     * 解析 iHR 更新标记（毫秒时间戳）
-     *
-     * @param raw iHR 原始报文节点
-     * @return 毫秒时间戳；缺失或非数字时返回 null
-     */
-    private Long resolveLastUpdate(JsonNode raw) {
-        JsonNode node = raw.get("last_update");
-        if (node == null || node.isNull()) {
-            node = raw.get("lastUpdate");
-        }
-        if (node == null || node.isNull()) {
-            return null;
-        }
-        if (node.isNumber()) {
-            return node.asLong();
-        }
-        try {
-            return Long.parseLong(node.asString());
-        } catch (NumberFormatException e) {
-            return null;
-        }
+        return firstSuperiorId == null ? List.of() : List.of(firstSuperiorId);
     }
 
     /**
