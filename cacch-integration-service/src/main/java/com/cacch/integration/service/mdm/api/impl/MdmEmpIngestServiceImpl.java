@@ -168,6 +168,8 @@ public class MdmEmpIngestServiceImpl implements IMdmEmpIngestService {
 
         // 6. mdm_emp 主档 upsert（落库即带质量标识，供事件门禁与轮末复算使用）
         boolean mdExisted = mdEmp != null;
+        // 直属领导：优先换成上级工号；上级未入库时暂存 staffId，由轮末回填
+        String directLeaderValue = resolveDirectLeaderValue(basic.getDirectLeaderNo());
         // 事件 payload 的 before 快照：主档字段取落库前旧值
         MdmEmpDO beforeEmp = mdExisted ? mdmEmpConverter.copyOf(mdEmp) : null;
         LocalDate enrollInDate = MdmEmpUtils.parseDate(basic.getEnrollInDate(), staffId, "enrollInDate");
@@ -176,11 +178,13 @@ public class MdmEmpIngestServiceImpl implements IMdmEmpIngestService {
 
         if (mdEmp == null) {
             mdEmp = mdmEmpConverter.toNewMdEmp(basic, enrollInDate);
+            mdEmp.setDirectLeaderNo(directLeaderValue);
             applyDerivedFields(mdEmp, dqFlag, dqReason);
             mdEmpMapper.insert(mdEmp);
             log.info("【{}】新建主档, empId={}, ihrStaffId={}, dqFlag={}, batchNo={}", BIZ, mdEmp.getId(), staffId, dqFlag, etlBatchNo);
         } else {
             mdmEmpConverter.updateBasicInfo(basic, mdEmp);
+            mdEmp.setDirectLeaderNo(directLeaderValue);
             applyDerivedFields(mdEmp, dqFlag, dqReason);
             mdEmpMapper.updateById(mdEmp);
         }
@@ -203,6 +207,9 @@ public class MdmEmpIngestServiceImpl implements IMdmEmpIngestService {
         // 1. 回填任职行缺失的内部引用主键（部门 / 岗位晚到场景）
         int refilled = mdEmpOrgAssignMapper.backfillReferences();
 
+        // 1.1 回填直属领导工号（上级晚于下级入库时，staffId 换成上级工号）
+        int leaderRefilled = mdEmpMapper.backfillDirectLeaderNo();
+
         // 2. 复算前停发集合
         List<Long> blockedBefore = mdEmpMapper.selectIdsByDqFlag(MdmEmpCommonConstants.DQ_FLAG_ABNORMAL);
 
@@ -214,12 +221,32 @@ public class MdmEmpIngestServiceImpl implements IMdmEmpIngestService {
         int reissued = reissueRestoredEvents(blockedBefore, blockedAfter, etlBatchNo);
 
         // 5. 需告警的停发人员数（排除 2024-01-31 前离职人员：其 dqFlag 保持 1，事件继续停发）
-        int alertBlocked = mdEmpMapper.countAlertableBlocked(MdmEmpCommonConstants.DQ_FLAG_ABNORMAL,
-                MdmEmpCommonConstants.DQ_ALERT_EXEMPT_QUIT_BEFORE);
+        int alertBlocked = mdEmpMapper.countAlertableBlocked(MdmEmpCommonConstants.DQ_FLAG_ABNORMAL, MdmEmpCommonConstants.DQ_ALERT_EXEMPT_QUIT_BEFORE);
         String blockedSample = buildBlockedSample();
-        log.info("【{}】轮末质量回填完成, batchNo={}, 引用回填={}, 质量变更={}, 恢复补发={}, 停发总数={}, 需告警停发={}",
-                BIZ, etlBatchNo, refilled, refreshed, reissued, blockedAfter.size(), alertBlocked);
+        log.info("【{}】轮末质量回填完成, batchNo={}, 引用回填={}, 领导回填={}, 质量变更={}, 恢复补发={}, 停发总数={}, 需告警停发={}",
+                BIZ, etlBatchNo, refilled, leaderRefilled, refreshed, reissued, blockedAfter.size(), alertBlocked);
         return new EmpBackfillResult(refilled, reissued, alertBlocked, blockedSample);
+    }
+
+    /**
+     * 解析主档直属领导值：优先返回上级工号，查不到时保留 iHR staffId
+     *
+     * <p>上级可能晚于下级入库，写入阶段反查不到工号时暂存 staffId，
+     * 由 {@link #backfillQuality(String)} 轮末统一换成工号。</p>
+     *
+     * @param superiorStaffId 上级 iHR 员工 ID，可为空
+     * @return 上级工号；上级未入库或入参为空时返回原 staffId（入参为空返回 null）
+     */
+    private String resolveDirectLeaderValue(String superiorStaffId) {
+        if (!StringUtils.hasText(superiorStaffId)) {
+            return null;
+        }
+        MdmEmpSrcRefDO leaderRef = mdEmpSrcRefMapper.selectByBusinessKey(MdmCommonConstants.SRC_SYS_CODE_IHR, SRC_ENTITY_TYPE_STAFF, superiorStaffId);
+        if (leaderRef == null || leaderRef.getEmpId() == null) {
+            return superiorStaffId;
+        }
+        MdmEmpDO leader = mdEmpMapper.selectById(leaderRef.getEmpId());
+        return leader == null || !StringUtils.hasText(leader.getEmpNo()) ? superiorStaffId : leader.getEmpNo();
     }
 
     /**

@@ -190,6 +190,28 @@ public interface MdmEmpMapper extends BaseMapper<MdmEmpDO> {
     int refreshQualityFlags();
 
     /**
+     * 回填直属领导工号 —— 主档 direct_leader_no 仍为 iHR staffId 时，经 src_ref 换成上级工号
+     *
+     * <p>上级晚于下级入库时写入阶段反查不到工号，先保留 staffId，轮末统一转换。</p>
+     *
+     * @return 回填行数
+     */
+    @Update("""
+            UPDATE mdm_emp m
+            SET direct_leader_no = leader.emp_no,
+                updated_at       = NOW()
+            FROM mdm_emp_src_ref r
+            JOIN mdm_emp leader ON leader.id = r.emp_id AND leader.is_deleted = 0
+            WHERE r.src_sys_code = 'IHR'
+              AND r.src_entity_type = 'STAFF'
+              AND r.is_deleted = 0
+              AND m.direct_leader_no = r.src_entity_id
+              AND m.is_deleted = 0
+              AND m.direct_leader_no <> leader.emp_no
+            """)
+    int backfillDirectLeaderNo();
+
+    /**
      * 按质量标识查询人员主键集合（用于复算前后停发集合对比）
      *
      * @param dqFlag 质量标识：0-正常 1-存在质量问题

@@ -118,7 +118,7 @@ public interface MdmEmpConverter {
     @Mapping(target = "probationEndDate", expression = "java(toLocalDate(basic.getProbationEndDate(), basic.getStaffId(), \"probationEndDate\"))")
     @Mapping(target = "leaveDate", expression = "java(toLocalDate(basic.getLeaveDate(), basic.getStaffId(), \"leaveDate\"))")
     @Mapping(target = "englishName", expression = "java(nullIfBlank(basic.getEnglishName()))")
-    @Mapping(target = "directLeaderNo", expression = "java(nullIfBlank(basic.getDirectLeaderNo()))")
+    @Mapping(target = "directLeaderNo", ignore = true)
     MdmEmpDO toNewMdEmp(IhrStaffBasicInfo basic, LocalDate firstHireDate);
 
     /**
@@ -141,7 +141,7 @@ public interface MdmEmpConverter {
     @Mapping(target = "probationEndDate", expression = "java(toLocalDate(basic.getProbationEndDate(), basic.getStaffId(), \"probationEndDate\"))")
     @Mapping(target = "leaveDate", expression = "java(toLocalDate(basic.getLeaveDate(), basic.getStaffId(), \"leaveDate\"))")
     @Mapping(target = "englishName", expression = "java(nullIfBlank(basic.getEnglishName()))")
-    @Mapping(target = "directLeaderNo", expression = "java(nullIfBlank(basic.getDirectLeaderNo()))")
+    @Mapping(target = "directLeaderNo", ignore = true)
     void updateBasicInfo(IhrStaffBasicInfo basic, @MappingTarget MdmEmpDO target);
 
     // ==================== MDM_EMP_ORG_ASSIGN 任职 ====================
