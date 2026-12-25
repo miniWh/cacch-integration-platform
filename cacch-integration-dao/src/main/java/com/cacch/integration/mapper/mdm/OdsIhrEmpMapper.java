@@ -24,11 +24,13 @@ public interface OdsIhrEmpMapper extends BaseMapper<OdsIhrEmpDO> {
             "ihr_email, ihr_work_email, ihr_id_card_type, ihr_id_card, ihr_dept_id, ihr_dept_name, " +
             "ihr_position_id, ihr_position_name, ihr_status, ihr_gender, ihr_education, " +
             "ihr_birthday, ihr_hire_date, ihr_leave_date, ihr_probation_end_date, " +
+            "ihr_english_name, ihr_direct_leader_no, " +
             "row_hash, ver_no, dq_flag, created_at, updated_at, is_deleted) " +
             "VALUES (#{o.id}, #{o.ihrStaffId}, #{o.ihrStaffNo}, #{o.ihrStaffName}, #{o.ihrMobile}, " +
             "#{o.ihrEmail}, #{o.ihrWorkEmail}, #{o.ihrIdCardType}, #{o.ihrIdCard}, #{o.ihrDeptId}, #{o.ihrDeptName}, " +
             "#{o.ihrPositionId}, #{o.ihrPositionName}, #{o.ihrStatus}, #{o.ihrGender}, #{o.ihrEducation}, " +
             "#{o.ihrBirthday}, #{o.ihrHireDate}, #{o.ihrLeaveDate}, #{o.ihrProbationEndDate}, " +
+            "#{o.ihrEnglishName}, #{o.ihrDirectLeaderNo}, " +
             "#{o.rowHash}, #{o.verNo}, #{o.dqFlag}, NOW(), NOW(), 0) " +
             "ON CONFLICT (ihr_staff_id) DO UPDATE SET " +
             "ihr_staff_no = EXCLUDED.ihr_staff_no, " +
@@ -49,6 +51,8 @@ public interface OdsIhrEmpMapper extends BaseMapper<OdsIhrEmpDO> {
             "ihr_hire_date = EXCLUDED.ihr_hire_date, " +
             "ihr_leave_date = EXCLUDED.ihr_leave_date, " +
             "ihr_probation_end_date = EXCLUDED.ihr_probation_end_date, " +
+            "ihr_english_name = EXCLUDED.ihr_english_name, " +
+            "ihr_direct_leader_no = EXCLUDED.ihr_direct_leader_no, " +
             "row_hash = EXCLUDED.row_hash, " +
             "ver_no = EXCLUDED.ver_no, " +
             "dq_flag = EXCLUDED.dq_flag, " +
