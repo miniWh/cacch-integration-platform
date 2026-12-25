@@ -87,6 +87,16 @@ public class MdmEmpDO extends BaseDO {
     private LocalDate probationEndDate;
 
     /**
+     * 英文姓名
+     */
+    private String englishName;
+
+    /**
+     * 直属领导 iHR 员工 ID
+     */
+    private String directLeaderNo;
+
+    /**
      * 数据质量标记：0-正常 1-存在质量问题（停发事件）
      */
     private Integer dqFlag;

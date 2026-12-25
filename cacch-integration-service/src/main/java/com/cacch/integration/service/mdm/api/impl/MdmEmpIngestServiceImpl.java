@@ -653,6 +653,8 @@ public class MdmEmpIngestServiceImpl implements IMdmEmpIngestService {
         snapshot.put("firstHireDate", dateToString(mdEmp.getFirstHireDate()));
         snapshot.put("probationEndDate", dateToString(mdEmp.getProbationEndDate()));
         snapshot.put("leaveDate", dateToString(mdEmp.getLeaveDate()));
+        snapshot.put("englishName", mdEmp.getEnglishName());
+        snapshot.put("directLeaderNo", mdEmp.getDirectLeaderNo());
         snapshot.put("orgCode", assign == null ? null : assign.getOrgCode());
         snapshot.put("orgName", assign == null ? null : assign.getOrgName());
         snapshot.put("deptId", assign == null ? null : assign.getDeptId());
@@ -789,7 +791,7 @@ public class MdmEmpIngestServiceImpl implements IMdmEmpIngestService {
 
     /**
      * 构造行哈希 —— SHA-256(工号|姓名|手机号|个人邮箱|工作邮箱|性别|生日|学历|证件类型|
-     * 部门|职位|状态|入职|离职)
+     * 部门|职位|状态|入职|离职|英文名|直属领导)
      *
      * <p>覆盖「人属性 + 任职 + 状态 + 证件」的关键字段集合，任一变化即视为行变更；
      * null 统一按空串参与拼接，保证哈希稳定。</p>
@@ -809,7 +811,9 @@ public class MdmEmpIngestServiceImpl implements IMdmEmpIngestService {
                 MdmUtils.nullToEmpty(basic.getPositionId()),
                 MdmUtils.nullToEmpty(basic.getStaffStatus()),
                 MdmUtils.nullToEmpty(basic.getEnrollInDate()),
-                MdmUtils.nullToEmpty(basic.getLeaveDate()));
+                MdmUtils.nullToEmpty(basic.getLeaveDate()),
+                MdmUtils.nullToEmpty(basic.getEnglishName()),
+                MdmUtils.nullToEmpty(basic.getDirectLeaderNo()));
         return MdmUtils.sha256Hex(joined);
     }
 

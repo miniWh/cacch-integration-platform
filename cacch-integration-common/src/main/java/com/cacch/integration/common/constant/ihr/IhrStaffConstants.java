@@ -23,86 +23,6 @@ public final class IhrStaffConstants {
      */
     public static final String STAFF_STATUS_QUIT = "QUIT";
 
-    // ==================== 证件类型 ====================
-
-    /**
-     * 居民身份证
-     */
-    public static final String ID_CARD_TYPE_IDENTITY_CARD = "IDENTITY_CARD";
-    /**
-     * 中国护照
-     */
-    public static final String ID_CARD_TYPE_CHINA_PASSPORT = "CHINA_PASSPORT";
-    /**
-     * 外国护照
-     */
-    public static final String ID_CARD_TYPE_FOREIGN_PASSPORT = "FOREIGN_PASSPORT";
-    /**
-     * 台湾居民来往大陆通行证
-     */
-    public static final String ID_CARD_TYPE_MTP = "MTP";
-    /**
-     * 港澳居民来往内地通行证
-     */
-    public static final String ID_CARD_TYPE_MTPFHKAMR = "MTPFHKAMR";
-    /**
-     * 其他
-     */
-    public static final String ID_CARD_TYPE_OTHER = "OTHER";
-
-    // ==================== 性别 ====================
-
-    /**
-     * 男
-     */
-    public static final String SEX_MALE = "MALE";
-    /**
-     * 女
-     */
-    public static final String SEX_FEMALE = "FEMALE";
-
-    // ==================== 员工类型 ====================
-
-    /**
-     * 全职
-     */
-    public static final String STAFF_TYPE_FULLTIME = "FULLTIME";
-    /**
-     * 兼职
-     */
-    public static final String STAFF_TYPE_PARTTIME = "PARTTIME";
-    /**
-     * 实习
-     */
-    public static final String STAFF_TYPE_INTERSHIP = "INTERSHIP";
-    /**
-     * 外派
-     */
-    public static final String STAFF_TYPE_EXPATRIATE = "EXPATRIATE";
-    /**
-     * 临时工
-     */
-    public static final String STAFF_TYPE_TEMPORARY = "TEMPORARY";
-    /**
-     * 退休返聘
-     */
-    public static final String STAFF_TYPE_REHIRE_RETIREMENT = "REHIRE_RETIREMENT";
-
-    // ==================== 婚姻状态 ====================
-
-    /**
-     * 未婚
-     */
-    public static final String MARRY_STATUS_UNMARRIED = "UNMARRIED";
-    /**
-     * 已婚
-     */
-    public static final String MARRY_STATUS_MARRIED = "MARRIED";
-    /**
-     * 已婚已育
-     */
-    public static final String MARRY_STATUS_M_CHILDREN = "M_CHILDREN";
-
     // ==================== 最高学历 ====================
 
     /**
@@ -138,10 +58,10 @@ public final class IhrStaffConstants {
      */
     public static final String HIGHEST_EDUCATION_OTHER = "OTHER";
 
-    // ==================== 默认值 ====================
+    // ==================== 上级汇报类型 ====================
 
     /**
-     * 兜底页大小 —— IHR 接口文档未显式声明 pageSize 时使用
+     * 行政汇报（直属领导优先取该类型）
      */
-    public static final int DEFAULT_PAGE_SIZE = 500;
+    public static final String REPORT_TO_TYPE_ADMIN = "Enum.Administration";
 }

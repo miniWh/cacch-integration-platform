@@ -88,6 +88,8 @@ public interface MdmEmpConverter {
     @Mapping(target = "ihrHireDate", expression = "java(toLocalDate(basic.getEnrollInDate(), basic.getStaffId(), \"enrollInDate\"))")
     @Mapping(target = "ihrLeaveDate", expression = "java(toLocalDate(basic.getLeaveDate(), basic.getStaffId(), \"leaveDate\"))")
     @Mapping(target = "ihrProbationEndDate", expression = "java(toLocalDate(basic.getProbationEndDate(), basic.getStaffId(), \"probationEndDate\"))")
+    @Mapping(target = "ihrEnglishName", expression = "java(nullIfBlank(basic.getEnglishName()))")
+    @Mapping(target = "ihrDirectLeaderNo", expression = "java(nullIfBlank(basic.getDirectLeaderNo()))")
     @Mapping(target = "rowHash", source = "rowHash")
     @Mapping(target = "verNo", source = "verNo")
     @Mapping(target = "dqFlag", source = "dqFlag")
@@ -115,6 +117,8 @@ public interface MdmEmpConverter {
     @Mapping(target = "idCard", expression = "java(nullIfBlank(basic.getIdCardNo()))")
     @Mapping(target = "probationEndDate", expression = "java(toLocalDate(basic.getProbationEndDate(), basic.getStaffId(), \"probationEndDate\"))")
     @Mapping(target = "leaveDate", expression = "java(toLocalDate(basic.getLeaveDate(), basic.getStaffId(), \"leaveDate\"))")
+    @Mapping(target = "englishName", expression = "java(nullIfBlank(basic.getEnglishName()))")
+    @Mapping(target = "directLeaderNo", expression = "java(nullIfBlank(basic.getDirectLeaderNo()))")
     MdmEmpDO toNewMdEmp(IhrStaffBasicInfo basic, LocalDate firstHireDate);
 
     /**
@@ -136,6 +140,8 @@ public interface MdmEmpConverter {
     @Mapping(target = "idCard", expression = "java(nullIfBlank(basic.getIdCardNo()))")
     @Mapping(target = "probationEndDate", expression = "java(toLocalDate(basic.getProbationEndDate(), basic.getStaffId(), \"probationEndDate\"))")
     @Mapping(target = "leaveDate", expression = "java(toLocalDate(basic.getLeaveDate(), basic.getStaffId(), \"leaveDate\"))")
+    @Mapping(target = "englishName", expression = "java(nullIfBlank(basic.getEnglishName()))")
+    @Mapping(target = "directLeaderNo", expression = "java(nullIfBlank(basic.getDirectLeaderNo()))")
     void updateBasicInfo(IhrStaffBasicInfo basic, @MappingTarget MdmEmpDO target);
 
     // ==================== MDM_EMP_ORG_ASSIGN 任职 ====================

@@ -1,5 +1,6 @@
 package com.cacch.integration.service.ihr.api.impl;
 
+import com.cacch.integration.common.constant.ihr.IhrStaffConstants;
 import com.cacch.integration.common.constant.ihr.IhrStaffLogConstants;
 import com.cacch.integration.common.exception.BizException;
 import com.cacch.integration.common.result.ResultCode;
@@ -7,6 +8,7 @@ import com.cacch.integration.integration.ihr.client.IhrStaffClient;
 import com.cacch.integration.integration.ihr.client.dto.IhrPageInfo;
 import com.cacch.integration.integration.ihr.client.dto.IhrStaffBasicInfo;
 import com.cacch.integration.integration.ihr.client.dto.IhrStaffBasicResponse;
+import com.cacch.integration.integration.ihr.client.dto.IhrStaffDetailV2;
 import com.cacch.integration.integration.ihr.client.dto.IhrStaffDetailV2Response;
 import com.cacch.integration.integration.ihr.client.dto.IhrStaffBooleanResponse;
 import com.cacch.integration.integration.ihr.client.dto.IhrStaffEducationCreateV2Request;
@@ -31,6 +33,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 /**
  * IHR 员工域业务 Service 实现
@@ -135,43 +138,91 @@ public class IhrStaffServiceImpl implements IIhrStaffService {
 
     @Override
     public IhrStaffBasicResponse fetchStaffBasicResponse(String staffId) {
-        if (!StringUtils.hasText(staffId)) {
-            log.info("【{}】fetchStaffBasicResponse 终止, reason=staffId 为空", BIZ);
-            throw new BizException(ResultCode.PARAM_ERROR, "staffId 不能为空");
-        }
-
-        String accessToken = ihrTokenService.getAccessToken();
-        IhrStaffBasicResponse resp;
-        try {
-            resp = ihrStaffClient.fetchStaffBasic(accessToken, staffId);
-        } catch (HttpStatusCodeException e) {
-            if (e.getStatusCode() == HttpStatus.UNAUTHORIZED || e.getStatusCode() == HttpStatus.FORBIDDEN) {
-                log.info("【{}】HTTP {}, 强制刷新 token 后重试, staffId={}", BIZ, e.getStatusCode().value(), staffId);
-                accessToken = ihrTokenService.forceRefresh();
-                resp = ihrStaffClient.fetchStaffBasic(accessToken, staffId);
-            } else {
-                log.info("【{}】HTTP 调用终止, status={}, staffId={}", BIZ, e.getStatusCode().value(), staffId);
-                throw e;
-            }
-        } catch (RestClientException e) {
-            log.info("【{}】HTTP 调用终止, staffId={}, reason={}", BIZ, staffId, e.getMessage());
-            throw e;
-        }
-
-        if (resp == null || !resp.isSuccess()) {
-            log.info("【{}】接口终止, staffId={}, code={}, message={}",
-                    BIZ, staffId, resp == null ? "null" : resp.getCode(),
-                    resp == null ? "空响应" : resp.getMessage());
-            throw new BizException(ResultCode.INTEGRATION_ERROR,
-                    "IHR 员工基本信息拉取失败: staffId=" + staffId
-                            + ", code=" + (resp == null ? "null" : resp.getCode())
-                            + ", message=" + (resp == null ? "空响应" : resp.getMessage()));
-        }
-
-        if (resp.getData() == null) {
-            log.info("【{}】fetchStaffBasicResponse 返回空 data, staffId={}, reason=响应无 data", BIZ, staffId);
-        }
+        IhrStaffDetailV2Response detailResp = fetchStaffDetailV2(staffId);
+        IhrStaffBasicResponse resp = new IhrStaffBasicResponse();
+        resp.setCode(detailResp.getCode());
+        resp.setMessage(detailResp.getMessage());
+        resp.setErrorResult(detailResp.getErrorResult());
+        resp.setRawJson(detailResp.getRawJson());
+        resp.setData(toBasicInfo(detailResp.getData()));
         return resp;
+    }
+
+    /**
+     * 员工信息详情 V2 → 员工基本信息契约
+     *
+     * <p>数据源已切换为详情 V2（字段为基本信息接口的超集）：{@code staffId} 取 V2 的 {@code id}，
+     * {@code lastUpdateDate} 置空（V2 无同义字段且链路无消费方），
+     * {@code directLeaderNo} 由上级信息解析（行政汇报优先）。</p>
+     *
+     * @param detail 员工信息详情 V2 数据；为 null 时返回 null
+     * @return 员工基本信息契约对象
+     */
+    private IhrStaffBasicInfo toBasicInfo(IhrStaffDetailV2 detail) {
+        if (detail == null) {
+            return null;
+        }
+        IhrStaffBasicInfo basic = new IhrStaffBasicInfo();
+        basic.setStaffId(detail.getId());
+        basic.setStaffNo(detail.getStaffNo());
+        basic.setStaffName(detail.getStaffName());
+        basic.setEnglishName(detail.getEnglishName());
+        basic.setNickName(detail.getNickName());
+        basic.setMobileNo(detail.getMobileNo());
+        basic.setEmail(detail.getEmail());
+        basic.setWorkEmail(detail.getWorkEmail());
+        basic.setWorkPhone(detail.getWorkPhone());
+        basic.setStaffStatus(detail.getStaffStatus());
+        basic.setIdCardType(detail.getIdCardType());
+        basic.setIdCardNo(detail.getIdCardNo());
+        basic.setDepartmentId(detail.getDepartmentId());
+        basic.setDepartmentName(detail.getDepartmentName());
+        basic.setPositionId(detail.getPositionId());
+        basic.setPositionName(detail.getPositionName());
+        basic.setSex(detail.getSex());
+        basic.setStaffImageId(detail.getStaffImageId());
+        basic.setStaffType(detail.getStaffType());
+        basic.setMarryStatus(detail.getMarryStatus());
+        basic.setHighestEducation(detail.getHighestEducation());
+        basic.setWorkPlace(detail.getWorkPlace());
+        basic.setCompanySiteId(detail.getCompanySiteId());
+        basic.setCompanySiteName(detail.getCompanySiteName());
+        basic.setBirthday(detail.getBirthday());
+        basic.setContractBeginDate(detail.getContractBeginDate());
+        basic.setContractEndDate(detail.getContractEndDate());
+        basic.setEnrollInDate(detail.getEnrollInDate());
+        basic.setLeaveDate(detail.getLeaveDate());
+        basic.setProbationEndDate(detail.getProbationEndDate());
+        basic.setCreatedDate(detail.getCreatedDate());
+        basic.setDirectLeaderNo(resolveDirectLeaderNo(detail.getSuperiorsInfo()));
+        return basic;
+    }
+
+    /**
+     * 解析直属领导：行政汇报人优先，否则取第一位上级
+     *
+     * <p>V2 文档未展开 {@code superiorsInfo} 子字段，按 ESB 人员同步脚本口径
+     * 读取 {@code superiorId} 与 {@code reportToType}；无上级时返回 null。</p>
+     *
+     * @param superiorsInfo 上级信息列表，可为空
+     * @return 直属领导 iHR 员工 ID
+     */
+    private String resolveDirectLeaderNo(List<Map<String, Object>> superiorsInfo) {
+        if (CollectionUtils.isEmpty(superiorsInfo)) {
+            return null;
+        }
+        String firstSuperiorId = null;
+        for (Map<String, Object> item : superiorsInfo) {
+            Object superiorId = item.get("superiorId");
+            String value = superiorId == null ? null : String.valueOf(superiorId);
+            if (firstSuperiorId == null) {
+                firstSuperiorId = value;
+            }
+            if (IhrStaffConstants.REPORT_TO_TYPE_ADMIN.equals(String.valueOf(item.get("reportToType")))) {
+                return value;
+            }
+        }
+        return firstSuperiorId;
     }
 
     @Override

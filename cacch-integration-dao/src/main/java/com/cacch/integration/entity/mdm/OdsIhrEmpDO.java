@@ -126,6 +126,16 @@ public class OdsIhrEmpDO {
     private LocalDate ihrProbationEndDate;
 
     /**
+     * 英文姓名（员工信息详情 V2 englishName）
+     */
+    private String ihrEnglishName;
+
+    /**
+     * 直属领导 iHR 员工 ID（上级信息中行政汇报优先）
+     */
+    private String ihrDirectLeaderNo;
+
+    /**
      * 变更检测哈希（SHA-256；与库中值一致时幂等短路）
      */
     private String rowHash;

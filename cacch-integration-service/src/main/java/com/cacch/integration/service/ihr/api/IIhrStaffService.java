@@ -36,10 +36,11 @@ public interface IIhrStaffService {
     List<String> fetchAllStaffIds(String staffStatus);
 
     /**
-     * 按 staffId 查询单个员工的基本信息（完整响应，含原始报文原文）
+     * 按 staffId 查询单个员工的完整信息（完整响应，含原始报文原文）
      *
-     * <p>供人员主数据治理链路使用：除业务数据外，
-     * {@link IhrStaffBasicResponse#getRawJson()} 携带 iHR 原始响应原文，
+     * <p>供人员主数据治理链路使用：数据源为「员工信息详情 V2」，
+     * 方法内部适配为基本信息契约（字段超集，仅 staffId 取 id、lastUpdateDate 置空），
+     * {@link IhrStaffBasicResponse#getRawJson()} 携带 V2 原始响应原文，
      * 用于 stg 层贴源落库（stg_ihr_emp.raw_json）。</p>
      *
      * @param staffId 员工 ID；不得为 null 或空字符串

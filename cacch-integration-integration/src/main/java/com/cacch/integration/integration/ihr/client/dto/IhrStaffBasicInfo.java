@@ -170,6 +170,16 @@ public class IhrStaffBasicInfo {
 
     /**
      * 最后修改日期，格式 yyyy-MM-dd HH:mm:ss
+     *
+     * <p>员工信息详情 V2 无同义字段，适配时置空；当前链路无消费方。</p>
      */
     private String lastUpdateDate;
+
+    /**
+     * 直属领导 iHR 员工 ID（行政汇报优先）
+     *
+     * <p>员工基本信息接口不返回该字段，由「员工信息详情 V2」的
+     * {@code superiorsInfo} 适配填充。</p>
+     */
+    private String directLeaderNo;
 }

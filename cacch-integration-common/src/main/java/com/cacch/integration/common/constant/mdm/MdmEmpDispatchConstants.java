@@ -61,11 +61,6 @@ public final class MdmEmpDispatchConstants {
      */
     public static final String ENABLE_ON = "1";
 
-    /**
-     * iHR 上级类型：行政汇报（优先作为企微直属领导）
-     */
-    public static final String REPORT_TO_TYPE_ADMIN = "Enum.Administration";
-
     // ==================== 批次与阈值 ====================
 
     /**

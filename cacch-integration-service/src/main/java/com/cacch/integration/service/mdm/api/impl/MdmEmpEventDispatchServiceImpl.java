@@ -16,7 +16,6 @@ import com.cacch.integration.mapper.mdm.MdmEmpEventMapper;
 import com.cacch.integration.mapper.mdm.MdmEmpMapper;
 import com.cacch.integration.mapper.mdm.MdmEmpOrgAssignMapper;
 import com.cacch.integration.mapper.mdm.MdmEmpTargetRefMapper;
-import com.cacch.integration.mapper.mdm.StgIhrEmpMapper;
 import com.cacch.integration.service.mdm.api.IMdmEmpEventDispatchService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -24,7 +23,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -60,8 +58,6 @@ public class MdmEmpEventDispatchServiceImpl implements IMdmEmpEventDispatchServi
     private final MdmEmpMapper mdmEmpMapper;
 
     private final MdmDeptSrcRefMapper mdmDeptSrcRefMapper;
-
-    private final StgIhrEmpMapper stgIhrEmpMapper;
 
     private final MdmEmpDispatchProperties properties;
 
@@ -200,44 +196,10 @@ public class MdmEmpEventDispatchServiceImpl implements IMdmEmpEventDispatchServi
         body.put("position", assign == null ? null : assign.getPositionName());
         body.put("gender", resolveGender(emp.getGender()));
 
-        JsonNode raw = readLatestRawStaff(event.getPayload());
-        String englishName = text(raw, "englishName");
-        body.put("alias", englishName == null ? "" : englishName);
+        body.put("alias", emp.getEnglishName() == null ? "" : emp.getEnglishName());
         body.put("enable", MdmEmpDispatchConstants.ENABLE_ON);
-        body.put("direct_leader", resolveDirectLeaders(raw));
+        body.put("direct_leader", emp.getDirectLeaderNo() == null ? List.of() : List.of(emp.getDirectLeaderNo()));
         return toJson(body);
-    }
-
-    /**
-     * 读取员工最近一次 iHR 贴源原始报文
-     *
-     * @param payload 事件明细 JSON（其 meta.ihrStaffId 定位员工）
-     * @return 原始报文节点；事件明细缺失 iHR 员工 ID、贴源无数据或解析异常时返回 null
-     */
-    private JsonNode readLatestRawStaff(String payload) {
-        if (!StringUtils.hasText(payload)) {
-            return null;
-        }
-        String ihrStaffId;
-        try {
-            ihrStaffId = text(MAPPER.readTree(payload).path("meta"), "ihrStaffId");
-        } catch (Exception e) {
-            log.warn("【{}】参数构造降级, reason=事件明细解析失败", BIZ, e);
-            return null;
-        }
-        if (!StringUtils.hasText(ihrStaffId)) {
-            return null;
-        }
-        String rawJson = stgIhrEmpMapper.selectLatestRawJson(ihrStaffId);
-        if (!StringUtils.hasText(rawJson)) {
-            return null;
-        }
-        try {
-            return MAPPER.readTree(rawJson);
-        } catch (Exception e) {
-            log.warn("【{}】参数构造降级, reason=iHR原始报文解析失败, ihrStaffId={}", BIZ, ihrStaffId, e);
-            return null;
-        }
     }
 
     /**
@@ -254,68 +216,6 @@ public class MdmEmpEventDispatchServiceImpl implements IMdmEmpEventDispatchServi
             return MdmEmpDispatchConstants.GENDER_CODE_FEMALE;
         }
         return null;
-    }
-
-    /**
-     * 解析企微直属领导（数组）：优先行政汇报人，否则取第一位上级
-     *
-     * @param raw iHR 原始报文节点
-     * @return 上级 staffId 列表；无上级时返回空列表
-     */
-    private List<String> resolveDirectLeaders(JsonNode raw) {
-        if (raw == null) {
-            return List.of();
-        }
-        JsonNode node = raw.get("superiorsInfo");
-        if (node == null || node.isNull()) {
-            return List.of();
-        }
-        JsonNode array = node;
-        if (node.isString()) {
-            String textValue = node.asString();
-            if (!StringUtils.hasText(textValue) || "[]".equals(textValue.trim())) {
-                return List.of();
-            }
-            try {
-                array = MAPPER.readTree(textValue);
-            } catch (Exception e) {
-                log.warn("【{}】参数构造降级, reason=上级信息解析失败", BIZ, e);
-                return List.of();
-            }
-        }
-        if (!array.isArray() || array.isEmpty()) {
-            return List.of();
-        }
-        String firstSuperiorId = null;
-        for (JsonNode item : array) {
-            String superiorId = text(item, "superiorId");
-            if (firstSuperiorId == null) {
-                firstSuperiorId = superiorId;
-            }
-            if (MdmEmpDispatchConstants.REPORT_TO_TYPE_ADMIN.equals(text(item, "reportToType"))) {
-                return superiorId == null ? List.of() : List.of(superiorId);
-            }
-        }
-        return firstSuperiorId == null ? List.of() : List.of(firstSuperiorId);
-    }
-
-    /**
-     * 取 JSON 节点指定字段的文本值
-     *
-     * @param node  JSON 节点，可为空
-     * @param field 字段名
-     * @return 非空文本；字段缺失、为 null 或空串时返回 null
-     */
-    private String text(JsonNode node, String field) {
-        if (node == null || node.isMissingNode() || node.isNull()) {
-            return null;
-        }
-        JsonNode value = node.get(field);
-        if (value == null || value.isNull() || value.isObject() || value.isArray()) {
-            return null;
-        }
-        String text = value.asString();
-        return StringUtils.hasText(text) ? text : null;
     }
 
     /**
