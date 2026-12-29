@@ -23,6 +23,11 @@ public class MdmDeptDispatchProperties {
     private final Boolean enabled;
 
     /**
+     * 是否预演模式：true 时只比对下游现状并记录结论，不调用下游写接口
+     */
+    private final Boolean dryRun;
+
+    /**
      * 单轮每个下游的待投递条数
      */
     private final Integer batchSize;
@@ -41,15 +46,18 @@ public class MdmDeptDispatchProperties {
      * 构造器绑定
      *
      * @param enabled              是否启用
+     * @param dryRun               是否预演模式
      * @param batchSize            单轮待投递条数
      * @param alertIntervalMinutes 失败通知最小间隔（分钟）
      * @param targets              下游系统编码列表
      */
     public MdmDeptDispatchProperties(Boolean enabled,
-                                      Integer batchSize,
-                                      Integer alertIntervalMinutes,
-                                      List<String> targets) {
+                                     Boolean dryRun,
+                                     Integer batchSize,
+                                     Integer alertIntervalMinutes,
+                                     List<String> targets) {
         this.enabled = enabled;
+        this.dryRun = dryRun;
         this.batchSize = batchSize;
         this.alertIntervalMinutes = alertIntervalMinutes;
         this.targets = targets;
@@ -62,6 +70,15 @@ public class MdmDeptDispatchProperties {
      */
     public boolean isEnabled() {
         return Boolean.TRUE.equals(enabled);
+    }
+
+    /**
+     * 是否预演模式（缺省 false）
+     *
+     * @return true 表示只比对不调用下游写接口
+     */
+    public boolean isDryRun() {
+        return Boolean.TRUE.equals(dryRun);
     }
 
     /**

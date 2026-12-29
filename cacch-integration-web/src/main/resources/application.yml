@@ -130,6 +130,9 @@ ihr:
 mdm:
   event-dispatch:
     enabled: ${MDM_EVENT_DISPATCH_ENABLED:true}
+    # 预演模式：true 时只比对下游现状并把结论记入投递明细，不调用下游写接口
+    # 用于首次全量核对，核对完成后置 false 再真实推送
+    dry-run: ${MDM_EVENT_DISPATCH_DRY_RUN:true}
     # 单轮分发事件上限 / 单下游待投递明细上限
     batch-size: ${MDM_EVENT_DISPATCH_BATCH_SIZE:50}
     # 同一投递失败通知最小间隔（分钟）
