@@ -11,6 +11,7 @@ import com.cacch.integration.entity.mdm.MdmEmpEventDO;
 import com.cacch.integration.entity.mdm.MdmEmpEventDeliveryDO;
 import com.cacch.integration.entity.mdm.MdmEmpOrgAssignDO;
 import com.cacch.integration.mapper.mdm.MdmDeptSrcRefMapper;
+import com.cacch.integration.mapper.mdm.MdmDeptTargetRefMapper;
 import com.cacch.integration.mapper.mdm.MdmEmpEventDeliveryMapper;
 import com.cacch.integration.mapper.mdm.MdmEmpEventMapper;
 import com.cacch.integration.mapper.mdm.MdmEmpMapper;
@@ -58,6 +59,8 @@ public class MdmEmpEventDispatchServiceImpl implements IMdmEmpEventDispatchServi
     private final MdmEmpMapper mdmEmpMapper;
 
     private final MdmDeptSrcRefMapper mdmDeptSrcRefMapper;
+
+    private final MdmDeptTargetRefMapper mdmDeptTargetRefMapper;
 
     private final MdmEmpDispatchProperties properties;
 
@@ -155,8 +158,36 @@ public class MdmEmpEventDispatchServiceImpl implements IMdmEmpEventDispatchServi
         return count;
     }
 
+    @Override
+    public List<MdmEmpEventDeliveryDO> findPendingBatch(String targetSysCode, int limit) {
+        return mdmEmpEventDeliveryMapper.selectPendingBatch(targetSysCode, limit);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW, timeout = 30)
+    public boolean markProcessing(Long deliveryId) {
+        return mdmEmpEventDeliveryMapper.markProcessing(deliveryId) > 0;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW, timeout = 30)
+    public void saveResponse(Long deliveryId, String responseBody) {
+        mdmEmpEventDeliveryMapper.recordResponse(deliveryId, responseBody);
+    }
+
+    @Override
+    public Long findPrincipalDeptId(Long empId) {
+        MdmEmpOrgAssignDO assign = mdmEmpOrgAssignMapper.selectPrincipalActive(empId);
+        return assign == null ? null : assign.getDeptId();
+    }
+
+    @Override
+    public String findWeComDeptId(Long deptId) {
+        return deptId == null ? null : mdmDeptTargetRefMapper.selectTargetId(deptId, MdmEmpDispatchConstants.TARGET_SYS_WECOM);
+    }
+
     /**
-     * 构造拟推送参数（供人工核对，不调用下游接口）
+     * 构造推送参数（企微成员创建 / 更新所需字段）
      *
      * <p>仅保留企微成员更新所需字段：{@code userid / name / mobile / department /
      * position / gender / alias / enable / direct_leader}。取值口径对齐 ESB 人员同步脚本：

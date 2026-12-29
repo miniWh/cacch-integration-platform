@@ -8,6 +8,8 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
+import java.util.List;
+
 /**
  * 人员变更事件投递明细 Mapper
  *
@@ -75,4 +77,34 @@ public interface MdmEmpEventDeliveryMapper extends BaseMapper<MdmEmpEventDeliver
     @Update("UPDATE mdm_emp_event_delivery SET status = 'PENDING', updated_at = NOW() "
             + "WHERE emp_id = #{empId} AND status = 'FAILED' AND is_deleted = 0")
     int requeueFailedByEmpId(@Param("empId") Long empId);
+
+    /**
+     * 领取待推送明细：置为推送中，供本轮调用企微
+     *
+     * @param id 投递明细 ID
+     * @return 影响行数，1 表示领取成功
+     */
+    @Update("UPDATE mdm_emp_event_delivery SET status = 'PROCESSING', updated_at = NOW() "
+            + "WHERE id = #{id} AND status = 'PENDING' AND is_deleted = 0")
+    int markProcessing(@Param("id") Long id);
+
+    /**
+     * 查询待推送明细（按创建时间升序）
+     *
+     * @param target 下游系统编码
+     * @param limit  单轮条数
+     * @return 待推送明细
+     */
+    @Select("SELECT * FROM mdm_emp_event_delivery WHERE target_sys_code = #{target} "
+            + "AND status = 'PENDING' AND is_deleted = 0 ORDER BY created_at, id LIMIT #{limit}")
+    List<MdmEmpEventDeliveryDO> selectPendingBatch(@Param("target") String target, @Param("limit") int limit);
+
+    /**
+     * 记录下游响应报文
+     *
+     * @param id   投递明细 ID
+     * @param body 响应 JSON 文本
+     */
+    @Update("UPDATE mdm_emp_event_delivery SET response_body = CAST(#{body} AS JSONB), updated_at = NOW() WHERE id = #{id}")
+    void recordResponse(@Param("id") Long id, @Param("body") String body);
 }

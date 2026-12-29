@@ -138,10 +138,9 @@ public final class WeComConstants {
     public static final String URL_LINK_TYPE_PURE_TEXT = "LINK_TYPE_PURE_TEXT";
 
     /**
-     * 通讯录 — 读取成员详情 API 地址
+     * 企微接口成功错误码
      */
-    public static final String USER_GET_URL =
-            "https://qyapi.weixin.qq.com/cgi-bin/user/get?access_token=%s&userid=%s";
+    public static final int ERR_CODE_SUCCESS = 0;
 
     /**
      * 智能表格记录 key 类型 — 字段标题（列名称）

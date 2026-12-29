@@ -3,6 +3,8 @@ package com.cacch.integration.service.mdm.api;
 import com.cacch.integration.entity.mdm.MdmEmpDO;
 import com.cacch.integration.entity.mdm.MdmEmpEventDeliveryDO;
 
+import java.util.List;
+
 /**
  * 人员事件分发服务 —— 待分发事件生成待核对投递明细、人工核对状态流转、下游映射维护
  *
@@ -93,4 +95,45 @@ public interface IMdmEmpEventDispatchService {
      * @return 重置条数
      */
     int requeueFailedByEmpId(Long empId);
+
+    /**
+     * 查询待推送明细（按创建时间升序）
+     *
+     * @param targetSysCode 下游系统编码
+     * @param limit         单轮条数
+     * @return 待推送明细
+     */
+    List<MdmEmpEventDeliveryDO> findPendingBatch(String targetSysCode, int limit);
+
+    /**
+     * 领取待推送明细：置为推送中
+     *
+     * @param deliveryId 投递明细 ID
+     * @return true 表示领取成功
+     */
+    boolean markProcessing(Long deliveryId);
+
+    /**
+     * 记录下游响应报文
+     *
+     * @param deliveryId   投递明细 ID
+     * @param responseBody 响应 JSON 文本
+     */
+    void saveResponse(Long deliveryId, String responseBody);
+
+    /**
+     * 查询人员当前主任职的部门主档 ID
+     *
+     * @param empId 人员主档 ID
+     * @return 部门主档 ID；无主任职返回 null
+     */
+    Long findPrincipalDeptId(Long empId);
+
+    /**
+     * 查询部门主档对应的企微部门 ID
+     *
+     * @param deptId 部门主档 ID
+     * @return 企微部门 ID；未映射返回 null
+     */
+    String findWeComDeptId(Long deptId);
 }

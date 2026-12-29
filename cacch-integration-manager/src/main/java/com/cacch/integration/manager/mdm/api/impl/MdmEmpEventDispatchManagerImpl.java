@@ -8,6 +8,7 @@ import com.cacch.integration.entity.mdm.MdmEmpEventDeliveryDO;
 import com.cacch.integration.manager.mdm.api.IMdmEmpEventDispatchManager;
 import com.cacch.integration.manager.mdm.model.MdmEmpDispatchRoundResult;
 import com.cacch.integration.manager.mdm.support.MdmEmpDispatchAlerter;
+import com.cacch.integration.manager.mdm.support.wecom.WeComEmpEventHandler;
 import com.cacch.integration.service.mdm.api.IMdmEmpEventDispatchService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -19,8 +20,7 @@ import java.util.concurrent.locks.ReentrantLock;
 /**
  * 人员事件分发 Manager 实现
  *
- * <p>一轮流程：扫描待分发事件 → 生成待核对投递明细 → 统计待核对存量。
- * 本阶段不调用任何下游接口，明细中的 {@code request_body} 由人工核对后确认或驳回；
+ * <p>一轮流程：扫描待分发事件 → 生成投递明细 → 逐条推送企微通讯录 → 成功置已处理、失败置失败并告警。
  * 轮次互斥用应用内锁保证同一实例不重叠执行。</p>
  *
  * @author hongfu_zhou@cacch.com
@@ -48,6 +48,8 @@ public class MdmEmpEventDispatchManagerImpl implements IMdmEmpEventDispatchManag
 
     private final MdmEmpDispatchAlerter alerter;
 
+    private final WeComEmpEventHandler weComEmpEventHandler;
+
     @Override
     public MdmEmpDispatchRoundResult runOnce() {
         if (!properties.isEnabled()) {
@@ -60,12 +62,37 @@ public class MdmEmpEventDispatchManagerImpl implements IMdmEmpEventDispatchManag
         }
         try {
             int distributed = mdmEmpEventDispatchService.dispatchPendingEvents(properties.getBatchSize());
+            int processed = 0;
+            int failed = 0;
+            for (String target : properties.getTargets()) {
+                if (!MdmEmpDispatchConstants.TARGET_SYS_WECOM.equals(target)) {
+                    log.info("【{}】下游跳过, target={}, reason=暂未支持该下游", BIZ, target);
+                    continue;
+                }
+                for (MdmEmpEventDeliveryDO delivery : mdmEmpEventDispatchService.findPendingBatch(target, properties.getBatchSize())) {
+                    if (!mdmEmpEventDispatchService.markProcessing(delivery.getId())) {
+                        log.info("【{}】明细跳过, deliveryId={}, reason=已被其他实例领取", BIZ, delivery.getId());
+                        continue;
+                    }
+                    WeComEmpEventHandler.PushOutcome outcome = weComEmpEventHandler.push(delivery);
+                    if (outcome.success()) {
+                        mdmEmpEventDispatchService.saveResponse(delivery.getId(), outcome.responseBody());
+                        mdmEmpEventDispatchService.markProcessed(delivery.getId());
+                        saveTargetRef(delivery, target);
+                        processed++;
+                    } else {
+                        mdmEmpEventDispatchService.markFailure(delivery.getId(), outcome.error());
+                        alerter.alertDeliveryFailure(delivery, outcome.error());
+                        failed++;
+                    }
+                }
+            }
             int pending = 0;
             for (String target : properties.getTargets()) {
                 pending += mdmEmpEventDispatchService.countPending(target);
             }
-            log.info("【{}】分发轮次完成, 分发事件={}, 待核对明细={}", BIZ, distributed, pending);
-            return new MdmEmpDispatchRoundResult(false, distributed, pending);
+            log.info("【{}】分发轮次完成, 分发事件={}, 推送成功={}, 推送失败={}, 待推送明细={}", BIZ, distributed, processed, failed, pending);
+            return new MdmEmpDispatchRoundResult(false, distributed, processed, failed, pending);
         } catch (Exception e) {
             log.error("【{}】分发轮次异常, 已中止本轮", BIZ, e);
             alertIfDue(e);
@@ -73,6 +100,21 @@ public class MdmEmpEventDispatchManagerImpl implements IMdmEmpEventDispatchManag
         } finally {
             roundLock.unlock();
         }
+    }
+
+    /**
+     * 推送成功后回写下游实体映射（empId → 企微 userid，取工号）
+     *
+     * @param delivery 投递明细
+     * @param target   下游系统编码
+     */
+    private void saveTargetRef(MdmEmpEventDeliveryDO delivery, String target) {
+        MdmEmpDO emp = mdmEmpEventDispatchService.findEmp(delivery.getEmpId());
+        if (emp == null || !StringUtils.hasText(emp.getEmpNo())) {
+            log.warn("【{}】映射回写降级, deliveryId={}, empId={}, reason=工号缺失", BIZ, delivery.getId(), delivery.getEmpId());
+            return;
+        }
+        mdmEmpEventDispatchService.saveTargetRef(delivery.getEmpId(), target, emp.getEmpNo());
     }
 
     /**
