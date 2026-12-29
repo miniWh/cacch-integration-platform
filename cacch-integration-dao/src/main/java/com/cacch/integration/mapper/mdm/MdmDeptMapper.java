@@ -64,13 +64,14 @@ public interface MdmDeptMapper extends BaseMapper<MdmDeptDO> {
                                 @Param("srcEntityId") String srcEntityId);
 
     /**
-     * 引用回填：按 ods 源快照补齐主档为空的上级部门 ID 与负责人 ID
+     * 引用回填：按 ods 源快照补齐/纠正主档的上级部门 ID 与负责人 ID
      *
-     * <p>仅补齐空值，不覆盖已有翻译结果；上级部门取 {@code mdm_dept.dept_code} 最新一条，
-     * 负责人经 {@code mdm_emp_src_ref} 翻译，翻译不到保持为空（由质量门禁判定）。
-     * 用于解决同批次父子部门乱序到达、负责人主档晚于部门建档的场景。</p>
+     * <p>上级部门仅补齐空值；负责人优先取 ods 源快照经 {@code mdm_emp_src_ref} 的最新翻译结果，
+     * 翻译不到时保留仍有效的主档引用，主档引用已失效（悬空）则置空，避免下游按 id 引用断链。
+     * 用于解决同批次父子部门乱序到达、负责人主档晚于部门建档、以及员工主档重建导致
+     * 部门负责人 ID 失效等场景。</p>
      *
-     * @return 实际回填的记录数
+     * @return 实际回填或纠正的记录数
      */
     @Update("""
             WITH parent_map AS (
@@ -99,7 +100,10 @@ public interface MdmDeptMapper extends BaseMapper<MdmDeptDO> {
             )
             UPDATE mdm_dept d
             SET parent_dept_id = COALESCE(d.parent_dept_id, pm.id),
-                principal_emp_id = COALESCE(d.principal_emp_id, em.emp_id),
+                principal_emp_id = COALESCE(em.emp_id,
+                    CASE WHEN EXISTS (SELECT 1 FROM mdm_emp e
+                                      WHERE e.id = d.principal_emp_id AND e.is_deleted = 0)
+                         THEN d.principal_emp_id END),
                 updated_at = NOW()
             FROM src_ods s
             LEFT JOIN parent_map pm ON pm.dept_code = s.parent_department_code
@@ -107,9 +111,30 @@ public interface MdmDeptMapper extends BaseMapper<MdmDeptDO> {
             WHERE d.id = s.dept_id
               AND d.is_deleted = 0
               AND ((d.parent_dept_id IS NULL AND pm.id IS NOT NULL)
-                   OR (d.principal_emp_id IS NULL AND em.emp_id IS NOT NULL))
+                   OR (em.emp_id IS NOT NULL AND d.principal_emp_id IS DISTINCT FROM em.emp_id)
+                   OR (d.principal_emp_id IS NOT NULL
+                       AND NOT EXISTS (SELECT 1 FROM mdm_emp e
+                                       WHERE e.id = d.principal_emp_id AND e.is_deleted = 0)))
             """)
     int backfillReferences();
+
+    /**
+     * 清理部门主档中指向已失效员工的负责人引用
+     *
+     * <p>覆盖没有 ods 源快照可回填的部门：只要 {@code principal_emp_id} 指向的员工
+     * 不存在或已逻辑删除，即置空，等待后续回填或由质量门禁标记。</p>
+     *
+     * @return 清理的记录数
+     */
+    @Update("""
+            UPDATE mdm_dept d
+            SET principal_emp_id = NULL, updated_at = NOW()
+            WHERE d.is_deleted = 0
+              AND d.principal_emp_id IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM mdm_emp e
+                              WHERE e.id = d.principal_emp_id AND e.is_deleted = 0)
+            """)
+    int clearDanglingPrincipal();
 
     /**
      * 质量门禁复算：按落库同一口径重算全部 iHR 部门主档的 {@code dq_flag} / {@code dq_reason}

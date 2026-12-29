@@ -237,14 +237,15 @@ public class MdmDeptIngestServiceImpl implements IMdmDeptIngestService {
     @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRED, timeout = 30)
     public DeptBackfillResult backfillReferences(String etlBatchNo) {
+        int cleared = mdmDeptMapper.clearDanglingPrincipal();
         int refilled = mdmDeptMapper.backfillReferences();
         List<Long> blockedBefore = mdmDeptMapper.selectDeptIdsByDqFlag(MdmDeptCommonConstants.DQ_FLAG_ABNORMAL);
         int judged = mdmDeptMapper.refreshQualityFlags();
         List<Long> blockedAfter = mdmDeptMapper.selectDeptIdsByDqFlag(MdmDeptCommonConstants.DQ_FLAG_ABNORMAL);
         int restored = reissueRestoredEvents(blockedBefore, blockedAfter, etlBatchNo);
         String blockedSample = buildBlockedSample();
-        log.info("【{}】引用回填与质量门禁完成, 回填数={}, 判定变更数={}, 恢复补发数={}, 停发数={}, batchNo={}",
-                BIZ, refilled, judged, restored, blockedAfter.size(), etlBatchNo);
+        log.info("【{}】引用回填与质量门禁完成, 清理悬空负责人={}, 回填数={}, 判定变更数={}, 恢复补发数={}, 停发数={}, batchNo={}",
+                BIZ, cleared, refilled, judged, restored, blockedAfter.size(), etlBatchNo);
         return new DeptBackfillResult(refilled, restored, blockedAfter.size(), blockedSample);
     }
 
