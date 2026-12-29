@@ -186,6 +186,13 @@ nc:
   # NC 未返回 token 有效期，按分钟缓存，过期后重新申请
   token-cache-minutes: 20
 
+# ---------- 鸿图（旷视）OpenAPI ----------
+# 生产/测试共用同一套环境；签名私钥必须由 HONGTU_APP_SECRET 注入（缺失时调用返回 40002）
+hongtu:
+  base-url: ${HONGTU_BASE_URL:http://10.80.20.20:80}
+  cappkey: ${HONGTU_CAPPKEY:appkey1}
+  app-secret: ${HONGTU_APP_SECRET:}
+
 # ---------- 客如云开放平台 ----------
 # app-key / shop-identy / app-secret 必须由环境变量注入（缺失时客如云接口调用返回 400xx 参数错误）
 # shop-identy 对应客如云参数 shopIdenty（门店授权维度；品牌授权场景需改用 brandId）

@@ -302,6 +302,15 @@ nc:
   # NC 未返回 token 有效期，按分钟缓存，过期后重新申请
   token-cache-minutes: 20
 
+# ==================== 鸿图（旷视）OpenAPI（公共占位） ====================
+# 鉴权为接口签名：csign=MD5(uri-method-queryParamStr-requestBodyMD5-secret-ctimestamp-cnonce-cappkey)
+# cappkey 为签名公钥（appkey1），app-secret 为签名私钥，必须由 HONGTU_APP_SECRET 注入，禁止硬编码或写入日志
+# base-url 生产/测试共用同一套环境
+hongtu:
+  base-url: ${HONGTU_BASE_URL:http://10.80.20.20:80}
+  cappkey: ${HONGTU_CAPPKEY:appkey1}
+  app-secret: ${HONGTU_APP_SECRET:}
+
 share-drive:
   protocol: smb
   root-path: "\\\\192.168.1.8\\国内登记资料"
