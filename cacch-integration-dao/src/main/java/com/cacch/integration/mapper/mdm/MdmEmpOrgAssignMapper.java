@@ -68,4 +68,18 @@ public interface MdmEmpOrgAssignMapper extends BaseMapper<MdmEmpOrgAssignDO> {
             + "WHERE emp_id = #{empId} AND principal_flag = 'Y' AND valid_to IS NULL AND is_deleted = 0 "
             + "ORDER BY valid_from DESC NULLS LAST, id DESC LIMIT 1")
     MdmEmpOrgAssignDO selectPrincipalActive(@Param("empId") Long empId);
+
+    /**
+     * 查询人员最近一段主任职记录（不限任职是否仍在有效期内）
+     *
+     * <p>用于离职补推场景：员工已离职时当前有效主任职为空，但仍需取到最后一段
+     * 任职的部门用于下游参数，并据此判定应按删除处理。</p>
+     *
+     * @param empId 人员主档 ID
+     * @return 最近一段主任职记录；从未有过主任职返回 null
+     */
+    @Select("SELECT * FROM mdm_emp_org_assign "
+            + "WHERE emp_id = #{empId} AND principal_flag = 'Y' AND is_deleted = 0 "
+            + "ORDER BY valid_from DESC NULLS LAST, id DESC LIMIT 1")
+    MdmEmpOrgAssignDO selectPrincipalLatest(@Param("empId") Long empId);
 }

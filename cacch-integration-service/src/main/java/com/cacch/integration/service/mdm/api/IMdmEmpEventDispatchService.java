@@ -124,10 +124,24 @@ public interface IMdmEmpEventDispatchService {
     /**
      * 查询人员当前主任职的部门主档 ID
      *
+     * <p>优先取当前有效主任职；员工已离职时降级取最近一段主任职，保证仍可拿到部门。</p>
+     *
      * @param empId 人员主档 ID
-     * @return 部门主档 ID；无主任职返回 null
+     * @return 部门主档 ID；从未有主任职返回 null
      */
     Long findPrincipalDeptId(Long empId);
+
+    /**
+     * 决定推送到企微的实际动作
+     *
+     * <p>事件类型为离职时直接删除；其余事件在「无当前有效主任职但存在历史任职」时
+     * 视为员工已离职，同样按删除处理，避免对已离职人员执行更新。</p>
+     *
+     * @param eventType 事件类型（HIRE / LEAVE / REHIRE / TRANSFER / UPDATE）
+     * @param empId     人员主档 ID
+     * @return CREATE / UPDATE / DELETE
+     */
+    String resolvePushAction(String eventType, Long empId);
 
     /**
      * 查询部门主档对应的企微部门 ID

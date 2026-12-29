@@ -178,7 +178,26 @@ public class MdmEmpEventDispatchServiceImpl implements IMdmEmpEventDispatchServi
     @Override
     public Long findPrincipalDeptId(Long empId) {
         MdmEmpOrgAssignDO assign = mdmEmpOrgAssignMapper.selectPrincipalActive(empId);
+        if (assign == null) {
+            assign = mdmEmpOrgAssignMapper.selectPrincipalLatest(empId);
+        }
         return assign == null ? null : assign.getDeptId();
+    }
+
+    @Override
+    public String resolvePushAction(String eventType, Long empId) {
+        String action = resolveAction(eventType);
+        if (MdmEmpDispatchConstants.ACTION_DELETE.equals(action)) {
+            return action;
+        }
+        if (mdmEmpOrgAssignMapper.selectPrincipalActive(empId) != null) {
+            return action;
+        }
+        if (mdmEmpOrgAssignMapper.selectPrincipalLatest(empId) != null) {
+            log.info("【{}】推送动作降级为删除, reason=无当前有效主任职（员工已离职）, empId={}, 原动作={}", BIZ, empId, action);
+            return MdmEmpDispatchConstants.ACTION_DELETE;
+        }
+        return action;
     }
 
     @Override
@@ -207,7 +226,7 @@ public class MdmEmpEventDispatchServiceImpl implements IMdmEmpEventDispatchServi
             return toJson(body);
         }
         body.put("userid", emp.getEmpNo());
-        if (MdmEmpDispatchConstants.ACTION_DELETE.equals(resolveAction(event.getEventType()))) {
+        if (MdmEmpDispatchConstants.ACTION_DELETE.equals(resolvePushAction(event.getEventType(), event.getEmpId()))) {
             return toJson(body);
         }
         body.put("name", emp.getEmpName());

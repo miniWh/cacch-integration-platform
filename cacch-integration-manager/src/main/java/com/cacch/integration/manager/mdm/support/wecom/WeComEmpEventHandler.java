@@ -66,7 +66,7 @@ public class WeComEmpEventHandler {
      * @return 推送结果
      */
     public PushOutcome push(MdmEmpEventDeliveryDO delivery) {
-        String action = resolveAction(delivery.getEventType());
+        String action = mdmEmpEventDispatchService.resolvePushAction(delivery.getEventType(), delivery.getEmpId());
         JsonNode body = parse(delivery.getRequestBody());
         String userId = value(body, FIELD_USERID);
         if (!StringUtils.hasText(userId)) {
@@ -81,9 +81,13 @@ public class WeComEmpEventHandler {
         if (MdmEmpDispatchConstants.ACTION_DELETE.equals(action)) {
             return delete(accessToken, userId, action);
         }
-        Long weComDeptId = resolveWeComDeptId(delivery.getEmpId());
+        Long deptId = mdmEmpEventDispatchService.findPrincipalDeptId(delivery.getEmpId());
+        if (deptId == null) {
+            return PushOutcome.fail(action, "未找到有效任职部门, empId=" + delivery.getEmpId());
+        }
+        Long weComDeptId = resolveWeComDeptId(deptId);
         if (weComDeptId == null) {
-            return PushOutcome.fail(action, "主任职部门未映射企微部门ID, empId=" + delivery.getEmpId());
+            return PushOutcome.fail(action, "主任职部门未映射企微部门ID, empId=" + delivery.getEmpId() + ", deptId=" + deptId);
         }
         WeComUserCreateRequest request = buildRequest(delivery.getEmpId(), body, userId, weComDeptId);
         if (MdmEmpDispatchConstants.ACTION_CREATE.equals(action)) {
@@ -203,13 +207,12 @@ public class WeComEmpEventHandler {
     }
 
     /**
-     * 解析主任职部门对应的企微部门 ID
+     * 解析部门主档对应的企微部门 ID
      *
-     * @param empId 人员主档 ID
-     * @return 企微部门 ID；未映射返回 null
+     * @param deptId 部门主档 ID
+     * @return 企微部门 ID；未映射或非法返回 null
      */
-    private Long resolveWeComDeptId(Long empId) {
-        Long deptId = mdmEmpEventDispatchService.findPrincipalDeptId(empId);
+    private Long resolveWeComDeptId(Long deptId) {
         String targetId = mdmEmpEventDispatchService.findWeComDeptId(deptId);
         if (!StringUtils.hasText(targetId)) {
             return null;
@@ -217,25 +220,9 @@ public class WeComEmpEventHandler {
         try {
             return Long.valueOf(targetId);
         } catch (NumberFormatException e) {
-            log.warn("【{}】企微部门ID非法, empId={}, deptId={}, targetId={}", BIZ, empId, deptId, targetId);
+            log.warn("【{}】企微部门ID非法, deptId={}, targetId={}", BIZ, deptId, targetId);
             return null;
         }
-    }
-
-    /**
-     * 事件类型映射企微动作
-     *
-     * @param eventType 事件类型
-     * @return CREATE / UPDATE / DELETE
-     */
-    private String resolveAction(String eventType) {
-        if ("HIRE".equals(eventType) || "REHIRE".equals(eventType)) {
-            return MdmEmpDispatchConstants.ACTION_CREATE;
-        }
-        if ("LEAVE".equals(eventType)) {
-            return MdmEmpDispatchConstants.ACTION_DELETE;
-        }
-        return MdmEmpDispatchConstants.ACTION_UPDATE;
     }
 
     /**
