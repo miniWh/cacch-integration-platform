@@ -2,6 +2,7 @@ package com.cacch.integration.manager.mdm.support.wecom;
 
 import com.cacch.integration.common.config.wecom.WeComAppConfig;
 import com.cacch.integration.common.config.wecom.WeComProperties;
+import com.cacch.integration.common.constant.mdm.MdmDeptCommonConstants;
 import com.cacch.integration.common.constant.mdm.MdmDeptDispatchConstants;
 import com.cacch.integration.common.constant.mdm.MdmDeptDispatchLogConstants;
 import com.cacch.integration.common.constant.mdm.MdmEventConstants;
@@ -93,7 +94,9 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
         String targetId = mdmDeptEventDispatchService.findTargetId(dept.getId(), targetSysCode());
         IhrDeptIdPair ihrPair = mdmDeptEventDispatchService.findIhrDeptIdPair(dept.getId());
         Long ihrDeptId = ihrPair == null ? null : parseIhrId(ihrPair.getIhrDeptId());
-        if (MdmEventConstants.EVENT_TYPE_DISABLE.equals(delivery.getEventType())) {
+        // 以部门当前状态为准：已停用部门一律按删除推送，与事件类型无关
+        if (MdmDeptCommonConstants.DEPT_STATUS_DISABLED.equals(dept.getDeptStatus())) {
+            log.info("【{}】投递动作按部门状态收敛, deptId={}, 事件类型={}, 动作=DELETE", BIZ, dept.getId(), delivery.getEventType());
             return invoke(dept, delivery, ACTION_DELETE, ihrDeptId, null, true);
         }
         TargetDispatchResult invalid = validateDept(dept);
