@@ -130,13 +130,14 @@ ihr:
 mdm:
   event-dispatch:
     enabled: ${MDM_EVENT_DISPATCH_ENABLED:true}
-    # 预演模式：true 时只比对下游现状并把结论记入投递明细，不调用下游写接口
-    # 用于首次全量核对，核对完成后置 false 再真实推送
-    dry-run: ${MDM_EVENT_DISPATCH_DRY_RUN:true}
     # 单轮分发事件上限 / 单下游待投递明细上限
     batch-size: ${MDM_EVENT_DISPATCH_BATCH_SIZE:50}
     # 同一投递失败通知最小间隔（分钟）
     alert-interval-minutes: ${MDM_EVENT_DISPATCH_ALERT_INTERVAL_MINUTES:30}
+    # 下游提交开关：false 时企业微信一条明细都不认领，已生成的待投递明细原样保留，
+    # 不产生失败终态与告警；恢复 true 后下一轮即继续推送
+    wecom:
+      enabled: false
     # 下游系统编码清单
     targets:
       - WECOM

@@ -1,6 +1,7 @@
 package com.cacch.integration.manager.mdm.api.impl;
 
 import com.cacch.integration.common.config.mdm.MdmDeptDispatchProperties;
+import com.cacch.integration.common.constant.mdm.MdmDeptDispatchConstants;
 import com.cacch.integration.common.constant.mdm.MdmDeptDispatchLogConstants;
 import com.cacch.integration.entity.mdm.MdmDeptDO;
 import com.cacch.integration.entity.mdm.MdmDeptEventDeliveryDO;
@@ -76,6 +77,10 @@ public class MdmDeptEventDispatchManagerImpl implements IMdmDeptEventDispatchMan
                 IDeptEventTargetHandler handler = handlerMap.get(target);
                 if (handler == null) {
                     log.warn("【{}】下游处理器未实现, 下游={}, 已跳过", BIZ, target);
+                    continue;
+                }
+                if (MdmDeptDispatchConstants.TARGET_SYS_WECOM.equals(target) && !properties.isWeComEnabled()) {
+                    log.info("【{}】下游提交跳过, 下游={}, reason=企微提交开关关闭, 明细保持待投递", BIZ, target);
                     continue;
                 }
                 List<MdmDeptEventDeliveryDO> batch = mdmDeptEventDispatchService.findPendingBatch(target, properties.getBatchSize());

@@ -23,11 +23,6 @@ public class MdmDeptDispatchProperties {
     private final Boolean enabled;
 
     /**
-     * 是否预演模式：true 时只比对下游现状并记录结论，不调用下游写接口
-     */
-    private final Boolean dryRun;
-
-    /**
      * 单轮每个下游的待投递条数
      */
     private final Integer batchSize;
@@ -43,24 +38,29 @@ public class MdmDeptDispatchProperties {
     private final List<String> targets;
 
     /**
+     * 企微下游配置
+     */
+    private final WeCom wecom;
+
+    /**
      * 构造器绑定
      *
      * @param enabled              是否启用
-     * @param dryRun               是否预演模式
      * @param batchSize            单轮待投递条数
      * @param alertIntervalMinutes 失败通知最小间隔（分钟）
      * @param targets              下游系统编码列表
+     * @param wecom                企微下游配置
      */
     public MdmDeptDispatchProperties(Boolean enabled,
-                                     Boolean dryRun,
                                      Integer batchSize,
                                      Integer alertIntervalMinutes,
-                                     List<String> targets) {
+                                     List<String> targets,
+                                     WeCom wecom) {
         this.enabled = enabled;
-        this.dryRun = dryRun;
         this.batchSize = batchSize;
         this.alertIntervalMinutes = alertIntervalMinutes;
         this.targets = targets;
+        this.wecom = wecom;
     }
 
     /**
@@ -70,15 +70,6 @@ public class MdmDeptDispatchProperties {
      */
     public boolean isEnabled() {
         return Boolean.TRUE.equals(enabled);
-    }
-
-    /**
-     * 是否预演模式（缺省 false）
-     *
-     * @return true 表示只比对不调用下游写接口
-     */
-    public boolean isDryRun() {
-        return Boolean.TRUE.equals(dryRun);
     }
 
     /**
@@ -106,5 +97,43 @@ public class MdmDeptDispatchProperties {
      */
     public List<String> getTargets() {
         return CollectionUtils.isEmpty(targets) ? List.of(MdmDeptDispatchConstants.TARGET_SYS_WECOM) : List.copyOf(targets);
+    }
+
+    /**
+     * 是否允许向企微提交（缺省开启）
+     *
+     * @return true 表示允许提交
+     */
+    public boolean isWeComEnabled() {
+        return wecom == null || wecom.isEnabled();
+    }
+
+    /**
+     * 企微下游配置 —— 对应 {@code mdm.event-dispatch.wecom.*}
+     */
+    public static class WeCom {
+
+        /**
+         * 是否允许向企微提交，未配置视为开启
+         */
+        private final Boolean enabled;
+
+        /**
+         * 构造器绑定
+         *
+         * @param enabled 是否允许向企微提交
+         */
+        public WeCom(Boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        /**
+         * 是否允许向企微提交，未配置视为开启
+         *
+         * @return true 表示允许提交
+         */
+        public boolean isEnabled() {
+            return !Boolean.FALSE.equals(enabled);
+        }
     }
 }
