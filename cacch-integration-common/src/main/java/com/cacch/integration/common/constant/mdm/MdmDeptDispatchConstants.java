@@ -40,4 +40,8 @@ public final class MdmDeptDispatchConstants {
      * last_error 最大存储长度
      */
     public static final int MAX_ERROR_LENGTH = 500;
+    /**
+     * 单次 trigger 全量模式的处理上限，防止误触发时无限循环
+     */
+    public static final int MAX_ITEMS_PER_TRIGGER = 5000;
 }

@@ -12,9 +12,10 @@ public interface IMdmDeptEventDispatchManager {
     /**
      * 执行一轮分发与投递
      *
+     * @param limit 本轮最多处理的投递明细条数；为 null 表示循环处理至待投递为空
      * @return 本轮执行结果
      */
-    MdmDeptDispatchRoundResult runOnce();
+    MdmDeptDispatchRoundResult runOnce(Integer limit);
 
     /**
      * 人工重放不分发事件
