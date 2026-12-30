@@ -201,7 +201,7 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
      *
      * @param wecomDeptId 企微部门 id
      * @param actual      快照中的部门信息
-     * @return 原因 JSON；序列化失败时退化为纯文本
+     * @return 原因 JSON（列为 JSONB，必须始终返回合法 JSON）
      */
     private String buildSkipReason(Long wecomDeptId, WeComDeptIdInfo actual) {
         Map<String, Object> reason = new LinkedHashMap<>();
@@ -214,7 +214,7 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
             return MAPPER.writeValueAsString(reason);
         } catch (Exception e) {
             log.warn("【{}】预检跳过原因序列化失败, wecomDeptId={}", BIZ, wecomDeptId, e);
-            return "预检跳过: 企微侧已存在且父部门与排序一致, wecomDeptId=" + wecomDeptId;
+            return "{\"skip\": true, \"reason\": \"预检跳过: 企微侧已存在且父部门与排序一致, 未调用写接口\"}";
         }
     }
 
