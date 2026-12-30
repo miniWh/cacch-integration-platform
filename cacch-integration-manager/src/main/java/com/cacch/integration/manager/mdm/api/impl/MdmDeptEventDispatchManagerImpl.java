@@ -90,10 +90,8 @@ public class MdmDeptEventDispatchManagerImpl implements IMdmDeptEventDispatchMan
                 int remainingDepts = fullScan ? Integer.MAX_VALUE : Math.max(1, limit);
                 int progressed;
                 do {
-                    int deptQuota = Math.min(properties.getBatchSize(), remainingDepts);
-                    if (deptQuota <= 0) {
-                        break;
-                    }
+                    // 全量模式不限部门数，一次取尽；仅接口 limit 控制数量
+                    Integer deptQuota = fullScan ? null : remainingDepts;
                     distributed += mdmDeptEventDispatchService.dispatchPendingEvents(properties.getBatchSize());
                     List<MdmDeptEventDeliveryDO> batch = mdmDeptEventDispatchService.findPendingBatchByDept(target, deptQuota);
                     if (batch.isEmpty()) {
@@ -135,7 +133,9 @@ public class MdmDeptEventDispatchManagerImpl implements IMdmDeptEventDispatchMan
                         failedDeptIds.add(delivery.getDeptId());
                         alert(delivery, dept, result);
                     }
-                    remainingDepts -= batchDeptIds.size();
+                    if (!fullScan) {
+                        remainingDepts -= batchDeptIds.size();
+                    }
                     progressed = batchDeptIds.size() - deferredInBatch;
                 } while (fullScan && progressed > 0);
                 if (!fullScan && remainingDepts <= 0) {

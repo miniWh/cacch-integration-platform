@@ -33,7 +33,7 @@ public interface IMdmDeptEventDispatchService {
      * @param deptLimit     本轮处理部门个数上限
      * @return 待投递明细（按执行顺序排列）；无数据返回空列表
      */
-    List<MdmDeptEventDeliveryDO> findPendingBatchByDept(String targetSysCode, int deptLimit);
+    List<MdmDeptEventDeliveryDO> findPendingBatchByDept(String targetSysCode, Integer deptLimit);
 
     /**
      * 查询待投递部门 ID，部门排序口径与明细查询一致
@@ -42,7 +42,7 @@ public interface IMdmDeptEventDispatchService {
      * @param deptLimit     部门个数上限
      * @return 待投递部门 ID（按分发顺序排列）；无数据返回空列表
      */
-    List<Long> findPendingDeptIds(String targetSysCode, int deptLimit);
+    List<Long> findPendingDeptIds(String targetSysCode, Integer deptLimit);
 
     /**
      * 标记投递成功

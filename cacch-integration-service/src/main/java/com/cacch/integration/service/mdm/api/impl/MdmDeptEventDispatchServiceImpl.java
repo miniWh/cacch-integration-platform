@@ -135,10 +135,20 @@ public class MdmDeptEventDispatchServiceImpl implements IMdmDeptEventDispatchSer
         return count;
     }
 
+    /**
+     * 部门数上限归一：为空或非正数表示不限
+     *
+     * @param deptLimit 部门数上限
+     * @return 可直接用于 SQL LIMIT 的上限值
+     */
+    private int normalizeDeptLimit(Integer deptLimit) {
+        return deptLimit == null || deptLimit <= 0 ? Integer.MAX_VALUE : deptLimit;
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW, readOnly = true, timeout = 10)
-    public List<MdmDeptEventDeliveryDO> findPendingBatchByDept(String targetSysCode, int deptLimit) {
-        List<MdmDeptEventDeliveryDO> batch = mdmDeptEventDeliveryMapper.selectPendingByDeptLimit(targetSysCode, deptLimit);
+    public List<MdmDeptEventDeliveryDO> findPendingBatchByDept(String targetSysCode, Integer deptLimit) {
+        List<MdmDeptEventDeliveryDO> batch = mdmDeptEventDeliveryMapper.selectPendingByDeptLimit(targetSysCode, normalizeDeptLimit(deptLimit));
         if (!batch.isEmpty()) {
             long deptCount = batch.stream().map(MdmDeptEventDeliveryDO::getDeptId).distinct().count();
             log.info("【{}】按部门待投递查询完成, 下游={}, 部门数={}, 明细条数={}", BIZ, targetSysCode, deptCount, batch.size());
@@ -147,8 +157,8 @@ public class MdmDeptEventDispatchServiceImpl implements IMdmDeptEventDispatchSer
     }
 
     @Override
-    public List<Long> findPendingDeptIds(String targetSysCode, int deptLimit) {
-        return mdmDeptEventDeliveryMapper.selectPendingDeptIds(targetSysCode, deptLimit);
+    public List<Long> findPendingDeptIds(String targetSysCode, Integer deptLimit) {
+        return mdmDeptEventDeliveryMapper.selectPendingDeptIds(targetSysCode, normalizeDeptLimit(deptLimit));
     }
 
     @Override
