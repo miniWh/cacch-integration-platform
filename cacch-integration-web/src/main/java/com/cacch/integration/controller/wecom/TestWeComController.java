@@ -11,9 +11,12 @@ import com.cacch.integration.dto.wecom.request.SendMessageRequest;
 import com.cacch.integration.dto.wecom.vo.SheetGridDataVO;
 import com.cacch.integration.dto.wecom.vo.SheetInfoVO;
 import com.cacch.integration.dto.wecom.vo.WeComDocVO;
+import com.cacch.integration.integration.wecom.client.dto.dept.WeComDeptDetailInfo;
+import com.cacch.integration.integration.wecom.client.dto.dept.WeComDeptIdInfo;
 import com.cacch.integration.integration.wecom.client.dto.mail.WeComMailListRequest;
 import com.cacch.integration.integration.wecom.client.dto.mail.WeComMailListResponse;
 import com.cacch.integration.integration.wecom.client.dto.message.WeComMessageSendResponse;
+import com.cacch.integration.manager.wecom.api.IWeComDeptManager;
 import com.cacch.integration.manager.wecom.api.IWeComDocManager;
 import com.cacch.integration.manager.wecom.api.IWeComMailManager;
 import com.cacch.integration.manager.wecom.api.IWeComMessageManager;
@@ -52,6 +55,7 @@ public class TestWeComController {
     private final IWeComSheetManager weComSheetManager;
     private final SheetConverter sheetConverter;
     private final IWeComMessageManager weComMessageManager;
+    private final IWeComDeptManager weComDeptManager;
 
     /**
      * 获取应用收件箱邮件列表
@@ -149,5 +153,29 @@ public class TestWeComController {
     public Result<WeComMessageSendResponse> sendMessage(@Valid @RequestBody SendMessageRequest request) {
         log.info("收到企微应用消息推送测试请求, userIds={}, biz={}, msgType={}", request.getUserIds(), request.getBiz(), request.getMsgType());
         return Result.success(weComMessageManager.sendMessage(request.getUserIds(), request.getBiz(), request.getMsgType(), request.getContent()));
+    }
+
+    /**
+     * 获取子部门 ID 列表（企微 department/simplelist）
+     *
+     * @param parentId 父部门 id；不传时返回全量组织架构（仅 id / parentid / order）
+     * @return 子部门 ID 列表
+     */
+    @GetMapping("/dept/list-id")
+    public Result<List<WeComDeptIdInfo>> listDeptId(@RequestParam(name = "parent-id", required = false) Long parentId) {
+        log.info("收到获取子部门ID列表测试请求, parentId={}", parentId);
+        return Result.success(weComDeptManager.listDeptId(parentId));
+    }
+
+    /**
+     * 获取单个部门详情（企微 department/get）
+     *
+     * @param deptId 企微部门 id
+     * @return 部门详情（含名称、父部门、排序与负责人）
+     */
+    @GetMapping("/dept/{deptId}")
+    public Result<WeComDeptDetailInfo> getDept(@PathVariable long deptId) {
+        log.info("收到获取部门详情测试请求, deptId={}", deptId);
+        return Result.success(weComDeptManager.getDept(deptId));
     }
 }

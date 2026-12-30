@@ -6,12 +6,19 @@ import com.cacch.integration.common.result.ResultCode;
 import com.cacch.integration.integration.wecom.client.WeComDeptClient;
 import com.cacch.integration.integration.wecom.client.dto.dept.WeComDeptCreateRequest;
 import com.cacch.integration.integration.wecom.client.dto.dept.WeComDeptCreateResponse;
+import com.cacch.integration.integration.wecom.client.dto.dept.WeComDeptDetailInfo;
+import com.cacch.integration.integration.wecom.client.dto.dept.WeComDeptDetailResponse;
+import com.cacch.integration.integration.wecom.client.dto.dept.WeComDeptIdInfo;
+import com.cacch.integration.integration.wecom.client.dto.dept.WeComDeptSimpleListResponse;
 import com.cacch.integration.integration.wecom.client.dto.dept.WeComDeptUpdateRequest;
 import com.cacch.integration.integration.wecom.client.dto.smartsheet.WeComBaseResponse;
 import com.cacch.integration.service.wecom.api.IWeComDeptService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.util.CollectionUtils;
+
+import java.util.List;
 
 /**
  * 企微通讯录部门服务实现
@@ -54,6 +61,31 @@ public class WeComDeptServiceImpl implements IWeComDeptService {
         assertWeComSuccess(response, "删除部门");
         log.info("【{}】删除部门完成, wecomDeptId={}", BIZ, wecomDeptId);
         return response;
+    }
+
+    @Override
+    public List<WeComDeptIdInfo> listDeptSimple(String accessToken, Long parentId) {
+        WeComDeptSimpleListResponse response = weComDeptClient.listDeptId(accessToken, parentId);
+        assertWeComSuccess(response, "获取子部门ID列表");
+        List<WeComDeptIdInfo> departments = response.getDepartmentId();
+        if (CollectionUtils.isEmpty(departments)) {
+            log.info("【{}】获取子部门ID列表完成, parentId={}, 子部门数量=0", BIZ, parentId);
+            return List.of();
+        }
+        log.info("【{}】获取子部门ID列表完成, parentId={}, 子部门数量={}", BIZ, parentId, departments.size());
+        return departments;
+    }
+
+    @Override
+    public WeComDeptDetailInfo getDept(String accessToken, long wecomDeptId) {
+        WeComDeptDetailResponse response = weComDeptClient.getDept(accessToken, wecomDeptId);
+        assertWeComSuccess(response, "获取部门详情");
+        if (response.getDepartment() == null) {
+            log.error("【{}】获取部门详情失败, wecomDeptId={}, reason=响应缺少 department 字段", BIZ, wecomDeptId);
+            throw new BizException(ResultCode.INTEGRATION_ERROR, "企业微信获取部门详情响应缺少 department 字段");
+        }
+        log.info("【{}】获取部门详情完成, wecomDeptId={}, 部门名称={}", BIZ, wecomDeptId, response.getDepartment().getName());
+        return response.getDepartment();
     }
 
     /**

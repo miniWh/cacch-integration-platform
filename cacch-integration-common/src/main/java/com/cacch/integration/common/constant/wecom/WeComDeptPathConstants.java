@@ -31,4 +31,19 @@ public final class WeComDeptPathConstants {
      * 删除部门（GET，access_token 与部门 id 占位）
      */
     public static final String DEPARTMENT_DELETE = DEPARTMENT_BASE + "/delete?access_token=%s&id=%d";
+
+    /**
+     * 获取子部门 ID 列表（GET，access_token 占位；不传 id 返回全量组织架构）
+     */
+    public static final String DEPARTMENT_SIMPLE_LIST = DEPARTMENT_BASE + "/simplelist?access_token=%s";
+
+    /**
+     * 获取指定部门的子部门 ID 列表（GET，access_token 与父部门 id 占位）
+     */
+    public static final String DEPARTMENT_SIMPLE_LIST_BY_ID = DEPARTMENT_BASE + "/simplelist?access_token=%s&id=%d";
+
+    /**
+     * 获取单个部门详情（GET，access_token 与部门 id 占位）
+     */
+    public static final String DEPARTMENT_GET = DEPARTMENT_BASE + "/get?access_token=%s&id=%d";
 }
