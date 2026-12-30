@@ -1,5 +1,6 @@
 package com.cacch.integration.manager.mdm.support.wecom;
 
+import com.cacch.integration.common.config.mdm.MdmDeptDispatchProperties;
 import com.cacch.integration.common.config.wecom.WeComAppConfig;
 import com.cacch.integration.common.config.wecom.WeComProperties;
 import com.cacch.integration.common.constant.mdm.MdmDeptCommonConstants;
@@ -34,7 +35,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -65,7 +65,7 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
      * 投递动作中文名 → request_body 中的动作标识
      */
     private static final Map<String, String> ACTION_CODES = Map.of(
-            "创建部门", "CREATE",
+            "新增部门", "CREATE",
             "更新部门", "UPDATE",
             "删除部门", "DELETE");
 
@@ -96,6 +96,8 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
      * 本轮预检拉取的企微部门快照（部门 id → 快照信息）；分发轮次串行执行，轮间覆盖
      */
     private volatile Map<Long, WeComDeptIdInfo> currentSnapshot;
+
+    private final MdmDeptDispatchProperties deptDispatchProperties;
 
     @Override
     public String targetSysCode() {
@@ -353,6 +355,23 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
     }
 
     /**
+     * 判断是否因投递开关关闭而暂缓发送
+     *
+     * <p>请求参数已在调用前落库，开关关闭时只记录参数不调用接口，明细保持待投递。</p>
+     *
+     * @param delivery 投递明细
+     * @param action   动作
+     * @return true 表示已暂缓，调用方直接返回 deferred 结果
+     */
+    private boolean deferredBySwitch(MdmDeptEventDeliveryDO delivery, String action) {
+        if (deptDispatchProperties.isWeComEnabled()) {
+            return false;
+        }
+        log.info("【{}】投递暂缓, 动作={}, deliveryId={}, deptId={}, reason=企微提交开关关闭, 请求参数已落库", BIZ, action, delivery.getId(), delivery.getDeptId());
+        return true;
+    }
+
+    /**
      * 组装创建请求、调用企微并回写下游映射
      *
      * @param dept        部门主档
@@ -372,6 +391,9 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
             request.setId(ihrDeptId);
         }
         recordRequest(delivery, "新增部门", request);
+        if (deferredBySwitch(delivery, ACTION_CREATE)) {
+            return TargetDispatchResult.deferred("企微提交开关关闭, 请求参数已落库");
+        }
         WeComDeptCreateResponse response = weComDeptService.createDept(accessToken(), request);
         recordResponse(delivery, response);
         mdmDeptEventDispatchService.saveTargetRef(dept.getId(), targetSysCode(), String.valueOf(response.getId()));
@@ -400,6 +422,9 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
         request.setParentId(ihrParentId);
         request.setOrder(resolveOrder(dept));
         recordRequest(delivery, "更新部门", request);
+        if (deferredBySwitch(delivery, ACTION_UPDATE)) {
+            return TargetDispatchResult.deferred("企微提交开关关闭, 请求参数已落库");
+        }
         WeComBaseResponse response = weComDeptService.updateDept(accessToken(), request);
         recordResponse(delivery, response);
         mdmDeptEventDispatchService.saveTargetRef(dept.getId(), targetSysCode(), String.valueOf(ihrDeptId));
@@ -426,6 +451,9 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
         Map<String, Object> request = new LinkedHashMap<>();
         request.put("id", ihrDeptId);
         recordRequest(delivery, "删除部门", request);
+        if (deferredBySwitch(delivery, ACTION_DELETE)) {
+            return TargetDispatchResult.deferred("企微提交开关关闭, 请求参数已落库");
+        }
         WeComBaseResponse response = weComDeptService.deleteDept(accessToken(), ihrDeptId);
         recordResponse(delivery, response);
         mdmDeptEventDispatchService.removeTargetRef(dept.getId(), targetSysCode());
