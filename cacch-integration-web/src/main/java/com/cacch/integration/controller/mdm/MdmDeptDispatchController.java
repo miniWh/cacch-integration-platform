@@ -37,7 +37,7 @@ public class MdmDeptDispatchController {
     /**
      * 执行一轮事件分发与下游投递
      *
-     * @param limit 本轮最多处理的投递明细条数；不传表示循环处理至待投递为空（上限 5000 条）
+     * @param limit 本轮处理的部门个数（同部门全部待投递明细一并执行）；不传表示处理全部待投递部门
      * @return 本轮执行结果（分发、待投递、成功、失败条数，以及成功 / 失败 / 未处理的部门 ID）
      */
     @PostMapping("/trigger")

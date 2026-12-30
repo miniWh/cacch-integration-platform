@@ -40,14 +40,14 @@ public interface MdmDeptEventDeliveryMapper extends BaseMapper<MdmDeptEventDeliv
     int insertIgnore(@Param("d") MdmDeptEventDeliveryDO d);
 
     /**
-     * 查询待投递明细：按「事件类型优先级 → 部门层级深度 → 创建时间」排序
+     * 按「部门个数」查询待投递明细：同部门全部明细一次取全
      *
-     * <p>只查 {@code PENDING}；{@code FAILED} 为终态需人工恢复，{@code PROCESSED} 不再参与。
-     * 递归 CTE 计算部门层级深度，父部门优先执行；{@code p.lvl < 20} 防止脏数据成环导致无限递归。
-     * 轮次互斥由调用方保证，不再使用 {@code PROCESSING} 占位与 {@code FOR UPDATE}。</p>
+     * <p>先用 {@code DISTINCT ON} 取每个部门排序最靠前的一条作为排序代表，
+     * 再按「事件类型优先级 → 部门层级深度 → 创建时间」取前 {@code deptLimit} 个部门，
+     * 最后回捞这些部门的全部待投递明细，因此不受单部门明细条数影响。</p>
      *
-     * @param target 下游系统编码
-     * @param limit  单轮执行条数
+     * @param target    下游系统编码
+     * @param deptLimit 本轮处理部门个数；为 null 表示不限
      * @return 待投递明细（按执行顺序排列）
      */
     @Select("WITH RECURSIVE dept_depth AS ("
@@ -56,16 +56,58 @@ public interface MdmDeptEventDeliveryMapper extends BaseMapper<MdmDeptEventDeliv
             + "  SELECT d.id, p.lvl + 1 FROM mdm_dept d"
             + "  JOIN dept_depth p ON d.parent_dept_id = p.id"
             + "  WHERE d.is_deleted = 0 AND p.lvl < 20"
+            + "), first_row AS ("
+            + "  SELECT DISTINCT ON (dv.dept_id) dv.dept_id,"
+            + "         CASE dv.event_type WHEN 'CREATE' THEN 1 WHEN 'UPDATE' THEN 2 ELSE 3 END AS type_rank,"
+            + "         COALESCE(dd.lvl, 0) AS lvl, dv.created_at"
+            + "  FROM mdm_dept_event_delivery dv"
+            + "  LEFT JOIN dept_depth dd ON dd.id = dv.dept_id"
+            + "  WHERE dv.target_sys_code = #{target}"
+            + "    AND dv.status = 'PENDING'"
+            + "    AND dv.is_deleted = 0"
+            + "  ORDER BY dv.dept_id, type_rank, lvl, dv.created_at"
+            + "), picked_dept AS ("
+            + "  SELECT dept_id FROM first_row ORDER BY type_rank, lvl, created_at LIMIT #{deptLimit}"
             + ") "
             + "SELECT dv.* FROM mdm_dept_event_delivery dv"
+            + "  JOIN picked_dept pd ON pd.dept_id = dv.dept_id"
             + "  LEFT JOIN dept_depth dd ON dd.id = dv.dept_id"
             + "  WHERE dv.target_sys_code = #{target}"
             + "    AND dv.status = 'PENDING'"
             + "    AND dv.is_deleted = 0"
             + "  ORDER BY CASE dv.event_type WHEN 'CREATE' THEN 1 WHEN 'UPDATE' THEN 2 ELSE 3 END,"
-            + "           COALESCE(dd.lvl, 0), dv.created_at"
-            + "  LIMIT #{limit}")
-    List<MdmDeptEventDeliveryDO> selectPendingBatch(@Param("target") String target, @Param("limit") int limit);
+            + "           COALESCE(dd.lvl, 0), dv.created_at")
+    List<MdmDeptEventDeliveryDO> selectPendingByDeptLimit(@Param("target") String target,
+                                                          @Param("deptLimit") int deptLimit);
+
+    /**
+     * 查询待投递部门 ID：部门排序口径与明细查询一致
+     *
+     * @param target    下游系统编码
+     * @param deptLimit 部门个数上限
+     * @return 待投递部门 ID（按分发顺序排列）
+     */
+    @Select("WITH RECURSIVE dept_depth AS ("
+            + "  SELECT id, 0 AS lvl FROM mdm_dept WHERE parent_dept_id IS NULL AND is_deleted = 0"
+            + "  UNION ALL"
+            + "  SELECT d.id, p.lvl + 1 FROM mdm_dept d"
+            + "  JOIN dept_depth p ON d.parent_dept_id = p.id"
+            + "  WHERE d.is_deleted = 0 AND p.lvl < 20"
+            + ") "
+            + "SELECT t.dept_id FROM ("
+            + "  SELECT DISTINCT ON (dv.dept_id) dv.dept_id,"
+            + "         CASE dv.event_type WHEN 'CREATE' THEN 1 WHEN 'UPDATE' THEN 2 ELSE 3 END AS type_rank,"
+            + "         COALESCE(dd.lvl, 0) AS lvl, dv.created_at"
+            + "  FROM mdm_dept_event_delivery dv"
+            + "  LEFT JOIN dept_depth dd ON dd.id = dv.dept_id"
+            + "  WHERE dv.target_sys_code = #{target}"
+            + "    AND dv.status = 'PENDING'"
+            + "    AND dv.is_deleted = 0"
+            + "  ORDER BY dv.dept_id, type_rank, lvl, dv.created_at"
+            + ") t"
+            + "  ORDER BY t.type_rank, t.lvl, t.created_at"
+            + "  LIMIT #{deptLimit}")
+    List<Long> selectPendingDeptIds(@Param("target") String target, @Param("deptLimit") int deptLimit);
 
     /**
      * 标记投递成功

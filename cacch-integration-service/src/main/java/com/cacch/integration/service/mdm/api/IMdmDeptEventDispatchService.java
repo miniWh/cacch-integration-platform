@@ -24,15 +24,25 @@ public interface IMdmDeptEventDispatchService {
     int dispatchPendingEvents(int limit);
 
     /**
-     * 查询待投递明细（仅 PENDING，父部门优先）
+     * 按「部门个数」查询待投递明细，同一部门的全部明细一次取全
      *
-     * <p>轮次互斥由 Manager 的应用内锁保证，本方法只做纯查询、不回写状态。</p>
+     * <p>部门顺序为「事件类型优先级 → 部门层级深度 → 创建时间」，
+     * 取到前 {@code deptLimit} 个部门后回捞其全部待投递明细。</p>
      *
      * @param targetSysCode 下游系统编码
-     * @param limit         单轮查询条数
-     * @return 待投递明细（按事件类型优先级、部门层级、创建时间排序）；无数据返回空列表
+     * @param deptLimit     本轮处理部门个数上限
+     * @return 待投递明细（按执行顺序排列）；无数据返回空列表
      */
-    List<MdmDeptEventDeliveryDO> findPendingBatch(String targetSysCode, int limit);
+    List<MdmDeptEventDeliveryDO> findPendingBatchByDept(String targetSysCode, int deptLimit);
+
+    /**
+     * 查询待投递部门 ID，部门排序口径与明细查询一致
+     *
+     * @param targetSysCode 下游系统编码
+     * @param deptLimit     部门个数上限
+     * @return 待投递部门 ID（按分发顺序排列）；无数据返回空列表
+     */
+    List<Long> findPendingDeptIds(String targetSysCode, int deptLimit);
 
     /**
      * 标记投递成功

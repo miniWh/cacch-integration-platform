@@ -74,16 +74,6 @@ public class MdmDeptEventDispatchServiceImpl implements IMdmDeptEventDispatchSer
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW, readOnly = true, timeout = 10)
-    public List<MdmDeptEventDeliveryDO> findPendingBatch(String targetSysCode, int limit) {
-        List<MdmDeptEventDeliveryDO> batch = mdmDeptEventDeliveryMapper.selectPendingBatch(targetSysCode, limit);
-        if (!batch.isEmpty()) {
-            log.info("【{}】待投递查询完成, 下游={}, 条数={}", BIZ, targetSysCode, batch.size());
-        }
-        return batch;
-    }
-
-    @Override
     @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW, timeout = 30)
     public void markProcessed(Long deliveryId) {
         mdmDeptEventDeliveryMapper.markProcessed(deliveryId);
@@ -143,6 +133,22 @@ public class MdmDeptEventDispatchServiceImpl implements IMdmDeptEventDispatchSer
             log.info("【{}】失败投递已重置为待投递, deptId={}, 重置条数={}", BIZ, deptId, count);
         }
         return count;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class, propagation = Propagation.REQUIRES_NEW, readOnly = true, timeout = 10)
+    public List<MdmDeptEventDeliveryDO> findPendingBatchByDept(String targetSysCode, int deptLimit) {
+        List<MdmDeptEventDeliveryDO> batch = mdmDeptEventDeliveryMapper.selectPendingByDeptLimit(targetSysCode, deptLimit);
+        if (!batch.isEmpty()) {
+            long deptCount = batch.stream().map(MdmDeptEventDeliveryDO::getDeptId).distinct().count();
+            log.info("【{}】按部门待投递查询完成, 下游={}, 部门数={}, 明细条数={}", BIZ, targetSysCode, deptCount, batch.size());
+        }
+        return batch;
+    }
+
+    @Override
+    public List<Long> findPendingDeptIds(String targetSysCode, int deptLimit) {
+        return mdmDeptEventDeliveryMapper.selectPendingDeptIds(targetSysCode, deptLimit);
     }
 
     @Override

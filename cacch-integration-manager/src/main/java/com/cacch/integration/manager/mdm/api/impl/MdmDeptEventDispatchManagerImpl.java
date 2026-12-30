@@ -15,6 +15,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -73,7 +74,6 @@ public class MdmDeptEventDispatchManagerImpl implements IMdmDeptEventDispatchMan
         }
         try {
             boolean fullScan = limit == null;
-            int remaining = fullScan ? MdmDeptDispatchConstants.MAX_ITEMS_PER_TRIGGER : Math.max(1, limit);
             int distributed = 0;
             int claimed = 0;
             int processed = 0;
@@ -82,51 +82,47 @@ public class MdmDeptEventDispatchManagerImpl implements IMdmDeptEventDispatchMan
             Set<Long> successDeptIds = new LinkedHashSet<>();
             Set<Long> failedDeptIds = new LinkedHashSet<>();
             Set<Long> notProcessedDeptIds = new LinkedHashSet<>();
-            int handled;
-            do {
-                handled = 0;
-                int quota = Math.min(properties.getBatchSize(), remaining);
-                if (quota <= 0) {
-                    break;
+            Set<String> blockedTargets = new HashSet<>();
+            for (String target : properties.getTargets()) {
+                IDeptEventTargetHandler handler = handlerMap.get(target);
+                if (handler == null) {
+                    log.warn("【{}】下游处理器未实现, 下游={}, 已跳过", BIZ, target);
+                    continue;
                 }
-                distributed += mdmDeptEventDispatchService.dispatchPendingEvents(quota);
-                for (String target : properties.getTargets()) {
-                    IDeptEventTargetHandler handler = handlerMap.get(target);
-                    if (handler == null) {
-                        log.warn("【{}】下游处理器未实现, 下游={}, 已跳过", BIZ, target);
-                        continue;
+                int remainingDepts = fullScan ? Integer.MAX_VALUE : Math.max(1, limit);
+                int progressed;
+                do {
+                    int deptQuota = Math.min(properties.getBatchSize(), remainingDepts);
+                    if (deptQuota <= 0) {
+                        break;
                     }
-                    List<MdmDeptEventDeliveryDO> batch = mdmDeptEventDispatchService.findPendingBatch(target, quota);
+                    distributed += mdmDeptEventDispatchService.dispatchPendingEvents(properties.getBatchSize());
+                    List<MdmDeptEventDeliveryDO> batch = mdmDeptEventDispatchService.findPendingBatchByDept(target, deptQuota);
                     if (batch.isEmpty()) {
                         logPendingBatch(target, batch);
-                        continue;
+                        break;
                     }
+                    Set<Long> batchDeptIds = batch.stream().map(MdmDeptEventDeliveryDO::getDeptId).collect(Collectors.toCollection(LinkedHashSet::new));
                     // TODO(临时预检) 部门数据修复完成后删除预检调用与 precheckSkipped 统计
                     int pendingBeforePrecheck = batch.size();
-                    Set<Long> beforePrecheckDeptIds = batch.stream()
-                            .map(MdmDeptEventDeliveryDO::getDeptId).collect(Collectors.toSet());
                     batch = handler.precheck(batch);
                     int skipped = pendingBeforePrecheck - batch.size();
                     if (skipped > 0) {
-                        Set<Long> skippedDeptIds = new LinkedHashSet<>(beforePrecheckDeptIds);
-                        batch.forEach(delivery -> skippedDeptIds.remove(delivery.getDeptId()));
+                        Set<Long> pendingDeptIds = batch.stream().map(MdmDeptEventDeliveryDO::getDeptId).collect(Collectors.toSet());
+                        Set<Long> skippedDeptIds = new LinkedHashSet<>(batchDeptIds);
+                        skippedDeptIds.removeAll(pendingDeptIds);
                         successDeptIds.addAll(skippedDeptIds);
                         precheckSkipped += skipped;
                         processed += skipped;
-                        handled += skipped;
-                        remaining -= skipped;
                     }
                     if (MdmDeptDispatchConstants.TARGET_SYS_WECOM.equals(target) && !properties.isWeComEnabled()) {
-                        batch.forEach(delivery -> notProcessedDeptIds.add(delivery.getDeptId()));
-                        log.info("【{}】下游提交跳过, 下游={}, reason=企微提交开关关闭, 明细保持待投递, 未处理={}",
-                                BIZ, target, batch.size());
-                        continue;
+                        blockedTargets.add(target);
+                        log.info("【{}】下游提交跳过, 下游={}, reason=企微提交开关关闭, 明细保持待投递, 部门数={}", BIZ, target, batchDeptIds.size());
+                        break;
                     }
                     logPendingBatch(target, batch);
                     for (MdmDeptEventDeliveryDO delivery : batch) {
                         claimed++;
-                        handled++;
-                        remaining--;
                         MdmDeptDO dept = mdmDeptEventDispatchService.findDept(delivery.getDeptId());
                         TargetDispatchResult result = execute(handler, dept, delivery);
                         if (result.success()) {
@@ -140,13 +136,14 @@ public class MdmDeptEventDispatchManagerImpl implements IMdmDeptEventDispatchMan
                         failedDeptIds.add(delivery.getDeptId());
                         alert(delivery, dept, result);
                     }
-                    if (remaining <= 0) {
-                        mdmDeptEventDispatchService.findPendingBatch(target, properties.getBatchSize())
-                                .forEach(delivery -> notProcessedDeptIds.add(delivery.getDeptId()));
-                    }
+                    remainingDepts -= batchDeptIds.size();
+                    progressed = batchDeptIds.size();
+                } while (fullScan && progressed > 0);
+                if (blockedTargets.contains(target) || (!fullScan && remainingDepts <= 0)) {
+                    notProcessedDeptIds.addAll(mdmDeptEventDispatchService.findPendingDeptIds(target, Integer.MAX_VALUE));
                 }
-            } while (fullScan && remaining > 0 && handled > 0);
-            log.info("【{}】分发轮次完成, 分发事件={}, 待投递={}, 成功={}, 失败={}, 预检跳过={}, 未处理={}",
+            }
+            log.info("【{}】分发轮次完成, 分发事件={}, 待投递={}, 成功={}, 失败={}, 预检跳过={}, 未处理部门={}",
                     BIZ, distributed, claimed, processed, failed, precheckSkipped, notProcessedDeptIds.size());
             log.info("【{}】本轮部门明细, 成功={}, 失败={}, 未处理={}",
                     BIZ, successDeptIds, failedDeptIds, notProcessedDeptIds);
