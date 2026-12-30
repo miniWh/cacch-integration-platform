@@ -76,7 +76,6 @@ public class MdmDeptEventDispatchManagerImpl implements IMdmDeptEventDispatchMan
             int claimed = 0;
             int processed = 0;
             int failed = 0;
-            int precheckSkipped = 0;
             Set<Long> successDeptIds = new LinkedHashSet<>();
             Set<Long> failedDeptIds = new LinkedHashSet<>();
             Set<Long> notProcessedDeptIds = new LinkedHashSet<>();
@@ -99,18 +98,6 @@ public class MdmDeptEventDispatchManagerImpl implements IMdmDeptEventDispatchMan
                         break;
                     }
                     Set<Long> batchDeptIds = batch.stream().map(MdmDeptEventDeliveryDO::getDeptId).collect(Collectors.toCollection(LinkedHashSet::new));
-                    // TODO(临时预检) 部门数据修复完成后删除预检调用与 precheckSkipped 统计
-                    int pendingBeforePrecheck = batch.size();
-                    batch = handler.precheck(batch);
-                    int skipped = pendingBeforePrecheck - batch.size();
-                    if (skipped > 0) {
-                        Set<Long> pendingDeptIds = batch.stream().map(MdmDeptEventDeliveryDO::getDeptId).collect(Collectors.toSet());
-                        Set<Long> skippedDeptIds = new LinkedHashSet<>(batchDeptIds);
-                        skippedDeptIds.removeAll(pendingDeptIds);
-                        successDeptIds.addAll(skippedDeptIds);
-                        precheckSkipped += skipped;
-                        processed += skipped;
-                    }
                     logPendingBatch(target, batch);
                     int deferredInBatch = 0;
                     for (MdmDeptEventDeliveryDO delivery : batch) {
@@ -143,8 +130,8 @@ public class MdmDeptEventDispatchManagerImpl implements IMdmDeptEventDispatchMan
                 }
             }
             notProcessedDeptIds.addAll(deferredDeptIds);
-            log.info("【{}】分发轮次完成, 分发事件={}, 待投递={}, 成功={}, 失败={}, 预检跳过={}, 投递暂缓={}, 未处理部门={}",
-                    BIZ, distributed, claimed, processed, failed, precheckSkipped, deferredDeptIds.size(), notProcessedDeptIds.size());
+            log.info("【{}】分发轮次完成, 分发事件={}, 待投递={}, 成功={}, 失败={}, 投递暂缓={}, 未处理部门={}",
+                    BIZ, distributed, claimed, processed, failed, deferredDeptIds.size(), notProcessedDeptIds.size());
             log.info("【{}】本轮部门明细, 成功={}, 失败={}, 暂缓={}, 未处理={}", BIZ, successDeptIds, failedDeptIds, deferredDeptIds, notProcessedDeptIds);
             return new MdmDeptDispatchRoundResult(false, 0, distributed, claimed, processed, 0, failed,
                     new ArrayList<>(successDeptIds), new ArrayList<>(failedDeptIds),

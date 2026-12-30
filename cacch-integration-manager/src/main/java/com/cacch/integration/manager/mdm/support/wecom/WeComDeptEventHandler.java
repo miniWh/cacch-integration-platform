@@ -16,7 +16,6 @@ import com.cacch.integration.entity.mdm.MdmDeptDO;
 import com.cacch.integration.entity.mdm.MdmDeptEventDeliveryDO;
 import com.cacch.integration.integration.wecom.client.dto.dept.WeComDeptCreateRequest;
 import com.cacch.integration.integration.wecom.client.dto.dept.WeComDeptCreateResponse;
-import com.cacch.integration.integration.wecom.client.dto.dept.WeComDeptIdInfo;
 import com.cacch.integration.integration.wecom.client.dto.dept.WeComDeptUpdateRequest;
 import com.cacch.integration.integration.wecom.client.dto.smartsheet.WeComBaseResponse;
 import com.cacch.integration.manager.mdm.support.IDeptEventTargetHandler;
@@ -31,12 +30,8 @@ import org.springframework.util.StringUtils;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 
 /**
  * 企微通讯录下游处理器 — 部门新增 / 更新 / 停用同步
@@ -92,11 +87,6 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
 
     private final WeComProperties weComProperties;
 
-    /**
-     * 本轮预检拉取的企微部门快照（部门 id → 快照信息）；分发轮次串行执行，轮间覆盖
-     */
-    private volatile Map<Long, WeComDeptIdInfo> currentSnapshot;
-
     private final MdmDeptDispatchProperties deptDispatchProperties;
 
     @Override
@@ -108,7 +98,6 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
     public TargetDispatchResult dispatch(MdmDeptDO dept, MdmDeptEventDeliveryDO delivery) {
         IhrDeptIdPair ihrPair = mdmDeptEventDispatchService.findIhrDeptIdPair(dept.getId());
         Long ihrDeptId = ihrPair == null ? null : parseIhrId(ihrPair.getIhrDeptId());
-        Map<Long, WeComDeptIdInfo> snapshot = currentSnapshot;
         // iHR 根部门对应企微根部门，只回写映射，不调用写接口
         if (ihrDeptId != null && ihrDeptId <= WeComDeptConstants.IHR_ROOT_DEPT_ID) {
             mdmDeptEventDispatchService.saveTargetRef(dept.getId(), targetSysCode(), String.valueOf(WeComDeptConstants.WECOM_ROOT_DEPT_ID));
@@ -117,11 +106,6 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
         }
         // 以部门当前状态为准：已停用部门一律按删除推送，与事件类型无关
         if (MdmDeptCommonConstants.DEPT_STATUS_DISABLED.equals(dept.getDeptStatus())) {
-            if (snapshot != null && (ihrDeptId == null || !snapshot.containsKey(ihrDeptId))) {
-                mdmDeptEventDispatchService.removeTargetRef(dept.getId(), targetSysCode());
-                log.info("【{}】删除跳过, deptId={}, reason=企微侧已不存在该部门, 仅清理映射", BIZ, dept.getId());
-                return TargetDispatchResult.ok();
-            }
             log.info("【{}】投递动作按部门状态收敛, deptId={}, 事件类型={}, 动作=DELETE", BIZ, dept.getId(), delivery.getEventType());
             return invoke(dept, delivery, ACTION_DELETE, ihrDeptId, null, true);
         }
@@ -138,144 +122,11 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
             log.info("【{}】投递终止, deptId={}, reason=iHR上级部门ID非法, ihrParentId={}", BIZ, dept.getId(), ihrPair.getIhrParentId());
             return TargetDispatchResult.retry("iHR上级部门ID非法, ihrParentId=" + ihrPair.getIhrParentId());
         }
-        // 快照可用时以企微是否已有该部门决定动作，不再依赖映射试错
-        if (snapshot != null) {
-            if (snapshot.containsKey(ihrDeptId)) {
-                mdmDeptEventDispatchService.saveTargetRef(dept.getId(), targetSysCode(), String.valueOf(ihrDeptId));
-                log.info("【{}】投递跳过, deptId={}, reason=企微侧已存在该部门, 回写映射", BIZ, dept.getId());
-                return TargetDispatchResult.ok();
-            }
-            return invoke(dept, delivery, ACTION_CREATE, ihrDeptId, ihrParentId, true);
-        }
-        // 快照不可用时按映射判定，更新命中部门不存在由自愈转为新增
         String targetId = mdmDeptEventDispatchService.findTargetId(dept.getId(), targetSysCode());
         if (MdmEventConstants.EVENT_TYPE_CREATE.equals(delivery.getEventType()) && targetId == null) {
             return invoke(dept, delivery, ACTION_CREATE, ihrDeptId, ihrParentId, true);
         }
         return invoke(dept, delivery, ACTION_UPDATE, ihrDeptId, ihrParentId, true);
-    }
-
-    /**
-     * 投递前预检 —— 临时逻辑，部门数据修复完成后整体删除
-     *
-     * <p>一次拉取企微子部门 ID 快照（id / parentid / order），命中「企微已存在该部门，
-     * 且父部门与排序与本地期望完全一致」的明细直接置为已处理，命中原因写入
-     * request_body 留档，不再调用企微写接口。</p>
-     *
-     * <p>快照获取失败或单条判定异常时降级为照常推送；停用事件不参与预检，
-     * 删除语义必须真实调用企微。</p>
-     *
-     * @param batch 本轮待投递明细
-     * @return 仍需投递的明细
-     */
-    @Override
-    public List<MdmDeptEventDeliveryDO> precheck(List<MdmDeptEventDeliveryDO> batch) {
-        if (batch.isEmpty()) {
-            currentSnapshot = null;
-            return batch;
-        }
-        Map<Long, WeComDeptIdInfo> snapshot;
-        try {
-            snapshot = weComDeptService.listDeptSimple(accessToken(), null).stream()
-                    .filter(info -> info.getId() != null)
-                    .collect(Collectors.toMap(WeComDeptIdInfo::getId, Function.identity(), (left, right) -> left));
-        } catch (Exception e) {
-            currentSnapshot = null;
-            log.warn("【{}】预检终止, reason=企微部门快照获取失败, 本轮降级为照常推送, 待投递={}", BIZ, batch.size(), e);
-            return batch;
-        }
-        currentSnapshot = snapshot;
-        List<MdmDeptEventDeliveryDO> pending = new ArrayList<>(batch.size());
-        for (MdmDeptEventDeliveryDO delivery : batch) {
-            try {
-                if (reconcileBySnapshot(delivery, snapshot)) {
-                    continue;
-                }
-            } catch (Exception e) {
-                log.warn("【{}】预检单条判定异常, 照常进入推送, deliveryId={}, deptId={}", BIZ, delivery.getId(), delivery.getDeptId(), e);
-            }
-            pending.add(delivery);
-        }
-        log.info("【{}】预检完成, 快照部门数={}, 待投递={}, 已处理跳过={}",
-                BIZ, snapshot.size(), pending.size(), batch.size() - pending.size());
-        return pending;
-    }
-
-    /**
-     * 按企微快照回填单条明细的动作结论
-     *
-     * <p>启用部门且企微已存在该 ID：回写映射、记跳过原因并置为已处理；
-     * 停用部门且企微已不存在该 ID：清理映射、记跳过原因并置为已处理；
-     * iHR 根部门映射为企微根部门，同样直接置为已处理。其余情况保留明细，
-     * 交由投递阶段调用写接口。</p>
-     *
-     * @param delivery 投递明细
-     * @param snapshot 企微部门快照（部门 id → 快照信息）
-     * @return true 表示已处理完毕，无需推送
-     */
-    private boolean reconcileBySnapshot(MdmDeptEventDeliveryDO delivery, Map<Long, WeComDeptIdInfo> snapshot) {
-        MdmDeptDO dept = mdmDeptEventDispatchService.findDept(delivery.getDeptId());
-        if (dept == null) {
-            return false;
-        }
-        IhrDeptIdPair ihrPair = mdmDeptEventDispatchService.findIhrDeptIdPair(dept.getId());
-        Long ihrDeptId = ihrPair == null ? null : parseIhrId(ihrPair.getIhrDeptId());
-        if (ihrDeptId == null) {
-            return false;
-        }
-        if (ihrDeptId <= WeComDeptConstants.IHR_ROOT_DEPT_ID) {
-            mdmDeptEventDispatchService.recordRequest(delivery.getId(), buildSkipReason(
-                    "iHR根部门映射为企微根部门, 不调用写接口", WeComDeptConstants.WECOM_ROOT_DEPT_ID, null));
-            mdmDeptEventDispatchService.saveTargetRef(dept.getId(), targetSysCode(), String.valueOf(WeComDeptConstants.WECOM_ROOT_DEPT_ID));
-            mdmDeptEventDispatchService.markProcessed(delivery.getId());
-            log.info("【{}】预检命中, iHR根部门映射为企微根部门, deliveryId={}, deptId={}", BIZ, delivery.getId(), dept.getId());
-            return true;
-        }
-        boolean exists = snapshot.containsKey(ihrDeptId);
-        boolean disabled = MdmDeptCommonConstants.DEPT_STATUS_DISABLED.equals(dept.getDeptStatus());
-        if (!disabled && exists) {
-            WeComDeptIdInfo actual = snapshot.get(ihrDeptId);
-            mdmDeptEventDispatchService.recordRequest(delivery.getId(), buildSkipReason("企微侧已存在该部门, 回写映射后跳过推送", ihrDeptId, actual));
-            mdmDeptEventDispatchService.saveTargetRef(dept.getId(), targetSysCode(), String.valueOf(ihrDeptId));
-            mdmDeptEventDispatchService.markProcessed(delivery.getId());
-            log.info("【{}】预检命中, 企微已存在该部门, 跳过推送, deliveryId={}, deptId={}, wecomDeptId={}, wecomParentId={}, wecomOrder={}",
-                    BIZ, delivery.getId(), dept.getId(), ihrDeptId, actual.getParentId(), actual.getOrder());
-            return true;
-        }
-        if (disabled && !exists) {
-            mdmDeptEventDispatchService.recordRequest(delivery.getId(), buildSkipReason("部门已停用且企微侧不存在该部门, 仅清理映射", ihrDeptId, null));
-            mdmDeptEventDispatchService.removeTargetRef(dept.getId(), targetSysCode());
-            mdmDeptEventDispatchService.markProcessed(delivery.getId());
-            log.info("【{}】预检命中, 停用部门在企微已不存在, 仅清理映射, deliveryId={}, deptId={}, wecomDeptId={}",
-                    BIZ, delivery.getId(), dept.getId(), ihrDeptId);
-            return true;
-        }
-        return false;
-    }
-
-    /**
-     * 构造跳过原因（写入 request_body 留档）
-     *
-     * @param reason      跳过原因
-     * @param wecomDeptId 企微部门 id
-     * @param actual      快照中的部门信息，可为空
-     * @return 原因 JSON（列为 JSONB，必须始终返回合法 JSON）
-     */
-    private String buildSkipReason(String reason, Long wecomDeptId, WeComDeptIdInfo actual) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("action", "SKIP");
-        body.put("reason", reason);
-        body.put("wecomDeptId", wecomDeptId);
-        if (actual != null) {
-            body.put("wecomParentId", actual.getParentId());
-            body.put("wecomOrder", actual.getOrder());
-        }
-        try {
-            return MAPPER.writeValueAsString(body);
-        } catch (Exception e) {
-            log.warn("【{}】跳过原因序列化失败, wecomDeptId={}", BIZ, wecomDeptId, e);
-            return "{\"action\": \"SKIP\", \"reason\": \"" + reason + "\"}";
-        }
     }
 
     /**
