@@ -137,7 +137,7 @@ mdm:
     # 下游提交开关：false 时企业微信一条明细都不认领，已生成的待投递明细原样保留，
     # 不产生失败终态与告警；恢复 true 后下一轮即继续推送
     wecom:
-      enabled: false
+      enabled: true
     # 下游系统编码清单
     targets:
       - WECOM
