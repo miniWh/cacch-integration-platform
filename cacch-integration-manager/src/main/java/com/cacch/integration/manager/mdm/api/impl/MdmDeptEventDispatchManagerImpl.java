@@ -73,17 +73,24 @@ public class MdmDeptEventDispatchManagerImpl implements IMdmDeptEventDispatchMan
             int claimed = 0;
             int processed = 0;
             int failed = 0;
+            int precheckSkipped = 0;
             for (String target : properties.getTargets()) {
                 IDeptEventTargetHandler handler = handlerMap.get(target);
                 if (handler == null) {
                     log.warn("【{}】下游处理器未实现, 下游={}, 已跳过", BIZ, target);
                     continue;
                 }
+                List<MdmDeptEventDeliveryDO> batch = mdmDeptEventDispatchService.findPendingBatch(target, properties.getBatchSize());
+                // TODO(临时预检) 部门数据修复完成后删除预检调用与 precheckSkipped 统计
+                int pendingBeforePrecheck = batch.size();
+                batch = handler.precheck(batch);
+                int skipped = pendingBeforePrecheck - batch.size();
+                precheckSkipped += skipped;
+                processed += skipped;
                 if (MdmDeptDispatchConstants.TARGET_SYS_WECOM.equals(target) && !properties.isWeComEnabled()) {
                     log.info("【{}】下游提交跳过, 下游={}, reason=企微提交开关关闭, 明细保持待投递", BIZ, target);
                     continue;
                 }
-                List<MdmDeptEventDeliveryDO> batch = mdmDeptEventDispatchService.findPendingBatch(target, properties.getBatchSize());
                 logPendingBatch(target, batch);
                 for (MdmDeptEventDeliveryDO delivery : batch) {
                     claimed++;
@@ -99,7 +106,8 @@ public class MdmDeptEventDispatchManagerImpl implements IMdmDeptEventDispatchMan
                     alert(delivery, dept, result);
                 }
             }
-            log.info("【{}】分发轮次完成, 分发事件={}, 待投递={}, 成功={}, 失败={}", BIZ, distributed, claimed, processed, failed);
+            log.info("【{}】分发轮次完成, 分发事件={}, 待投递={}, 成功={}, 失败={}, 预检跳过={}",
+                    BIZ, distributed, claimed, processed, failed, precheckSkipped);
             return new MdmDeptDispatchRoundResult(false, 0, distributed, claimed, processed, 0, failed);
         } finally {
             roundLock.unlock();

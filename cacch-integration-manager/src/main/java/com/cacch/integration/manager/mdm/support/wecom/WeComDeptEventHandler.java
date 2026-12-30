@@ -14,6 +14,7 @@ import com.cacch.integration.entity.mdm.MdmDeptDO;
 import com.cacch.integration.entity.mdm.MdmDeptEventDeliveryDO;
 import com.cacch.integration.integration.wecom.client.dto.dept.WeComDeptCreateRequest;
 import com.cacch.integration.integration.wecom.client.dto.dept.WeComDeptCreateResponse;
+import com.cacch.integration.integration.wecom.client.dto.dept.WeComDeptIdInfo;
 import com.cacch.integration.integration.wecom.client.dto.dept.WeComDeptUpdateRequest;
 import com.cacch.integration.integration.wecom.client.dto.smartsheet.WeComBaseResponse;
 import com.cacch.integration.manager.mdm.support.IDeptEventTargetHandler;
@@ -28,8 +29,13 @@ import org.springframework.util.StringUtils;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * 企微通讯录下游处理器 — 部门新增 / 更新 / 停用同步
@@ -108,6 +114,108 @@ public class WeComDeptEventHandler implements IDeptEventTargetHandler {
             return invoke(dept, delivery, ACTION_CREATE, ihrDeptId, ihrParentId, true);
         }
         return invoke(dept, delivery, ACTION_UPDATE, ihrDeptId, ihrParentId, true);
+    }
+
+    /**
+     * 投递前预检 —— 临时逻辑，部门数据修复完成后整体删除
+     *
+     * <p>一次拉取企微子部门 ID 快照（id / parentid / order），命中「企微已存在该部门，
+     * 且父部门与排序与本地期望完全一致」的明细直接置为已处理，命中原因写入
+     * request_body 留档，不再调用企微写接口。</p>
+     *
+     * <p>快照获取失败或单条判定异常时降级为照常推送；停用事件不参与预检，
+     * 删除语义必须真实调用企微。</p>
+     *
+     * @param batch 本轮待投递明细
+     * @return 仍需投递的明细
+     */
+    @Override
+    public List<MdmDeptEventDeliveryDO> precheck(List<MdmDeptEventDeliveryDO> batch) {
+        if (batch.isEmpty()) {
+            return batch;
+        }
+        Map<Long, WeComDeptIdInfo> snapshot;
+        try {
+            snapshot = weComDeptService.listDeptSimple(accessToken(), null).stream()
+                    .filter(info -> info.getId() != null)
+                    .collect(Collectors.toMap(WeComDeptIdInfo::getId, Function.identity(), (left, right) -> left));
+        } catch (Exception e) {
+            log.warn("【{}】预检终止, reason=企微部门快照获取失败, 本轮降级为照常推送, 待投递={}", BIZ, batch.size(), e);
+            return batch;
+        }
+        List<MdmDeptEventDeliveryDO> pending = new ArrayList<>(batch.size());
+        for (MdmDeptEventDeliveryDO delivery : batch) {
+            try {
+                if (skipIfAlreadySynced(delivery, snapshot)) {
+                    continue;
+                }
+            } catch (Exception e) {
+                log.warn("【{}】预检单条判定异常, 照常进入推送, deliveryId={}, deptId={}", BIZ, delivery.getId(), delivery.getDeptId(), e);
+            }
+            pending.add(delivery);
+        }
+        log.info("【{}】预检完成, 快照部门数={}, 待投递={}, 已同步跳过={}",
+                BIZ, snapshot.size(), pending.size(), batch.size() - pending.size());
+        return pending;
+    }
+
+    /**
+     * 判定单条明细是否已与企微一致，命中时回写映射并置为已处理
+     *
+     * @param delivery 投递明细
+     * @param snapshot 企微部门快照（部门 id → id / parentid / order）
+     * @return true 表示已同步且已置为已处理，无需推送
+     */
+    private boolean skipIfAlreadySynced(MdmDeptEventDeliveryDO delivery, Map<Long, WeComDeptIdInfo> snapshot) {
+        if (MdmEventConstants.EVENT_TYPE_DISABLE.equals(delivery.getEventType())) {
+            return false;
+        }
+        MdmDeptDO dept = mdmDeptEventDispatchService.findDept(delivery.getDeptId());
+        if (dept == null || validateDept(dept) != null) {
+            return false;
+        }
+        IhrDeptIdPair ihrPair = mdmDeptEventDispatchService.findIhrDeptIdPair(dept.getId());
+        Long ihrDeptId = ihrPair == null ? null : parseIhrId(ihrPair.getIhrDeptId());
+        if (ihrDeptId == null) {
+            return false;
+        }
+        WeComDeptIdInfo actual = snapshot.get(ihrDeptId);
+        if (actual == null) {
+            return false;
+        }
+        Long ihrParentId = resolveParentId(ihrPair.getIhrParentId());
+        Long expectedOrder = resolveOrder(dept);
+        if (!Objects.equals(actual.getParentId(), ihrParentId) || !Objects.equals(actual.getOrder(), expectedOrder)) {
+            return false;
+        }
+        mdmDeptEventDispatchService.recordRequest(delivery.getId(), buildSkipReason(ihrDeptId, actual));
+        mdmDeptEventDispatchService.saveTargetRef(dept.getId(), targetSysCode(), String.valueOf(ihrDeptId));
+        mdmDeptEventDispatchService.markProcessed(delivery.getId());
+        log.info("【{}】预检命中, 企微已存在且父部门与排序一致, 跳过推送, deliveryId={}, deptId={}, wecomDeptId={}, wecomParentId={}, wecomOrder={}",
+                BIZ, delivery.getId(), dept.getId(), ihrDeptId, actual.getParentId(), actual.getOrder());
+        return true;
+    }
+
+    /**
+     * 构造预检跳过原因（写入 request_body 留档）
+     *
+     * @param wecomDeptId 企微部门 id
+     * @param actual      快照中的部门信息
+     * @return 原因 JSON；序列化失败时退化为纯文本
+     */
+    private String buildSkipReason(Long wecomDeptId, WeComDeptIdInfo actual) {
+        Map<String, Object> reason = new LinkedHashMap<>();
+        reason.put("skip", true);
+        reason.put("reason", "预检跳过: 企微侧已存在该部门且父部门与排序一致, 未调用写接口");
+        reason.put("wecomDeptId", wecomDeptId);
+        reason.put("wecomParentId", actual.getParentId());
+        reason.put("wecomOrder", actual.getOrder());
+        try {
+            return MAPPER.writeValueAsString(reason);
+        } catch (Exception e) {
+            log.warn("【{}】预检跳过原因序列化失败, wecomDeptId={}", BIZ, wecomDeptId, e);
+            return "预检跳过: 企微侧已存在且父部门与排序一致, wecomDeptId=" + wecomDeptId;
+        }
     }
 
     /**
