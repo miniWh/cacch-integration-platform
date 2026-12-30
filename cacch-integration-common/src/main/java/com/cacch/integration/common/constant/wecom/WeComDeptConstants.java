@@ -33,6 +33,16 @@ public final class WeComDeptConstants {
     public static final long DEFAULT_ORDER = 1L;
 
     /**
+     * iHR 侧根部门 ID（其上级在 iHR 中用 -1 或 0 表示）
+     */
+    public static final long IHR_ROOT_DEPT_ID = 0L;
+
+    /**
+     * 企微通讯录根部门 ID
+     */
+    public static final long WECOM_ROOT_DEPT_ID = 1L;
+
+    /**
      * 部门状态冲突错误码集合 —— 按调用动作语义自愈切换
      *
      * <p>新增命中按「部门已存在」转更新；更新命中按「部门不存在」转新增；
@@ -62,6 +72,8 @@ public final class WeComDeptConstants {
             // 不允许删除含有成员的部门
             60006,
             // 部门不存在
-            60123
+            60123,
+            // 同一父部门下已存在同名部门，需人工确认企微真实部门 ID
+            60008
     );
 }
