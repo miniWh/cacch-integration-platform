@@ -6,8 +6,10 @@ import com.cacch.integration.common.result.Result;
 import com.cacch.integration.common.result.ResultCode;
 import com.cacch.integration.manager.mdm.api.IMdmEmpEventDispatchManager;
 import com.cacch.integration.manager.mdm.model.MdmEmpDispatchRoundResult;
+import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -23,6 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
  * @author hongfu_zhou@cacch.com
  */
 @Slf4j
+@Validated
 @RestController
 @RequestMapping("/api/v1/mdm/emp-dispatch")
 @RequiredArgsConstructor
@@ -33,14 +36,16 @@ public class MdmEmpDispatchController {
     private final IMdmEmpEventDispatchManager mdmEmpEventDispatchManager;
 
     /**
-     * 执行一轮分发：生成待人工核对的投递明细
+     * 执行一轮分发：生成投递明细并推送下游
      *
-     * @return 本轮执行结果（分发事件条数、累计待核对条数；开关关闭或上一轮未结束时 skipped=true）
+     * @param limit 本轮领取并处理的投递明细条数；不传时取配置的单轮上限
+     * @return 本轮执行结果（分发事件条数、成功、失败、累计待投递条数；开关关闭或上一轮未结束时 skipped=true）
      */
     @PostMapping("/trigger")
-    public Result<MdmEmpDispatchRoundResult> trigger() {
-        log.info("【{}】ESB 触发分发轮次", BIZ);
-        return Result.success(mdmEmpEventDispatchManager.runOnce());
+    public Result<MdmEmpDispatchRoundResult> trigger(
+            @RequestParam(value = "limit", required = false) @Min(value = 1, message = "limit 必须大于 0") Integer limit) {
+        log.info("【{}】ESB 触发分发轮次, limit={}", BIZ, limit);
+        return Result.success(mdmEmpEventDispatchManager.runOnce(limit));
     }
 
     /**

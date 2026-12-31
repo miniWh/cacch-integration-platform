@@ -51,7 +51,7 @@ public class MdmEmpEventDispatchManagerImpl implements IMdmEmpEventDispatchManag
     private final WeComEmpEventHandler weComEmpEventHandler;
 
     @Override
-    public MdmEmpDispatchRoundResult runOnce() {
+    public MdmEmpDispatchRoundResult runOnce(Integer limit) {
         if (!properties.isEnabled()) {
             log.info("【{}】分发跳过, reason=开关关闭", BIZ);
             return MdmEmpDispatchRoundResult.skippedResult();
@@ -61,7 +61,8 @@ public class MdmEmpEventDispatchManagerImpl implements IMdmEmpEventDispatchManag
             return MdmEmpDispatchRoundResult.skippedResult();
         }
         try {
-            int distributed = mdmEmpEventDispatchService.dispatchPendingEvents(properties.getBatchSize());
+            int batchSize = limit == null ? properties.getBatchSize() : limit;
+            int distributed = mdmEmpEventDispatchService.dispatchPendingEvents(batchSize);
             int processed = 0;
             int failed = 0;
             for (String target : properties.getTargets()) {
@@ -69,7 +70,7 @@ public class MdmEmpEventDispatchManagerImpl implements IMdmEmpEventDispatchManag
                     log.info("【{}】下游跳过, target={}, reason=暂未支持该下游", BIZ, target);
                     continue;
                 }
-                for (MdmEmpEventDeliveryDO delivery : mdmEmpEventDispatchService.findPendingBatch(target, properties.getBatchSize())) {
+                for (MdmEmpEventDeliveryDO delivery : mdmEmpEventDispatchService.findPendingBatch(target, batchSize)) {
                     if (!mdmEmpEventDispatchService.markProcessing(delivery.getId())) {
                         log.info("【{}】明细跳过, deliveryId={}, reason=已被其他实例领取", BIZ, delivery.getId());
                         continue;
@@ -91,7 +92,8 @@ public class MdmEmpEventDispatchManagerImpl implements IMdmEmpEventDispatchManag
             for (String target : properties.getTargets()) {
                 pending += mdmEmpEventDispatchService.countPending(target);
             }
-            log.info("【{}】分发轮次完成, 分发事件={}, 推送成功={}, 推送失败={}, 待推送明细={}", BIZ, distributed, processed, failed, pending);
+            log.info("【{}】分发轮次完成, limit={}, 分发事件={}, 推送成功={}, 推送失败={}, 待推送明细={}",
+                    BIZ, batchSize, distributed, processed, failed, pending);
             return new MdmEmpDispatchRoundResult(false, distributed, processed, failed, pending);
         } catch (Exception e) {
             log.error("【{}】分发轮次异常, 已中止本轮", BIZ, e);

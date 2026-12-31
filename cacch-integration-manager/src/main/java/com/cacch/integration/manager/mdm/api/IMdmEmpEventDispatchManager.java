@@ -10,11 +10,12 @@ import com.cacch.integration.manager.mdm.model.MdmEmpDispatchRoundResult;
 public interface IMdmEmpEventDispatchManager {
 
     /**
-     * 执行一轮分发（仅生成待人工核对的投递明细，不调用下游接口）
+     * 执行一轮分发：生成投递明细并推送下游
      *
+     * @param limit 本轮领取并处理的投递明细条数；为 null 时取配置的单轮上限
      * @return 本轮执行结果
      */
-    MdmEmpDispatchRoundResult runOnce();
+    MdmEmpDispatchRoundResult runOnce(Integer limit);
 
     /**
      * 人工核对通过：回写下游映射（userid = 工号）并置为已核对
